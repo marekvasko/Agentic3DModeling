@@ -1,20 +1,38 @@
 name: CI
 
+# Pushes / PRs: test + export ONLY the models that changed (shared code changes run
+# every model's tests but still export only changed models). Tags v*: rebuild and
+# export ALL models and attach them to a GitHub Release. See AGENTS.md §8.
+
 on:
   push:
     branches: [main]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      models:
+        description: "Space-separated model names to build, or 'all'"
+        required: false
+        default: ""
 
 permissions:
   contents: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IS_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: System libs for OCCT
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1 libglu1-mesa libxrender1 libxi6
       - uses: astral-sh/setup-uv@v6
@@ -24,22 +42,52 @@ jobs:
       - run: uv sync --locked
       - name: Lint
         run: uv run ruff check .
-      - name: Tests
-        run: uv run pytest -n auto
-      - name: Export STL + STEP and render
-        run: uv run python -m tools.build
+
+      - name: Select models
+        id: sel
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          INPUT_MODELS: ${{ github.event.inputs.models }}
+        run: |
+          if [ "$IS_RELEASE" = "true" ] || [ "$INPUT_MODELS" = "all" ]; then
+            uv run python -m tools.changed --all --github-output "$GITHUB_OUTPUT"
+          elif [ -n "$INPUT_MODELS" ]; then
+            {
+              echo "build=$INPUT_MODELS"
+              echo "test_paths=$(printf 'models/%s ' $INPUT_MODELS)"
+              echo "any_build=true"
+            } >> "$GITHUB_OUTPUT"
+          else
+            case "$EVENT" in
+              pull_request) BASE="$PR_BASE" ;;
+              push) BASE="$PUSH_BEFORE" ;;
+              *) BASE="origin/main" ;;
+            esac
+            uv run python -m tools.changed --base "$BASE" --github-output "$GITHUB_OUTPUT"
+          fi
+
+      - name: Tests (framework + selected models)
+        run: uv run pytest -n auto tools ${{ steps.sel.outputs.test_paths }}
+
+      - name: Export STL + STEP + sketches and render
+        if: steps.sel.outputs.any_build == 'true'
+        run: uv run python -m tools.build ${{ steps.sel.outputs.build }}
+
       - uses: actions/upload-artifact@v4
+        if: steps.sel.outputs.any_build == 'true' && env.IS_RELEASE != 'true'
         with:
           name: exports-${{ github.sha }}
-          path: exports/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: renders-${{ github.sha }}
-          path: renders/
-      - name: Release
-        if: startsWith(github.ref, 'refs/tags/v')
+          path: |
+            exports/
+            renders/
+          retention-days: 14
+
+      - name: Release (all models)
+        if: env.IS_RELEASE == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd exports && for d in */; do zip -r "../${d%/}.zip" "$d"; done && cd ..
+          cd exports && for d in */; do zip -qr "../${d%/}.zip" "$d"; done && cd ..
           gh release create "${GITHUB_REF_NAME}" *.zip --generate-notes

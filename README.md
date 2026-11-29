@@ -22,8 +22,9 @@ uv run python -m tools.build          # -> exports/<model>/*.stl|*.step, renders
 
 ## Getting printable files
 
-Open the latest [Actions run](../../actions) → download the `exports-…` artifact, or grab
-the files attached to a [Release](../../releases). Load the STL (or STEP) in your slicer.
+Every PR's [Actions run](../../actions) has an `exports-…` artifact with the models that
+PR changed. Complete sets of all models are attached to each [Release](../../releases)
+(created by pushing a `v*` tag). Load the STL (or STEP) in your slicer.
 See AGENTS.md §9 for slicer-CLI and OctoPrint / Moonraker / PrusaLink integration.
 
 ## Requesting a model
