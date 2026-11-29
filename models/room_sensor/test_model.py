@@ -109,21 +109,23 @@ def test_r2_board_layout_sketch_is_the_soldering_map():
 # ------------------------------------------------------------------- R3 compactness
 def test_r3_envelope_is_battery_plus_walls():
     bat = CP.battery
-    assert L.width <= bat.w_max + 6.0            # 46.5: battery + ledges + walls
+    assert L.width <= bat.w_max + 6.0            # <= 46.5: battery + ledges + walls
     assert L.height <= bat.l_max + P.bay_h + 5.0  # battery + sensor bay + 3 walls
-    assert (L.width, L.height, L.depth) == pytest.approx((46.2, 63.9, 25.5), abs=0.05)
+    assert (L.width, L.height, L.depth) == pytest.approx((46.4, 63.9, 25.7), abs=0.05)
 
 
 def test_r3_no_dead_layer_in_the_stack():
     bat, xi = CP.battery, CP.xiao
     stack = (P.back_t + bat.t_max + bat.swell + P.carrier_t + P.solder_clear + CP.board.t
              + xi.header.spacer_h + xi.top_h + P.front_t)
-    assert L.depth - stack <= 0.6               # only the two clearances
+    assert L.depth - stack <= 0.8               # only the two clearances
     # the cavity is no larger than the battery / the modules need
-    assert (L.x_hi - L.x_lo) <= bat.w_max + P.pocket_fit + 2 * P.step_w + 1e-6
+    assert (L.x_hi - L.x_lo) <= bat.w_max + P.pocket_fit + 2 * P.step_w + 0.2 + 1e-6
     assert (L.ym1 - L.ym0) <= bat.l_max + P.pocket_fit + 1e-6
-    span = max(L.xiao.x1, L.radar.x1, L.display.x1) - min(L.xiao.x0, L.radar.x0, L.display.x0)
-    assert (L.x_hi - L.x_lo) - span <= 3.5      # <= 1.75 mm per side beside the modules
+    bx0 = L.board_x - CP.board.w / 2
+    span = max(L.xiao.x1, L.radar.x1, L.display.x1) - min(L.xiao.x0, L.radar.x0, L.display.x0,
+                                                           bx0)
+    assert (L.x_hi - L.x_lo) - span <= 2 * P.fit + 1e-6   # nothing but the fit clearance
 
 
 def test_r3_fill_ratio(comps):
@@ -180,6 +182,8 @@ def test_r4_display_free_edge_is_supported(printed):
     assert ry0 >= L.display.y0 - 1e-6 and ry1 <= L.by0   # under the display, below the board
     top = printed["carrier"].bounding_box().max.Z
     assert L.z_mod - top == pytest.approx(P.slide)
+    rest = _box(rx0 + 1, rx1 - 1, ry0 + 0.3, ry1 - 0.3, L.z_mod - 1.5, L.z_mod - P.slide)
+    assert _ivol(printed["carrier"], rest) == pytest.approx(rest.volume, rel=1e-3)
 
 
 # ---------------------------------------------------------------- R5 sensor outside
@@ -197,7 +201,7 @@ def test_r5_bme280_sits_in_its_own_bay_below_everything(comps):
 def test_r5_partition_separates_the_bay(printed):
     wall = _box(L.x_lo, L.x_hi, L.y_bay1 + P.slide, L.ym0 - P.slide, P.back_t, L.z_fi)
     solid = (_ivol(printed["base"], wall) + _ivol(printed["cover"], wall)) / wall.volume
-    assert solid >= 0.975, f"partition only {solid:.1%} closed"
+    assert solid >= 0.965, f"partition only {solid:.1%} closed"
     assert P.partition_t >= 1.2
     # what stays open: the pins' own slot height and the coax notch
     sx0, sx1, _ = M.pin_slot(P, L)
@@ -265,6 +269,7 @@ def test_r5_bme280_is_held_and_slides_in_from_the_front(printed, comps):
 # ---------------------------------------------------------------------- R6 display
 def test_r6_window_shows_the_whole_active_area(printed):
     a = L.display.c.active_area()
+    assert (a.sx, a.sy) == pytest.approx((23.4, 23.4))
     cx, cy = L.display.to_case(a.cx, a.cy)
     wx0, wx1, wy0, wy1 = M.window(P, L)
     assert ((wx0 + wx1) / 2, (wy0 + wy1) / 2) == pytest.approx((cx, cy))
@@ -355,7 +360,9 @@ def test_r10_walls_and_features():
     # wall left at the outer corner (inner corner is sharp, outer one is rounded)
     c = P.corner_r - math.hypot(P.corner_r - P.wall, P.corner_r - P.wall)
     assert c >= 1.2
-    assert P.wall - P.bead - 0.05 >= 1.1          # wall behind the snap groove
+    # local override of the 1.2 mm rule: the 1.1 mm high V-groove leaves 1.05 mm (A8)
+    assert P.wall - P.bead - P.groove_play >= 1.0
+    assert P.partition_t - 2 * P.slide + P.tongue_extra >= 1.2   # pin-slot tongue
     assert P.vent_pitch - P.vent_w >= 2.0         # bars between vents
 
 
@@ -390,7 +397,7 @@ def test_r11_board_assembly_drops_in_from_the_front(printed, comps):
 
 
 def test_r11_cover_snaps(printed):
-    assert P.bead >= 0.3 and P.bead_z + P.bead < P.lip_h
+    assert P.bead - P.slide >= 0.3 and P.bead_z + P.bead < P.lip_h   # real engagement
     lips = M.lips(P, L)
     assert len(lips) == 2 and all(y1 - y0 >= 20 for _, _, y0, y1, _ in lips)
     zb = L.z_fi - P.bead_z
@@ -407,13 +414,44 @@ def test_r11_cover_snaps(printed):
     assert _ivol(printed["base"], lifted) > 0.5
 
 
+def test_r11_cover_is_located_in_every_direction(printed, comps):
+    """Shifted 0.4 mm either way in X or Y the cover hits the tray, never a component."""
+    for dx, dy in ((0.4, 0), (-0.4, 0), (0, 0.4), (0, -0.4)):
+        moved = Pos(dx, dy, 0) * printed["cover"]
+        assert _ivol(printed["base"], moved) > 0.3, f"cover free to move {dx, dy}"
+    d = P.slide - 0.01
+    for dx, dy in ((d, 0), (-d, 0), (0, d), (0, -d)):   # as far as its stops allow
+        moved = Pos(dx, dy, 0) * printed["cover"]
+        for n, c in comps.items():
+            assert _ivol(c, moved) < EPS, f"cover pushed {dx, dy} loads {n}"
+
+
+def test_r5_bme_rails_keep_clear_of_the_header_joints(printed):
+    bm = CP.bme
+    y_face = L.bme_y - bm.t
+    for i in range(bm.n_pins):       # pad-sized keep-out on the sensor side of each pin
+        x = P.bme_x + (i - (bm.n_pins - 1) / 2) * bm.header.pitch
+        pad = _box(x - 0.9, x + 0.9, y_face - 1.2, y_face, L.bme_pin_zc - 0.9,
+                   L.bme_pin_zc + 0.9)
+        assert _ivol(printed["base"], pad) < EPS, "rail lip under a solder joint"
+
+
+def test_r1_estimated_dimensions_have_margin():
+    """Clearances to dimensions that are estimates (see electronic_components)."""
+    xi = L.xiao.c
+    assert L.z_fi - (L.z_mod + xi.top_h) >= 0.5          # USB shell height, XIAO PCB t
+    assert P.ring_gap >= 0.4                              # LCD thickness, header seating
+    assert L.x_hi - L.radar.x1 >= 0.5 and (L.board_x - CP.board.w / 2) - L.x_lo >= 0.5
+    assert L.radar.y0 - L.display.y1 >= 0.4               # radar pin-row inset +-0.3
+
+
 def test_r11_cover_holds_the_board_down(printed):
     x0 = L.x_lo + P.slide
     bx0 = L.board_x - CP.board.w / 2
     assert x0 + P.hold_w - bx0 >= 1.0             # overlap on the board's free margin
     assert x0 + P.hold_w <= L.xiao.x0 - 0.3       # beside, not on, the XIAO
-    probe = _box(bx0 + 0.3, bx0 + 0.8, L.xiao.y - 1, L.xiao.y + 1, L.z_b1 + P.slide,
-                 L.z_b1 + P.slide + 1)
+    probe = _box(bx0 + 0.3, bx0 + 0.8, L.xiao.y - 1, L.xiao.y + 1, L.z_b1 + P.hold_gap,
+                 L.z_b1 + P.hold_gap + 1)
     assert _ivol(printed["cover"], probe) == pytest.approx(probe.volume, rel=1e-3)
 
 

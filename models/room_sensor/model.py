@@ -64,9 +64,9 @@ class Params:
     front_chamfer: float = 0.5   # chamfer round the front face
 
     # --- fits
-    fit: float = 0.3             # clearance modules / board to cavity walls
+    fit: float = 0.5             # clearance modules / board to cavity walls
     usb_gap: float = 0.3         # XIAO USB-end PCB edge to the top inner wall
-    part_gap: float = 0.3        # tallest part (USB shell) to the cover inside
+    part_gap: float = 0.5        # tallest part (USB shell) to the cover inside
     slide: float = 0.15          # clearance of printed part to printed part
 
     # --- perfboard layout (hole indices of the stock board; col 0 = left, row 0 = top)
@@ -114,16 +114,28 @@ class Params:
     lip_t: float = 1.2           # snap lip thickness
     lip_h: float = 2.0           # snap lip depth into the tray
     lip_end_inset: float = 6.0   # lips stop this far from the cavity ends
-    bead: float = 0.4            # snap bead height (45 deg flanks)
+    bead: float = 0.5            # snap bead height (45 deg flanks); engages bead - slide
+    groove_play: float = 0.05    # groove deeper than the bead
+    groove_over: float = 0.3     # groove longer than the bead, per end
+    tab_t: float = 1.2           # locating tabs (no bead) at top wall and partition
+    tab_top_w: float = 4.5       # top tab width, between XIAO USB and radar zone
+    tab_bottom_w: float = 15.0   # bottom tab width, right of the cavity centre
+    tongue_extra: float = 0.5    # pin-slot tongue thicker than the partition by this
     bead_z: float = 1.0          # bead centre below the tray rim
     window_margin: float = 0.5   # window larger than the active area, per side
     window_flare: float = 45.0   # window widens towards the front at this angle (deg)
     ring_t: float = 1.0          # light-block ring round the window, wall thickness
-    ring_gap: float = 0.2        # ring to LCD glass
+    ring_gap: float = 0.4        # ring to LCD glass
     radar_wall: float = 1.0      # cover thickness in front of the radar (<= lambda/8)
     radar_margin: float = 1.0    # thin zone larger than the radar PCB, per side
     hold_w: float = 1.8          # board hold-down rib width (left margin of the board)
+    hold_gap: float = 0.3        # rib to board top
+    hold_clear: float = 1.0      # rib starts this far above the display's upper edge
     stop_w: float = 4.0          # BME280 retaining finger width
+    stop_t: float = 2.4          # ... and thickness (Y), centred on the PCB
+    lip_pin_clear: float = 0.5   # BME rail lips stop this far behind the header spacer
+    front_vent_inset: float = 0.8    # front vents shorter than the bay height, per end
+    coax_inset: float = 1.0      # coax notch from the left lip
     pry_w: float = 8.0           # pry notch under the cover
     pry_h: float = 0.8
 
@@ -338,9 +350,18 @@ def pin_slot(p: Params, L: Layout) -> tuple[float, float, float]:
 
 
 def coax_notch(p: Params, L: Layout) -> tuple[float, float, float]:
-    """Notch in the partition rim for the antenna coax (x0, x1, z0), right-hand side."""
-    x1 = L.x_hi - p.slide - p.lip_t - 1.0
-    return x1 - p.coax_notch_w, x1, L.z_fi - p.coax_notch_h
+    """Notch in the partition rim for the antenna coax (x0, x1, z0), left-hand side:
+    the coax runs down the channel between the display PCB and the left wall."""
+    x0 = L.x_lo + p.slide + p.lip_t + p.coax_inset
+    return x0, x0 + p.coax_notch_w, L.z_fi - p.coax_notch_h
+
+
+def locating_tabs(p: Params, L: Layout) -> list[tuple[float, float, float, float]]:
+    """Plain lips of the cover that fix it along Y (x0, x1, y0, y1): one inside the top
+    wall between the USB shell and the radar zone, one against the partition."""
+    top_x1 = L.radar.x0 - p.radar_margin
+    return [(top_x1 - p.tab_top_w, top_x1, L.ym1 - p.slide - p.tab_t, L.ym1 - p.slide),
+            (0.0, p.tab_bottom_w, L.ym0 + p.slide, L.ym0 + p.slide + p.tab_t)]
 
 
 def usb_opening(p: Params, L: Layout) -> tuple[float, float, float, float]:
@@ -384,7 +405,8 @@ def base(p: Params | None = None) -> Part:
     # snap grooves
     for x0, x1, y0, y1, s in lips(p, L):
         xw = L.x_lo if s < 0 else L.x_hi
-        part -= _diamond_y(xw, L.z_fi - p.bead_z, y0 - 1, y1 + 1, p.bead + 0.05)
+        part -= _diamond_y(xw, L.z_fi - p.bead_z, y0 - p.groove_over, y1 + p.groove_over,
+                           p.bead + p.groove_play)
     # sensor bay vents: bottom wall and both side walls (bridged slots)
     bz0, bz1 = bottom_vent_z(p, L)
     for x in _vent_xs(p, L):
@@ -406,8 +428,9 @@ def base(p: Params | None = None) -> Part:
         lip = sorted((xe + s * p.bme_rail_t, xe - s * (p.bme_fit + p.bme_lip_w)))
         part += _box(web[0], web[1], y_face - p.bme_fit - p.bme_lip_t, L.y_bay1 + 0.01,
                      p.back_t - 0.01, z_end)
+        z_lip = L.bme_pin_zc - bm.header.spacer_w / 2 - p.lip_pin_clear   # clear of joints
         part += _box(lip[0], lip[1], y_face - p.bme_fit - p.bme_lip_t, y_face - p.bme_fit,
-                     p.back_t - 0.01, z_end)
+                     p.back_t - 0.01, z_lip)
     # pry notch under the cover, bottom wall
     part -= _box(-p.pry_w / 2, p.pry_w / 2, -0.1, p.wall / 2, L.z_fi - p.pry_h, L.z_fi + 1)
     return part
@@ -453,8 +476,10 @@ def cover(p: Params | None = None) -> Part:
             zb + p.bead)
     # board hold-down rib on the board's free left margin, beside the XIAO
     x0 = L.x_lo + p.slide
-    part += _box(x0, x0 + p.hold_w, L.display.y1 + 1.0, L.ym1 - p.lip_end_inset,
-                 L.z_b1 + p.slide, L.z_fi + 0.01)
+    part += _box(x0, x0 + p.hold_w, L.display.y1 + p.hold_clear, L.ym1 - p.lip_end_inset,
+                 L.z_b1 + p.hold_gap, L.z_fi + 0.01)
+    for tx0, tx1, ty0, ty1 in locating_tabs(p, L):
+        part += _box(tx0, tx1, ty0, ty1, L.z_fi - p.lip_h, L.z_fi + 0.01)
     # light-block ring down to the LCD glass (also keeps the display from lifting)
     wx0, wx1, wy0, wy1 = window(p, L)
     z_glass = L.z_mod + di.top_h
@@ -474,18 +499,18 @@ def cover(p: Params | None = None) -> Part:
                  L.z_fi - 0.01, L.depth - p.radar_wall)
     # BME280 retaining finger: stops the breakout sliding forward
     y_mid = L.bme_y - bm.t / 2
-    part += _box(p.bme_x - p.stop_w / 2, p.bme_x + p.stop_w / 2, y_mid - 1.2, y_mid + 1.2,
+    part += _box(p.bme_x - p.stop_w / 2, p.bme_x + p.stop_w / 2, y_mid - p.stop_t / 2, y_mid + p.stop_t / 2,
                  L.bme_z + bm.l / 2 + p.fit, L.z_fi + 0.01)
     # tongue closing the pin slot above the pins (keeps warm air out of the bay)
     sx0, sx1, _ = pin_slot(p, L)
     z_pins = L.bme_pin_zc + bm.header.pin_w / 2 + p.pin_slot_play
-    part += _box(sx0 + p.slide, sx1 - p.slide, L.y_bay1 + p.slide, L.ym0 - p.slide,
+    part += _box(sx0 + p.slide, sx1 - p.slide, L.y_bay1 + 2 * p.slide, L.ym0 + p.tongue_extra,
                  z_pins, L.z_fi + 0.01)
     # vents in front of the sensor bay
     for x in _vent_xs(p, L):
         if abs(x - p.bme_x) < p.stop_w / 2 + p.vent_w:
             continue
-        part -= _box(x - p.vent_w / 2, x + p.vent_w / 2, L.y_bay0 + 0.8, L.y_bay1 - 0.8,
+        part -= _box(x - p.vent_w / 2, x + p.vent_w / 2, L.y_bay0 + p.front_vent_inset, L.y_bay1 - p.front_vent_inset,
                      L.z_fi - 1, L.depth + 1)
     return part
 

@@ -64,13 +64,22 @@ def draw_layout(p, out: Path) -> Path:
         ax.text(m.x, m.y0 + 1.0 if name != "display" else m.y1 - 0.6,
                 f"{m.c.name} {m.x1 - m.x0:.1f} x {m.y1 - m.y0:.1f}", fontsize=6, ha="center",
                 va="bottom" if name != "display" else "top", zorder=6)
+    for m, names in ((L.radar, ("OT2", "RX", "OT1", "GND", "3V3")),
+                     (L.display, ("GND", "VCC", "SCK", "SDA", "RES", "DC", "BLK"))):
+        for (x, y), nm in zip(m.pins(), names):
+            side = m is L.display
+            ax.text(x + (1.0 if side else 0), y + (0 if side else -1.0), nm, fontsize=4.5,
+                    color="#d00000", ha="left" if side else "center",
+                    va="center" if side else "top", zorder=7,
+                    bbox={"fc": "white", "ec": "none", "pad": 0.3, "alpha": 0.8})
     wx0, wx1, wy0, wy1 = M.window(p, L)
     ax.add_patch(Rectangle((wx0, wy0), wx1 - wx0, wy1 - wy0, fc="#101010", alpha=0.75))
     ax.text((wx0 + wx1) / 2, (wy0 + wy1) / 2, f"window\n{wx1 - wx0:.1f} x {wy1 - wy0:.1f}",
             color="white", fontsize=7, ha="center", va="center")
     ux0, ux1, _, _ = M.usb_opening(p, L)
     ax.add_patch(Rectangle((ux0, L.ym1), ux1 - ux0, p.wall, fc="#d00000", alpha=0.6))
-    ax.text((ux0 + ux1) / 2, L.height + 0.8, "USB-C", fontsize=7, ha="center")
+    ax.text((ux0 + ux1) / 2, L.height + 0.8, "USB-C (XIAO 5V/GND/3V3 pin row on the right)",
+            fontsize=6, ha="center")
     bm = p.parts.bme
     ax.add_patch(Rectangle((p.bme_x - bm.w / 2, L.bme_y - bm.t), bm.w, bm.t, fc=COL["bme280"]))
     ax.text(p.bme_x + bm.w / 2 + 1, L.bme_y - bm.t / 2,
