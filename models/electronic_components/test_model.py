@@ -1,0 +1,136 @@
+"""Requirement-traced tests for electronic_components (IDs refer to REQUIREMENTS.md)."""
+import dataclasses
+import math
+from pathlib import Path
+
+import pytest
+
+from tools.checks import assert_single_body, assert_valid_solid, bbox, bbox2d
+from tools.registry import load_model
+
+M = load_model("electronic_components")
+P = M.Params()
+MODULES = [P.xiao, P.radar, P.display, P.bme]
+DOCS = Path(__file__).parent / "docs"
+
+
+@pytest.fixture(scope="module")
+def cat():
+    return M.catalogue(P)
+
+
+def test_r1_nothing_is_printed_everything_is_reference(cat):
+    assert M.build(P) == {}
+    asm = M.assembly(P)
+    assert asm and all(k.startswith("ref_") for k in asm)
+    assert {k.removeprefix("ref_") for k in asm} == set(cat)
+
+
+def test_r2_outlines_match_the_cited_drawings():
+    assert (P.xiao.w, P.xiao.l) == pytest.approx((17.78, 20.955))      # Seeed KiCad/DXF
+    assert (P.radar.w, P.radar.l, P.radar.t) == pytest.approx((20.0, 20.0, 1.2))  # Hi-Link
+    assert (P.display.w, P.display.l) == pytest.approx((27.78, 39.22))  # LCDwiki
+    assert (P.display.active_w, P.display.active_l) == pytest.approx((23.4, 23.4))
+    assert (P.battery.w_max, P.battery.l_max) == pytest.approx((40.5, 52.5))  # GEB
+    assert P.battery.t_max + P.battery.swell == pytest.approx(10.8)
+    assert (P.board.w, P.board.l, P.board.cols, P.board.rows) == (40.0, 60.0, 14, 20)
+
+
+@pytest.mark.parametrize("c", MODULES, ids=lambda c: c.name)
+def test_r3_pins_on_a_2p54_grid_inside_the_pcb(c):
+    pins = c.pins()
+    assert c.header.pitch == 2.54
+    for x, y in pins:
+        assert abs(x) <= c.w / 2 - 0.9 and abs(y) <= c.l / 2 - 0.9, "pin off the PCB"
+    x0, y0 = pins[0]
+    for x, y in pins:  # every pin is a whole number of pitches from the first one
+        for d in (x - x0, y - y0):
+            assert math.isclose(d / 2.54, round(d / 2.54), abs_tol=1e-6)
+
+
+def test_r3_pin_counts_and_positions():
+    assert len(P.xiao.pins()) == 14 and len(P.radar.pins()) == 5
+    assert len(P.display.pins()) == 7 and len(P.bme.pins()) == 4
+    xs = sorted({round(x, 3) for x, _ in P.xiao.pins()})
+    assert xs[1] - xs[0] == pytest.approx(15.24)
+    top = max(y for _, y in P.xiao.pins())
+    assert P.xiao.l / 2 - top == pytest.approx(2.86)             # first pad from USB edge
+    rx = sorted(x for x, _ in P.radar.pins())
+    assert rx[0] + P.radar.w / 2 == pytest.approx(1.62)          # OT2 from the edge
+    assert P.radar.w / 2 - rx[-1] == pytest.approx(8.22)
+    dx = sorted(x for x, _ in P.display.pins())
+    assert dx[0] + P.display.w / 2 == pytest.approx(6.27)
+
+
+def test_r4_display_window_geometry():
+    d = P.display
+    (glass,) = d.blocks()
+    a = d.active_area()
+    assert glass.x0 >= -d.w / 2 and glass.x1 <= d.w / 2
+    assert d.l / 2 - glass.y1 == pytest.approx(5.0) and glass.y0 + d.l / 2 == pytest.approx(5.0)
+    assert a.x0 >= glass.x0 and a.x1 <= glass.x1 and a.y0 >= glass.y0 and a.y1 <= glass.y1
+    assert glass.y1 - a.y1 == pytest.approx(1.33, abs=0.01)      # active starts 1.33 in
+    assert d.l / 2 - a.cy == pytest.approx(18.03)                # from the header edge
+    hs = d.holes()
+    assert len(hs) == 4 and all(abs(abs(h.cx) - 11.39) < 1e-6 for h in hs)
+    assert all(d.w / 2 - abs(h.cx) == pytest.approx(2.5) for h in hs)
+
+
+def test_r5_usb_overhangs_the_xiao_edge():
+    usb = next(b for b in P.xiao.blocks() if b.name == "usb_c")
+    assert usb.y1 - P.xiao.l / 2 == pytest.approx(1.51)
+    assert P.xiao.top_h == pytest.approx(P.xiao.t + P.xiao.usb_h)   # USB is the tallest
+
+
+def test_r6_perfboard_grid(cat):
+    b = P.board
+    assert b.margin_x == pytest.approx(3.49) and b.margin_y == pytest.approx(5.87)
+    x0, y0 = b.hole_xy(0, 0)
+    x1, y1 = b.hole_xy(b.cols - 1, b.rows - 1)
+    assert (x0, y0) == pytest.approx((-x1, -y1))                 # centred grid
+    full = cat["perfboard_40x60"]
+    assert len(full.faces().sort_by()[0].inner_wires()) == 14 * 20 + 4
+    snapped = M.perfboard(b, snap_rows=(0, 18))
+    assert bbox(snapped)[1] == pytest.approx(18 * 2.54)
+    assert bbox(snapped)[0] == pytest.approx(40.0)
+
+
+def test_r7_bodies_are_valid_and_sized_from_params(cat):
+    for part in cat.values():
+        assert_valid_solid(part)
+        assert_single_body(part)
+    hd = P.xiao.header
+    for c in MODULES:
+        x, y, z = bbox(cat[c.name])
+        extra_y = P.xiao.usb_overhang if c is P.xiao else 0.0
+        assert (x, y) == pytest.approx((c.w, c.l + extra_y), abs=0.01)
+        assert z == pytest.approx(hd.spacer_h + hd.pin_len + max(c.top_h, c.t + hd.pin_up))
+        bare = M.module(c, header=False)
+        assert bbox(bare)[2] == pytest.approx(c.top_h)
+    assert bbox(cat["lipo_104050"]) == pytest.approx(
+        (P.battery.w, P.battery.l_total, P.battery.t), abs=0.01)
+
+
+def test_r8_outline_sketches():
+    sk = M.sketches(P)
+    assert set(sk) == {"xiao_esp32c3", "ld2410s", "gmt130", "gy_bme280", "lipo_104050",
+                       "perfboard_40x60"}
+    for c in MODULES:
+        assert bbox2d(sk[c.name]) == pytest.approx((c.w, c.l), abs=0.01)
+        holes = sk[c.name].faces()[0].inner_wires()
+        assert len(holes) == len(c.pins()) + len(c.holes())
+
+
+def test_r9_every_component_is_sourced_and_drawn(cat):
+    for name in cat:
+        assert M.SOURCES.get(name), f"{name}: no source recorded"
+    for name in M.sketches(P):
+        assert (DOCS / f"{name}.png").exists(), f"docs/{name}.png missing - run drawings.py"
+
+
+def test_r10_params_are_frozen_dataclasses_with_only_numbers():
+    for c in dataclasses.fields(P):
+        v = getattr(P, c.name)
+        if dataclasses.is_dataclass(v):
+            with pytest.raises(dataclasses.FrozenInstanceError):
+                v.name = "x"
