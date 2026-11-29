@@ -13,7 +13,7 @@ labels: model
 - **Envelope / mating dimensions (with source):**
 - **Interfaces (hardware, sheets, hinges):**
 - **Aesthetics:**
-- **Printer / nozzle / material:** default 250×210×220 bed, 0.4 nozzle
+- **Printer / nozzle / material:** default Ender 3 S1 (220×220×270 bed), 0.4 nozzle
 - **Split strategy:**
 - **BOM (non-printed):**
 - **Acceptance criteria:**

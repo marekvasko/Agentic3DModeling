@@ -99,8 +99,9 @@ The user supplies references: descriptions, dimensions, wish-lists, photos, sket
   (look these up; cite the source).
 - **Interfaces** — screws/inserts/magnets/hinges/glass/other parts; their sizes & clearances.
 - **Aesthetics** — style, references, surface detail level, visible faces.
-- **Printer** — bed size (default **250 × 210 × 220 mm**, Prusa MK4-class unless told
-  otherwise), nozzle (default 0.4 mm), material (default PETG for functional, PLA for
+- **Printer** — the user's printer is a **Creality Ender 3 S1: 220 × 220 × 270 mm**
+  (X × Y × Z). Every part must fit it in print orientation; keep ~5 mm margin (≤ 215 mm)
+  for brim/skirt. Use `tools.checks.BED` / `assert_fits_bed`. Nozzle (default 0.4 mm), material (default PETG for functional, PLA for
   decorative), layer height.
 - **Split strategy** — if larger than the bed: segmentation, joints (dovetail, pins,
   pegs), alignment, glue/screw.
@@ -148,7 +149,7 @@ printed or cut.
 | Overhangs | ≤ 45° from vertical without support; prefer support-free |
 | Bridges | ≤ 10 mm unsupported |
 | Holes / clearances | +0.2–0.3 mm on diameters; sliding fit 0.3 mm/side; press fit 0.1 mm |
-| Bed fit | every part fits the bed in its print orientation |
+| Bed fit | every part fits the bed (Ender 3 S1, 220 × 220 × 270) in its print orientation, ≤ 215 mm recommended |
 | Topology | each part is one valid, watertight solid (`tools/checks.py`) |
 | Sheet materials | slots +0.3–0.5 mm over nominal sheet thickness (sheet tolerance is large) |
 
