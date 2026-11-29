@@ -32,3 +32,26 @@ def assert_fits_bed(shape: Shape, bed=(250.0, 210.0, 220.0)) -> None:
 def bbox(shape: Shape):
     s = shape.bounding_box().size
     return s.X, s.Y, s.Z
+
+
+# ----------------------------------------------------------------- 2D sketch checks
+def bbox2d(sketch) -> tuple[float, float]:
+    s = sketch.bounding_box().size
+    return s.X, s.Y
+
+
+def assert_iou_at_least(actual, reference, min_iou: float = 0.98) -> None:
+    """Planar regions must overlap (intersection/union) by at least `min_iou`."""
+    from tools.sketch import iou
+
+    v = iou(actual, reference)
+    assert v >= min_iou, f"sketch IoU {v:.4f} < {min_iou} vs reference"
+
+
+def assert_min_feature_width(sketch, min_width: float, min_extent: float | None = None) -> None:
+    """No region of the sketch is narrower than `min_width` (sharp tips included)."""
+    from tools.sketch import thin_regions
+
+    thin = thin_regions(sketch, min_width, min_extent)
+    where = [(round(f.center().X, 1), round(f.center().Y, 1)) for f in thin]
+    assert not thin, f"{len(thin)} region(s) thinner than {min_width} mm at {where}"

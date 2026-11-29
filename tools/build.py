@@ -5,7 +5,8 @@ Usage:
     uv run python -m tools.build kallax_door    # selected models
     uv run python -m tools.build --no-render
 
-Output: exports/<model>/<part>.stl|.step, renders/<model>/*.png
+Output: exports/<model>/<part>.stl|.step, exports/<model>/sketches/<name>.svg|.dxf|.png,
+        renders/<model>/*.png
 """
 from __future__ import annotations
 
@@ -36,6 +37,20 @@ def export_model(name: str, out: Path) -> dict:
             "volume_cm3": round(shape.volume / 1000, 2),
         }
         print(f"  {name}/{part}: bbox {manifest[part]['bbox_mm']} mm, {manifest[part]['volume_cm3']} cm3")
+    sketches_fn = getattr(mod, "sketches", None)
+    if sketches_fn is not None:
+        from tools.sketch import export_sketch
+
+        for sname, sk in sketches_fn().items():
+            export_sketch(sk, d / "sketches", sname)
+            bb = sk.bounding_box()
+            manifest[f"sketch:{sname}"] = {
+                "svg": f"sketches/{sname}.svg",
+                "dxf": f"sketches/{sname}.dxf",
+                "bbox_mm": [round(bb.size.X, 2), round(bb.size.Y, 2)],
+                "area_cm2": round(sk.area / 100, 2),
+            }
+            print(f"  {name}/sketch {sname}: bbox {manifest[f'sketch:{sname}']['bbox_mm']} mm")
     (d / "manifest.json").write_text(json.dumps(manifest, indent=2))
     return manifest
 
@@ -51,7 +66,7 @@ def main() -> None:
     for n in names:
         print(f"[build] {n}")
         export_model(n, a.out)
-        if not a.no_render:
+        if not a.no_render and load_model(n).build():
             from tools.render import render_model
             render_model(n, a.renders, ["front", "iso", "top", "right", "iso_back", "back"])
 
