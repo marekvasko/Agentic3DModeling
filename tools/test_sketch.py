@@ -53,3 +53,28 @@ def test_raster_rejected(tmp_path):
     p.write_bytes(b"\x89PNG")
     with pytest.raises(ValueError, match="raster"):
         import_reference(p)
+
+
+def test_svg_separate_shapes_nest_as_holes(tmp_path):
+    """Hand-drawn SVGs (Inkscape) often have the outline and hole as separate shapes."""
+    p = tmp_path / "user.svg"
+    p.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="40mm" '
+        'viewBox="0 0 60 40">'
+        '<rect x="0" y="0" width="60" height="40" fill="grey"/>'
+        '<circle cx="30" cy="20" r="8" fill="white"/></svg>'
+    )
+    sk = import_reference(p)
+    assert len(sk.faces()) == 1
+    assert len(sk.faces()[0].inner_wires()) == 1
+    assert sk.area == pytest.approx(60 * 40 - 3.14159265 * 64, rel=1e-3)
+
+
+def test_render_with_extra_layers(plate, tmp_path):
+    from build123d import Rectangle
+
+    from tools.sketch import render_sketch
+
+    out = render_sketch(plate, tmp_path / "x.png", extra={"cut": Sketch() + Rectangle(5, 5)},
+                        overlay=plate)
+    assert out.stat().st_size > 1000

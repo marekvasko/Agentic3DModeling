@@ -45,7 +45,10 @@ def _faces_from(shapes) -> list[Face]:
     edges: list[Edge] = []
     for s in shapes:
         if isinstance(s, Face):
-            faces.append(s)
+            if s.inner_wires():
+                faces.append(s)
+            else:  # separate filled shapes (e.g. Inkscape rect + circle): nest even-odd
+                edges.extend(s.outer_wire().edges())
         elif isinstance(s, Wire):
             edges.extend(s.edges())
         elif isinstance(s, Edge):
@@ -74,7 +77,8 @@ def _faces_from(shapes) -> list[Face]:
 def import_reference(path: str | Path, scale: float = 1.0) -> Sketch:
     """Import a DXF/SVG drawing as a planar Sketch (XY, Y up, mm).
 
-    Closed outlines become faces; nested closed outlines become holes.
+    Closed outlines become faces; closed outlines nested inside another (whether in
+    the same path or drawn as separate shapes) become holes — even-odd rule.
     Origin is preserved (no re-alignment) so dimensions in the drawing are kept.
     """
     path = Path(path)
@@ -147,10 +151,10 @@ def render_sketch(shape: SketchLike, out: Path, title: str = "",
                                lw=0.8))
     colors = ["#2a9d8f", "#e76f51", "#8e44ad", "#555555"]
     for i, (lname, s) in enumerate((extra or {}).items()):
-        for e in s.edges():
+        for j, e in enumerate(s.edges()):
             xy = _wire_xy(Wire([e]))
             ax.plot(xy[:, 0], xy[:, 1], color=colors[i % len(colors)], lw=0.8,
-                    label=lname if e is s.edges()[0] else None)
+                    label=lname if j == 0 else None)
     if overlay is not None:
         for e in overlay.edges():
             xy = _wire_xy(Wire([e]))

@@ -66,7 +66,7 @@ def main() -> None:
     for n in names:
         print(f"[build] {n}")
         export_model(n, a.out)
-        if not a.no_render and load_model(n).build():
+        if not a.no_render:
             from tools.render import render_model
             render_model(n, a.renders, ["front", "iso", "top", "right", "iso_back", "back"])
 
