@@ -1,0 +1,164 @@
+# AGENTS.md — rules for modeling in this repository
+
+This file is **binding** for every agent (and human) creating or changing models here.
+`CLAUDE.md` is a symlink to this file. "MUST" = non-negotiable; deviating requires an
+explicit note in the PR explaining why.
+
+## 1. Purpose
+
+Produce 3D-printable parts as **code**. Every model is parametric, tested against its
+requirements, visually verified by render, reviewed via PR, and exported by CI to
+**STL + STEP**.
+
+## 2. Toolchain (fixed)
+
+| Concern | Tool |
+|---|---|
+| CAD kernel / modeling | **build123d** (Python, OpenCascade/OCCT B-rep). Do not introduce CadQuery/OpenSCAD/FreeCAD models. |
+| Mesh checks | `trimesh`, `manifold3d` |
+| Renders | `tools/render.py` (matplotlib, headless, no GPU) |
+| Tests | `pytest` |
+| Env / deps | `uv` (`uv sync`, `uv run ...`) |
+| Lint | `ruff` |
+
+New dependencies MUST be open source, added to `pyproject.toml` via `uv add`, and
+justified in the PR.
+
+## 3. Repository layout
+
+```
+models/<model_name>/          # snake_case, one directory per model (= one issue)
+    model.py                  # Params dataclass + build() (+ optional assembly())
+    test_model.py             # requirement-traced tests
+    REQUIREMENTS.md           # requirements table, assumptions, open questions
+    references/               # user-provided photos/sketches/notes (optional)
+    README.md                 # print settings, assembly/BOM, hardware (optional but encouraged)
+tools/                        # shared build/render/check helpers
+exports/  renders/            # generated, git-ignored; CI publishes them as artifacts
+```
+
+`model.py` contract:
+- A frozen `@dataclass Params` holding **every** dimension with units (mm) in comments.
+  No magic numbers inside geometry code — derive from `Params`.
+- `build(p: Params | None = None) -> dict[str, Part]` — one entry per **separately
+  printable part**, each already oriented **as it should lie on the print bed**
+  (flat face on Z=0, minimal supports).
+- Optional `assembly(p=None) -> dict[str, Part]` — parts positioned as assembled
+  (used for renders). Non-printed items (glass, screws, the furniture it mounts to)
+  may appear here as reference geometry, prefixed `ref_`.
+- Coordinate convention for assemblies: X = width, Y = depth (+Y away from viewer),
+  Z = up. Units: millimetres.
+
+## 4. Workflow — from user references to merged model
+
+The user supplies references: descriptions, dimensions, wish-lists, photos, sketches.
+
+1. **Intake → Issue.** Open a GitHub issue using the *New model* template
+   (`gh issue create --template new_model.md`). Fill in the generic requirements
+   (§5) from the references. Copy photos/notes into `models/<name>/references/`.
+2. **Clarify.** Any requirement that is ambiguous or missing and that materially
+   changes geometry MUST be listed under *Open questions* in the issue.
+   - Interactive session: ask the user before modeling.
+   - Autonomous/background agent: do **not** stall. Pick a sensible default, record it
+     as an *Assumption* (with rationale) in the issue and in `REQUIREMENTS.md`, keep
+     the PR as **draft**, and make the assumption a `Params` field so it is cheap to change.
+   - Never pretend to have seen a reference you were not given.
+3. **Branch.** `model/<name>` for a new model, `model/<name>-<change>` for updates.
+4. **Commit-driven development.** Small, buildable commits
+   (`<model>: <what>`), e.g. `kallax_door: add rose window tracery`. Every commit
+   should pass `uv run pytest models/<name>`. Push early.
+5. **Requirements → tests first.** Write `REQUIREMENTS.md` (table `ID | Requirement |
+   Verified by`) and the matching tests before/alongside geometry. **Every requirement
+   gets a test, or a written reason why it can only be verified by render/print.**
+6. **Render-validate every geometric change.** Run
+   `uv run python -m tools.render <name>` and **open the PNGs and look at them**
+   (contact sheet `renders/<name>/<name>.png`). Check silhouette, proportions,
+   missing/floating features, wrong orientation, boolean failures. If it looks wrong,
+   it is wrong, even if tests pass — then add a test that would have caught it.
+7. **Pull request.** `gh pr create --draft` linking the issue (`Closes #N`). Fill in the
+   PR template; attach the contact-sheet render (commit a copy to
+   `models/<name>/docs/preview.png` and reference it in the PR body).
+8. **Review.** A *separate* review pass is required before merge — a second agent /
+   fresh session given only the diff + REQUIREMENTS.md (or `/code-review`), or the user.
+   Self-approval is not a review. Reviewer checks: requirement traceability,
+   printability (§6), render plausibility, parameter hygiene.
+9. **Merge.** Only when CI is green, open questions are answered or explicitly
+   accepted as assumptions by the user, and review comments are resolved.
+10. **Updates.** If the PR is still open → push more commits to it. If merged → new
+    issue + new branch + new PR (`Refs #<original>`). Never commit model changes
+    directly to `main`.
+
+## 5. Generic requirements checklist (fill for every model)
+
+- **Function / use** — what it does, where it goes, loads it takes.
+- **Envelope** — overall dimensions & tolerances; mating dimensions of the thing it fits
+  (look these up; cite the source).
+- **Interfaces** — screws/inserts/magnets/hinges/glass/other parts; their sizes & clearances.
+- **Aesthetics** — style, references, surface detail level, visible faces.
+- **Printer** — bed size (default **250 × 210 × 220 mm**, Prusa MK4-class unless told
+  otherwise), nozzle (default 0.4 mm), material (default PETG for functional, PLA for
+  decorative), layer height.
+- **Split strategy** — if larger than the bed: segmentation, joints (dovetail, pins,
+  pegs), alignment, glue/screw.
+- **Quantity / BOM** — non-printed parts (glass/plexi sheets, screws, hinges, magnets).
+- **Acceptance** — what the user will check to call it done.
+
+## 6. Printability rules (defaults; override per model with justification)
+
+| Rule | Default |
+|---|---|
+| Minimum wall | ≥ 1.2 mm (3 × 0.4 nozzle); structural ≥ 2.0 mm |
+| Minimum feature (ribs, tracery) | ≥ 0.8 mm wide, ≥ 0.6 mm tall relief |
+| Overhangs | ≤ 45° from vertical without support; prefer support-free |
+| Bridges | ≤ 10 mm unsupported |
+| Holes / clearances | +0.2–0.3 mm on diameters; sliding fit 0.3 mm/side; press fit 0.1 mm |
+| Bed fit | every part fits the bed in its print orientation |
+| Topology | each part is one valid, watertight solid (`tools/checks.py`) |
+| Sheet materials | slots +0.3–0.5 mm over nominal sheet thickness (sheet tolerance is large) |
+
+Use `tools/checks.py` (`assert_valid_solid`, `assert_watertight`, `assert_single_body`,
+`assert_fits_bed`) in every model's tests.
+
+## 7. Commands
+
+```bash
+uv sync                                   # install
+uv run pytest                             # all tests
+uv run pytest models/<name> -x            # one model
+uv run python -m tools.render <name>      # renders -> renders/<name>/
+uv run python -m tools.build [<name>...]  # STL+STEP+manifest -> exports/<name>/
+uv run ruff check .
+```
+
+## 8. CI (`.github/workflows/ci.yml`)
+
+On every push/PR: lint, tests, build all models, upload artifacts
+`exports-<sha>` (STL/STEP/manifest) and `renders-<sha>` (PNG). On tags `v*` the
+exports are attached to a GitHub Release. Users download printable files from the
+Actions run or Release — never commit STL/STEP to git.
+
+## 9. Printer integration (how to go from export to print)
+
+Exports are slicer-agnostic. Integration options, in increasing automation:
+
+1. **Manual** — download `exports-*` artifact, open STL (or STEP for exact geometry,
+   supported by PrusaSlicer ≥2.6 / OrcaSlicer / Bambu Studio), slice, print.
+2. **Slicer CLI** — headless slicing with a committed profile, e.g.
+   `prusa-slicer --export-gcode --load profiles/<printer>.ini -o out.gcode part.stl`
+   or `orca-slicer --slice 0 --load-settings ... part.stl`. Could run as an optional CI
+   job producing `.gcode`/`.3mf` (profiles would live in `profiles/`).
+3. **Network upload** — send sliced G-code to the printer:
+   - OctoPrint: `POST /api/files/local` (header `X-Api-Key`), `print=true` to start.
+   - Klipper/Moonraker (Mainsail/Fluidd): `POST /server/files/upload`, then
+     `POST /printer/print/start?filename=...`.
+   - PrusaLink: `PUT /api/v1/files/usb/<name>` (header `X-Api-Key`, `Print-After-Upload: 1`).
+   - Bambu Lab: FTPS upload + MQTT print command (LAN mode), or via Bambu Studio.
+   Credentials MUST come from local env vars / secrets, never from the repo. Automated
+   printing must never be triggered by CI on `main` without explicit user opt-in.
+
+## 10. Don'ts
+
+- Don't commit generated STL/STEP/G-code.
+- Don't hard-code dimensions outside `Params`.
+- Don't merge without a looked-at render and green CI.
+- Don't claim a requirement is met without a test or an explicit render/print-only note.

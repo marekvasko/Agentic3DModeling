@@ -1,0 +1,60 @@
+"""Export every model's printable parts to STL + STEP and render previews.
+
+Usage:
+    uv run python -m tools.build                # all models
+    uv run python -m tools.build kallax_door    # selected models
+    uv run python -m tools.build --no-render
+
+Output: exports/<model>/<part>.stl|.step, renders/<model>/*.png
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from build123d import export_step, export_stl
+
+from tools.registry import ROOT, load_model, model_names
+
+
+def export_model(name: str, out: Path) -> dict:
+    mod = load_model(name)
+    parts = mod.build()
+    d = out / name
+    d.mkdir(parents=True, exist_ok=True)
+    manifest = {}
+    for part, shape in parts.items():
+        stl, step = d / f"{part}.stl", d / f"{part}.step"
+        export_stl(shape, str(stl), tolerance=0.02, angular_tolerance=0.1)
+        export_step(shape, str(step))
+        bb = shape.bounding_box()
+        manifest[part] = {
+            "stl": stl.name,
+            "step": step.name,
+            "bbox_mm": [round(bb.size.X, 2), round(bb.size.Y, 2), round(bb.size.Z, 2)],
+            "volume_cm3": round(shape.volume / 1000, 2),
+        }
+        print(f"  {name}/{part}: bbox {manifest[part]['bbox_mm']} mm, {manifest[part]['volume_cm3']} cm3")
+    (d / "manifest.json").write_text(json.dumps(manifest, indent=2))
+    return manifest
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("models", nargs="*")
+    ap.add_argument("--out", type=Path, default=ROOT / "exports")
+    ap.add_argument("--renders", type=Path, default=ROOT / "renders")
+    ap.add_argument("--no-render", action="store_true")
+    a = ap.parse_args()
+    names = a.models or model_names()
+    for n in names:
+        print(f"[build] {n}")
+        export_model(n, a.out)
+        if not a.no_render:
+            from tools.render import render_model
+            render_model(n, a.renders, ["front", "iso", "top", "right", "iso_back", "back"])
+
+
+if __name__ == "__main__":
+    main()
