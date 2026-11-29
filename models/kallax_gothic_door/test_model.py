@@ -66,28 +66,33 @@ def test_r1_door_envelope_matches_kallax_opening(front):
     assert (P.cell_w, P.cell_h) == (336.0, 336.0)   # KALLAX compartment per IKEA
 
 
-def test_r2_door_sits_in_the_cell(assembly):
-    """Measured on the assembly (foam tape included): side gaps, door on the bottom
-    tongues, top clearance > the corner rise when tipping out, front flush."""
+def test_r2_gap_is_2mm_all_round(assembly):
+    """#7: measured on the assembly against the 336 x 336 cell - all four gaps are
+    2.0 +- 0.1 mm with the door hanging on its ledges, and the front is flush."""
     door = [v for k, v in assembly.items() if k.startswith("front_")] + [
         assembly["ref_plexi"]]
     bb = [d.bounding_box() for d in door]
     x0, x1 = min(b.min.X for b in bb), max(b.max.X for b in bb)
     z0, z1 = min(b.min.Z for b in bb), max(b.max.Z for b in bb)
-    assert x0 + P.cell_w / 2 == pytest.approx(P.gap_side, abs=1e-3)
-    assert P.cell_w / 2 - x1 == pytest.approx(P.gap_side, abs=1e-3)
-    bottom_tongue = max(assembly[k].bounding_box().min.Z for k in ("holder_bl", "holder_br"))
-    assert bottom_tongue == pytest.approx(-P.cell_h / 2 + P.tape_t, abs=1e-3)
-    assert z0 == pytest.approx(bottom_tongue + M.tongue_t(P), abs=1e-3)   # rests on it
-    top_tongue_underside = P.cell_h / 2 - P.tape_t - M.tongue_t(P)
-    clearance = top_tongue_underside - z1
-    assert clearance == pytest.approx(M.top_clearance(P), abs=1e-3)
-    assert clearance >= 1.2                      # lift-off + cell tolerance
-    rise = math.hypot(P.door_h, P.door_depth) - P.door_h
-    assert clearance > rise + 0.5
+    gaps = {"left": x0 + P.cell_w / 2, "right": P.cell_w / 2 - x1,
+            "bottom": z0 + P.cell_h / 2, "top": P.cell_h / 2 - z1}
+    for side, g in gaps.items():
+        assert g == pytest.approx(2.0, abs=0.1), (side, g)
     assert max(b.max.Y for b in bb) == pytest.approx(P.door_depth, abs=1e-3)
-    for k in ("ref_tape_bl", "ref_tape_tr"):     # tape modelled between holder and board
-        assert assembly[k].bounding_box().size.Z == pytest.approx(P.tape_t)
+    frame_pieces = [v.bounding_box() for k, v in assembly.items()
+                    if k.startswith("front_") and k != "front_rose"]
+    assert min(b.min.Y for b in frame_pieces) == pytest.approx(0.0, abs=1e-3)  # flush
+
+
+def test_r2_nothing_in_the_gap(assembly):
+    """No holder / tape part enters the gap ring between the door outline and the cell
+    walls, over the door's depth (the slot that is visible from the front)."""
+    W, H, D = P.door_w, P.door_h, P.door_depth
+    ring = (Pos(0, D / 2, 0) * Box(P.cell_w, D, P.cell_h)) - (
+        Pos(0, D / 2, M.mount(P).door_z) * Box(W, D + 2, H))
+    for k, v in assembly.items():
+        if k.startswith(("holder_", "ref_tape")):
+            assert _ivol(v, ring) < 1e-6, k
 
 
 # --- R3: gothic composition ------------------------------------------------------------
@@ -209,20 +214,22 @@ def test_r8_front_elevation_min_feature_width():
 def test_r8_bar_widths():
     assert P.bar_secondary >= 2.0 and P.bar_primary >= P.bar_secondary
     assert P.frame_w >= 10.0
-    assert P.gap_side - P.lip_clear >= 1.2           # holder side lip printable
+    assert M.ledge_profile(P)["tip_t"] >= 1.2         # ledge tip printable
 
 
 # --- R9: glazing ----------------------------------------------------------------------------------
 def test_r9_plexi_sheet_covers_the_back_flush():
-    """The DXF outline equals the door outline (glued flush, aligned on a square) and
-    covers every light and every magnet pocket."""
+    """The DXF outline is the door outline (glued flush, aligned on a square) minus
+    the two bottom-corner ledge notches, which lie behind the opaque frame border; it
+    covers every light and the top magnet pockets."""
     sheet = M.sketches(P)["plexi_sheet"]
     assert bbox2d(sheet) == pytest.approx((P.door_w, P.door_h))
     lights = Sketch() + list(M.lights(P))
     assert (lights - sheet).area == pytest.approx(0, abs=1e-6)
-    md, _ = M.magnet_pocket(P)
-    for x, y in M.door_magnets(P):
-        assert abs(x) + md / 2 < P.door_w / 2 and abs(y) + md / 2 < P.door_h / 2
+    notch = P.door_w * P.door_h - sheet.area
+    assert notch == pytest.approx(2 * P.frame_w ** 2, rel=1e-6)
+    for x, y in M.top_magnets(P):
+        assert sheet.faces()[0].is_inside(Vector(x, y, 0))
 
 
 def test_r9_back_is_flat_for_gluing(front):
@@ -279,18 +286,21 @@ def test_r11_grip_overhangs_at_most_45_degrees():
     assert (nz < -0.5).any()          # the groove exists (it is the finger hold)
 
 
-def test_r11_holder_is_support_free():
-    """Holder sections only shrink upwards, except the magnet pocket (a horizontal
-    bridge of magnet diameter <= 10 mm)."""
-    h = M.magnet_holder(P)
+@pytest.mark.parametrize("top", [False, True])
+def test_r11_holder_is_support_free(top):
+    """Holder sections only shrink upwards (the ledge underside rises at 45 deg), except
+    the magnet pocket (a horizontal bridge of magnet diameter <= 10 mm)."""
+    h = M.ledge_holder(P, top=top)
     md, _ = M.magnet_pocket(P)
     assert md <= 10.0
-    solid = h + M._cyl_along("y", (P.gap_side + P.frame_w / 2, P.door_depth + 5,
-                                   M.tongue_t(P) + P.frame_w / 2), md + 0.01, 10)
-    zs = [0.5, M.tongue_t(P) + 0.5, M.tongue_t(P) + P.lip_h - 0.5, P.holder_block_h - 0.5]
-    slabs = [solid & (Pos(0, 0, z) * Box(100, 100, 0.2)) for z in zs]
-    for z0, z1, lo, hi in zip(zs, zs[1:], slabs, slabs[1:], strict=False):
-        assert _ivol(hi.translate((0, 0, z0 - z1)), lo) == pytest.approx(hi.volume, rel=1e-3)
+    if top:
+        lp = M.ledge_profile(P)
+        h = h + M._cyl_along("y", (P.gap_side + P.frame_w / 2, P.door_depth + 5,
+                                   lp["z_door"] + P.frame_w / 2), md + 0.01, 10)
+    m = to_trimesh(h, tolerance=0.02, angular_tolerance=0.1)
+    nz, zc = m.face_normals[:, 2], m.triangles_center[:, 2]
+    down = (nz < -math.cos(math.radians(45)) - 1e-3) & (zc > 1e-3)
+    assert not down.any(), zc[down][:5]
 
 
 # --- R12: segmentation & alignment pins --------------------------------------------------------
@@ -348,37 +358,63 @@ def test_r12_every_bar_cut_by_the_seam_is_pinned():
     crossings = M.seam_crossings(mat, P.split_y, -P.door_w / 2, P.door_w / 2)
     pins_x = [pin[1][0] for pin in M.split(P).pins if abs(pin[1][1] - P.split_y) < 1e-9]
     for a, b in crossings:
+        assert b - a >= P.seam_pin_min_w, (a, b)       # no sliver (it would be an island)
         assert any(a < px < b for px in pins_x), (a, b)
     assert len(crossings) == 6            # stile, main arch, rose-ring half per side
 
 
-# --- R13: mounting (magnet holders) ----------------------------------------------------------
+# --- R13: mounting (ledge holders) ----------------------------------------------------------
 def test_r13_holder_tape_pad(parts):
-    width, depth = M.holder_dims(P)
+    width, depth = M.ledge_holder_dims(P)
     assert width >= P.tape_w and depth >= P.tape_min_len
-    h = M.magnet_holder(P)
-    pad = _section_area(h, 0.1)
-    assert pad >= 0.95 * width * depth          # flat, full tape face
+    for top in (False, True):
+        pad = _section_area(M.ledge_holder(P, top=top), 0.1)
+        assert pad >= 0.99 * width * depth          # flat, full tape face
+
+
+def test_r13_ledges_carry_the_door(front, assembly):
+    """Each bottom holder's ledge reaches >= 4 mm into the frame pocket beyond the
+    frame's back plane, the pocket top rests on it, it is centred in the pocket, and
+    the pocket keeps >= 2 mm of material in front of it."""
+    lp = M.ledge_profile(P)
+    assert P.frame_h - lp["y_tip"] >= 4.0                 # engagement into PLA
+    assert lp["tip_t"] >= 2.0
+    dpt = M.ledge_pocket_depth(P)
+    for x0, x1, y0, y1 in M.ledge_pockets(P):
+        xc, yc = (x0 + x1) / 2, (y0 + y1) / 2
+        assert not front.is_inside(Vector(xc, yc, dpt - 0.2))      # pocket open
+        for x, y in ((xc, yc), (x0 + 0.2, y1 - 0.2), (x1 - 0.2, y1 - 0.2)):
+            assert front.is_inside(Vector(x, y, dpt + 2.0)), (x, y)  # wall in front
+    dz = M.mount(P).door_z
+    for name in ("holder_bl", "holder_br"):
+        h = assembly[name]
+        led = h & (Pos(0, (lp["y_tip"] + P.frame_h) / 2, 0)
+                   * Box(P.cell_w, P.frame_h - lp["y_tip"], P.cell_h))
+        bb = led.bounding_box()
+        pocket = next(pk for pk in M.ledge_pockets(P)
+                      if (pk[0] + pk[1]) / 2 * bb.center().X > 0)
+        # pocket top face (assembly z) rests on the ledge top
+        assert bb.max.Z == pytest.approx(pocket[3] + dz, abs=1e-3)
+        assert bb.min.X - pocket[0] == pytest.approx(P.ledge_side_clear, abs=1e-3)
+        assert pocket[1] - bb.max.X == pytest.approx(P.ledge_side_clear, abs=1e-3)
+        assert bb.min.Z > pocket[2] + dz                    # clear of the pocket floor
 
 
 def test_r13_magnet_pockets_sized_and_aligned(front, assembly):
     md, mt = M.magnet_pocket(P)
     assert md == pytest.approx(P.magnet_d + P.magnet_clear)
     assert mt == pytest.approx(P.magnet_t + P.magnet_clear)
-    # door pockets open on the back (covered by the acrylic), with material around
-    for x, y in M.door_magnets(P):
+    for x, y in M.top_magnets(P):        # door pockets: open on the back, walled
         assert not front.is_inside(Vector(x, y, mt - 0.3))
         assert front.is_inside(Vector(x, y, mt + 0.5))
         assert front.is_inside(Vector(x + md / 2 + 1.0, y, 1.0))
-    # every holder magnet faces a door magnet (bottom: coaxial; top: within the
-    # door's vertical play)
     dz = M.mount(P).door_z
     y_face = P.door_depth
-    for name, (sx, sy) in M.holder_placements(P).items():
+    for name, sx in (("holder_tl", -1), ("holder_tr", 1)):    # coaxial top magnets
         h = assembly[name]
         x = sx * (P.door_w / 2 - P.frame_w / 2)
-        z = sy * (P.door_h / 2 - P.frame_w / 2) + dz
-        assert not h.is_inside(Vector(x, y_face + 0.5, z)), name   # coaxial pocket
+        z = P.door_h / 2 - P.frame_w / 2 + dz
+        assert not h.is_inside(Vector(x, y_face + 0.5, z)), name
         assert h.is_inside(Vector(x, y_face + mt + 0.5, z)), name
 
 
@@ -395,17 +431,23 @@ def test_r13_nothing_collides(assembly):
         assert _ivol(d, cell) < 1e-3
 
 
-def test_r13_holders_centre_the_door(assembly):
-    """Measured: the holder lips sit in the side gap with lip_clear to the door."""
-    door = [v for k, v in assembly.items() if k.startswith("front_")]
-    dx0 = min(d.bounding_box().min.X for d in door)
-    dx1 = max(d.bounding_box().max.X for d in door)
-    zmid = -P.cell_h / 2 + P.tape_t + M.tongue_t(P) + P.lip_h / 2
-    probe = Pos(0, P.door_depth / 2, zmid) * Box(P.cell_w + 10, 1, 1)
-    left = assembly["holder_bl"] & probe
-    right = assembly["holder_br"] & probe
-    assert dx0 - left.bounding_box().max.X == pytest.approx(P.lip_clear, abs=1e-3)
-    assert right.bounding_box().min.X - dx1 == pytest.approx(P.lip_clear, abs=1e-3)
+def test_r13_lift_off_motion_is_free(assembly):
+    """Removing: the door moves straight forward (-Y) off the ledges; sweeping it 30 mm
+    forward never touches a holder. Hooking on: lifted by ledge_lift it clears the
+    ledges while moving back."""
+    door = [v for k, v in assembly.items() if k.startswith("front_")] + [
+        assembly["ref_plexi"]]
+    holders = [v for k, v in assembly.items() if k.startswith("holder_")]
+    for dy in (-2.0, -5.0, -15.0, -30.0):
+        for d in door:
+            for h in holders:
+                assert _ivol(d.translate((0, dy, 0)), h) < 1e-3, dy
+    lift = P.ledge_lift
+    for dy in (-3.0, -6.0, -9.0):
+        for d in door:
+            for h in holders:
+                assert _ivol(d.translate((0, dy, lift)), h) < 1e-3, dy
+    assert lift <= P.gap_tb - 0.5                     # fits under the top board
 
 
 # --- R15: grip -------------------------------------------------------------------------------
