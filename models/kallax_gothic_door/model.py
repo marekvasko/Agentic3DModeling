@@ -43,9 +43,11 @@ from build123d import (
     Polygon,
     Pos,
     Rectangle,
+    RegularPolygon,
     Rot,
     Sketch,
     extrude,
+    mirror,
     offset,
 )
 
@@ -57,6 +59,7 @@ class Params:
     cell_h: float = 336.0          # mm, inner height of the cell opening
     cell_d: float = 390.0          # mm, cell depth (reference geometry only)
     board_t: float = 15.0          # mm, shelf board thickness (reference geometry only)
+    ref_cell_depth: float = 60.0   # mm, depth of the cell boards drawn in assembly renders
     gap_side: float = 2.0          # mm, clearance door edge <-> cell side walls
     gap_tb: float = 1.5            # mm, clearance door edge <-> pivot plate top/bottom
     # --- door body ---
@@ -75,28 +78,33 @@ class Params:
     rose_head_frac: float = 0.55   # spoke outer end radius / rose clear radius
     sub_trefoil_top: float = 0.62  # top foil = head scaled by this about the apex
     sub_trefoil_side: float = 0.55  # side foil radius / clear half width of sub-lancet
+    spoke_overlap: float = 0.5     # mm, spokes run this far into the petal heads
     min_light_area: float = 25.0   # mm2, smaller slivers are filled solid (not printable)
     light_tip_r: float = 0.6       # mm, acute light corners are rounded to this radius
     # --- moulded bar section (the "wein" profile), heights above the back plane ---
     reveal_h: float = 3.0          # mm, vertical glass reveal at the light edge
     roll_r: float = 2.0            # mm, outer roll (bowtell) radius, first "half arch"
     cove_r: float = 1.2            # mm, hollow (cavetto) radius rising to the fillet
+    fillet_land: float = 0.2       # mm, flat land beyond the secondary fillet
     step_h: float = 0.6            # mm, quirk step up to the primary roll
     roll2_r: float = 1.0           # mm, primary-order roll radius
     arc_segments: int = 4          # facets per profile arc (draft-prism stack)
     # --- glazing (opal acrylic sheet behind the tracery) ---
     sheet_t: float = 3.0           # mm, nominal acrylic thickness
     sheet_clear_t: float = 0.4     # mm, extra pocket depth (sheet tolerance, AGENTS.md 6)
-    sheet_overlap: float = 6.0     # mm, sheet overlap behind the frame on each side
+    sheet_overlap: float = 3.5     # mm, sheet overlap behind the frame on each side
     sheet_clear_xy: float = 0.5    # mm, pocket clearance around the sheet per side
     lip_t: float = 2.0             # mm, back frame lip thickness holding the sheet
     # --- segmentation (bed 250 x 210 x 220) ---
     bed: tuple[float, float, float] = (250.0, 210.0, 220.0)
-    split_y: float = -60.0         # mm, horizontal seam of the front (vertical seam at x=0)
+    split_y: float = -85.5         # mm, horizontal seam just below the springing line, where
+    # it only crosses straight stiles / mullions (vertical seam on the central mullion x=0)
     pin_d: float = 3.0             # mm, alignment pin (steel/brass rod or 3 mm dowel)
     pin_hole_clear: float = 0.3    # mm, diameter clearance of pin holes
     pin_depth: float = 10.0        # mm, pin hole depth on each side of a seam
     pin_z: float = 5.0             # mm, pin axis height above the back plane
+    mullion_pin_d: float = 1.75    # mm, pins across the seam in the sub-mullions (filament)
+    mullion_pin_z: float = 2.6     # mm, their axis height (inside the bar's reveal)
     ring_seams: tuple[float, float, float, float] = (60.0, -10.0, -60.0, 60.0)
     # back-frame seams: top x, right y, bottom x, left y (pinwheel, staggered vs front)
     screw_hole_d: float = 3.4      # mm, back frame clearance hole (3 mm screw)
@@ -104,23 +112,41 @@ class Params:
     screw_pilot_depth: float = 10.0  # mm
     screws_tb: tuple[float, ...] = (-125.0, -30.0, 30.0, 125.0)   # x on top/bottom sides
     screws_lr: tuple[float, ...] = (-125.0, -35.0, 110.0)         # y on left/right sides
+    ring_screw_len: float = 12.0   # mm, back-frame screw length (BOM)
     # --- hinge (pivot pins) / stop / knob ---
     hinge_left: bool = True        # hinge on the left stile (seen from the front)
-    pivot_a: float = 8.0           # mm, pivot axis distance from the door hinge-side edge
-    pivot_b: float = 6.0           # mm, pivot axis distance behind the door front face
+    pivot_a: float = 7.0           # mm, pivot axis distance from the door hinge-side edge
+    pivot_b: float = 7.5           # mm, pivot axis distance behind the door front face
     pivot_pin_d: float = 6.0       # mm, printed pivot pin diameter
     pivot_pin_h: float = 8.0       # mm, pin length into the door
     pivot_hole_clear: float = 0.4  # mm, diameter clearance of the pivot holes (sliding)
     pivot_plate_t: float = 3.0     # mm, plate thickness on the cell board
-    pivot_plate: tuple[float, float] = (40.0, 30.0)  # mm, plate x/y size
+    pivot_plate: tuple[float, float] = (40.0, 34.0)  # mm, plate x/y size
     pivot_collar_d: float = 12.0   # mm, bearing collar under the door
+    pivot_collar_h: float = 1.0    # mm, collar height (< gap_tb: leaves vertical play)
+    pivot_hole_extra: float = 1.0  # mm, pivot hole depth beyond pin engagement + play
     wood_screw_d: float = 3.8      # mm, hole for 3.5 mm wood screws in plates
-    stop_block: tuple[float, float, float] = (20.0, 8.0, 8.0)  # mm x, depth, height
+    screw_head_d: float = 7.0      # mm, wood screw head diameter (must sit behind the door)
+    plate_screw_margin: float = 2.0  # mm, screw head clearance behind the door back
+    plate_screw_x: tuple[float, float] = (9.0, 30.0)  # mm, screw x from the cell wall
+    stop_block: tuple[float, float, float] = (20.0, 8.0, 12.0)  # mm x, depth, height
+    stop_inset: float = 2.0        # mm, stop block distance from the cell wall
+    stop_gap: float = 0.5          # mm, door back <-> stop block when closed
+    stop_plate_extra: float = 12.0  # mm, plate length beyond the block (screw area), x
+    magnet_d: float = 6.0          # mm, neodymium disc magnet (catch), 2 pcs
+    magnet_t: float = 3.0          # mm
+    magnet_clear: float = 0.2      # mm, diameter / depth clearance of magnet pockets
     knob_y: float = 30.0           # mm, knob height on the free stile
-    knob_d: float = 22.0           # mm, knob diameter
+    knob_x_in: float = 8.5         # mm, knob axis distance from the door free edge
+    knob_d: float = 11.0           # mm, knob across-corners diameter
     knob_h: float = 16.0           # mm
+    knob_cap_frac: float = 0.45    # pyramidal cap height / knob radius
+    knob_cap_taper: float = 40.0   # deg, cap face angle from vertical
+    knob_boss_clear: float = 0.5   # mm, flat boss on the stile extends this beyond the knob
     knob_screw_d: float = 4.4      # mm, M4 clearance
+    knob_screw_engage: float = 13.0  # mm, depth of the screw hole in the knob
     knob_nut_af: float = 7.3       # mm, M4 nut across flats + clearance
+    knob_nut_t: float = 3.5        # mm, nut trap depth
 
     # ---- derived ----
     @property
@@ -189,7 +215,7 @@ def mullion_profile(p: Params | None = None) -> list[tuple[float, float]]:
     pts += _arc_pts(d, z, p.cove_r, False, n)
     d, z = pts[-1]
     # secondary fillet: flat land up to secondary half width (+0.2 land)
-    d_land = p.bar_secondary / 2 + 0.2
+    d_land = p.bar_secondary / 2 + p.fillet_land
     pts += [(d_land, z), (d_land, z + p.step_h)]
     d, z = pts[-1]
     pts += _arc_pts(d, z, p.roll2_r, True, n)
@@ -234,7 +260,7 @@ def _rect(x0, y0, x1, y1) -> Sketch:
     return Pos((x0 + x1) / 2, (y0 + y1) / 2) * Rectangle(abs(x1 - x0), abs(y1 - y0))
 
 
-def _pointed(cx, half, rho, ys, top=1e4) -> Sketch:
+def _pointed(cx, half, rho, ys) -> Sketch:
     """Pointed-arch region above ys: intersection of two disks of radius rho whose
     boundaries are vertical at x = cx +- half on the springing line."""
     left = _disk(cx - half + rho, ys, rho)
@@ -265,7 +291,7 @@ def _foils(x, y, r_clear, n, phase_deg, rf_frac=0.5) -> Sketch:
         t = math.radians(phase_deg + 360 * i / n)
         d = _disk(x + a * math.cos(t), y + a * math.sin(t), rf)
         lobes = d if lobes is None else lobes + d
-    lobes = lobes + _disk(x, y, max(a * 0.9, 0.1)) if rf < a else lobes
+    assert rf >= a, "foils must cover the centre (rf_frac >= 0.5)"
     return _disk(x, y, r_clear + 0.01) - lobes
 
 
@@ -317,12 +343,12 @@ def layout(p: Params) -> Layout:
     return Layout(ys, span, rose, oculi, tuple(roundels))
 
 
-def _arch_band(cx, span, k, ys, w, top) -> Sketch:
+def _arch_band(cx, span, k, ys, w) -> Sketch:
     """Bar region of a pointed arch whose centre-line springs at cx +- span/2."""
     R = k * span
     half = span / 2
-    outer = _pointed(cx, half + w / 2, R + w / 2, ys, top)
-    inner = _pointed(cx, half - w / 2, R - w / 2, ys, top)
+    outer = _pointed(cx, half + w / 2, R + w / 2, ys)
+    inner = _pointed(cx, half - w / 2, R - w / 2, ys)
     return outer - inner
 
 
@@ -332,19 +358,18 @@ def strokes(p: Params) -> Sketch:
     w1, w2 = p.bar_primary, p.bar_secondary
     hx, hy = p.inner_w / 2, p.inner_h / 2
     ys, span, k = L.ys, L.span, p.arch_k
-    top = hy + 50
     parts: list[Sketch] = []
     # main arch + its jambs (half buried in the frame)
-    parts.append(_arch_band(0, span, k, ys, w1, top))
+    parts.append(_arch_band(0, span, k, ys, w1))
     parts += [_rect(s * hx - w1 / 2, -hy - 1, s * hx + w1 / 2, ys) for s in (-1, 1)]
     # two lancets + central mullion
     for s in (-1, 1):
-        parts.append(_arch_band(s * span / 4, span / 2, k, ys, w1, top))
+        parts.append(_arch_band(s * span / 4, span / 2, k, ys, w1))
     parts.append(_rect(-w1 / 2, -hy - 1, w1 / 2, ys))
     # four sub-lancets + sub-mullions
     for s in (-1, 1):
         for t in (-1, 1):
-            parts.append(_arch_band(s * span / 4 + t * span / 8, span / 4, k, ys, w2, top))
+            parts.append(_arch_band(s * span / 4 + t * span / 8, span / 4, k, ys, w2))
         parts.append(_rect(s * span / 4 - w2 / 2, -hy - 1, s * span / 4 + w2 / 2, ys))
     # oculi in the lancet heads
     for x, y, r in L.oculi:
@@ -365,13 +390,12 @@ def strokes(p: Params) -> Sketch:
 def _rose_geometry(p: Params, x, y, rc):
     """Spoke angles, spoke end radius, petal head arcs for a rose of clear radius rc."""
     n = p.rose_spokes
-    w2 = p.bar_secondary
-    r_ring = rc + w2 / 2 * 0  # centre-line of petal tips = clear radius (tips merge in ring)
+    r_tip = rc  # petal tips end on the ring's inner edge (they merge into the ring)
     r_hub = p.rose_hub_frac * (rc + p.bar_primary / 2)
     r_end = p.rose_head_frac * rc
     phase = 90 + 180 / n   # no spoke on the vertical seam
     angles = [math.radians(phase + 360 * i / n) for i in range(n)]
-    return n, r_hub, r_end, r_ring, angles
+    return n, r_hub, r_end, r_tip, angles
 
 
 def _petal_arcs(x, y, a0, a1, r_end, r_tip):
@@ -398,8 +422,8 @@ def _rose_strokes(p: Params, x, y, rc) -> list[Sketch]:
     out = [_ring(x, y, r_hub, w2)]
     for a in angles:
         out.append(_line_stroke(x + r_hub * math.cos(a), y + r_hub * math.sin(a),
-                                x + (r_end + 0.5) * math.cos(a),
-                                y + (r_end + 0.5) * math.sin(a), w2))
+                                x + (r_end + p.spoke_overlap) * math.cos(a),
+                                y + (r_end + p.spoke_overlap) * math.sin(a), w2))
     for i in range(n):
         a0, a1 = angles[i], angles[i] + 2 * math.pi / n
         (c0x, c0y, rho0), (c1x, c1y, rho1) = _petal_arcs(x, y, a0, a1, r_end, r_tip)
@@ -529,11 +553,16 @@ def _envelope(p: Params) -> Part:
     return env + Pos(0, 0, p.frame_h - e) * extrude(Rectangle(W, H), e, taper=45)
 
 
-def pin_holes(p: Params) -> list[tuple[str, tuple[float, float, float]]]:
-    """Alignment pin hole axes on the front seams: (axis 'x'|'y', centre xyz)."""
+def pin_holes(p: Params) -> list[tuple[str, tuple[float, float, float], float]]:
+    """Alignment pin holes on the front seams: (axis 'x'|'y', centre xyz, pin diameter).
+
+    Ø3 pins in the frame on both seams; Ø1.75 (filament) pins in the two sub-mullions
+    that cross the horizontal seam."""
     W, H, fw = p.door_w, p.door_h, p.frame_w
-    out = [("y", (s * (W / 2 - fw / 2), p.split_y, p.pin_z)) for s in (-1, 1)]
-    out += [("x", (0.0, s * (H / 2 - fw / 2), p.pin_z)) for s in (-1, 1)]
+    out = [("y", (s * (W / 2 - fw / 2), p.split_y, p.pin_z), p.pin_d) for s in (-1, 1)]
+    out += [("x", (0.0, s * (H / 2 - fw / 2), p.pin_z), p.pin_d) for s in (-1, 1)]
+    out += [("y", (s * p.inner_w / 4, p.split_y, p.mullion_pin_z), p.mullion_pin_d)
+            for s in (-1, 1)]
     return out
 
 
@@ -553,14 +582,33 @@ def pivot_axis(p: Params) -> tuple[float, float]:
     return s * (p.door_w / 2 - p.pivot_a), p.frame_h - p.pivot_b
 
 
+def vertical_play(p: Params) -> float:
+    """Total vertical play of the door between the two pivot collars."""
+    return 2 * (p.gap_tb - p.pivot_collar_h)
+
+
 def pivot_hole_depth(p: Params) -> float:
-    # deep enough to lift the door over the bottom pin while it hangs on the top pin
-    return 2 * p.pivot_pin_h + p.gap_tb + 1.0
+    """Pin engagement + the door's vertical play + a margin (the pin never bottoms)."""
+    return p.pivot_pin_h + vertical_play(p) + p.pivot_hole_extra
+
+
+def door_depth(p: Params) -> float:
+    return p.frame_h + p.ring_t
 
 
 def knob_xy(p: Params) -> tuple[float, float]:
     s = 1 if p.hinge_left else -1
-    return s * (p.door_w / 2 - p.frame_w / 2), p.knob_y
+    return s * (p.door_w / 2 - p.knob_x_in), p.knob_y
+
+
+def stop_magnet(p: Params) -> tuple[float, float]:
+    """(x, y) of the catch magnet in door coordinates (free side, bottom rail)."""
+    s = 1 if p.hinge_left else -1
+    bx, _, bz = p.stop_block
+    x = s * (p.cell_w / 2 - p.stop_inset - bx / 2)
+    # magnet height above the board minus the door bottom (resting on the collar)
+    y = -p.door_h / 2 + (p.pivot_plate_t + bz / 2) - (p.pivot_plate_t + p.pivot_collar_h)
+    return x, y
 
 
 def _cyl_along(axis: str, c, d, length) -> Part:
@@ -574,15 +622,34 @@ def _cyl_along(axis: str, c, d, length) -> Part:
 
 @lru_cache(maxsize=4)
 def front_body(p: Params) -> Part:
-    """Frame + moulded tracery without any drilled holes (a pure height field)."""
+    """Frame + moulded tracery + knob boss, without drilled holes (a pure height field)."""
     body = _envelope(p).cut(*_light_cutters(p))
     # frame above the tracery: chamfer up to frame_h. It must start outside every light
     # offset (max profile d), otherwise the frame would overhang the moulding.
     zt = tracery_top(p)
     c0 = mullion_profile(p)[-1][0] + p.frame_chamfer_start
     clear = Rectangle(p.inner_w + 2 * c0, p.inner_h + 2 * c0)
-    return body - Pos(0, 0, zt) * extrude(clear, p.frame_h - zt + 1,
+    body = body - Pos(0, 0, zt) * extrude(clear, p.frame_h - zt + 1,
                                           taper=-p.frame_chamfer_angle)
+    # flat round boss on the stile so the knob seats on a plane (spot face)
+    kx, ky = knob_xy(p)
+    boss = Pos(kx, ky, 0) * Cylinder(p.knob_d / 2 + p.knob_boss_clear, p.frame_h,
+                                     align=(Align.CENTER, Align.CENTER, Align.MIN))
+    return body + (boss & _envelope(p))
+
+
+def front_holes(p: Params) -> dict[str, list[Part]]:
+    holes = {"pins": [_cyl_along(a, c, d + p.pin_hole_clear, 2 * p.pin_depth)
+                      for a, c, d in pin_holes(p)]}
+    holes["screws"] = [Pos(x, y, 0) * Cylinder(p.screw_pilot_d / 2, 2 * p.screw_pilot_depth)
+                       for x, y in ring_screws(p)]
+    kx, ky = knob_xy(p)
+    holes["knob"] = [Pos(kx, ky, 0) * Cylinder(p.knob_screw_d / 2, 4 * p.frame_h)]
+    ax, az = pivot_axis(p)
+    holes["pivot"] = [_cyl_along("y", (ax, s * p.door_h / 2, az),
+                                 p.pivot_pin_d + p.pivot_hole_clear, 2 * pivot_hole_depth(p))
+                      for s in (-1, 1)]
+    return holes
 
 
 @lru_cache(maxsize=4)
@@ -590,18 +657,7 @@ def front(p: Params) -> Part:
     """The complete (unsplit) front with pin, screw, knob and pivot holes; back on Z=0.
 
     The horizontal pin / pivot holes are the only overhangs (bridges <= 6.4 mm)."""
-    body = front_body(p)
-    holes = [_cyl_along(a, c, p.pin_d + p.pin_hole_clear, 2 * p.pin_depth)
-             for a, c in pin_holes(p)]
-    holes += [Pos(x, y, 0) * Cylinder(p.screw_pilot_d / 2, 2 * p.screw_pilot_depth)
-              for x, y in ring_screws(p)]
-    kx, ky = knob_xy(p)
-    holes.append(Pos(kx, ky, 0) * Cylinder(p.knob_screw_d / 2, 4 * p.frame_h))
-    ax, az = pivot_axis(p)
-    for s in (-1, 1):
-        holes.append(_cyl_along("y", (ax, s * p.door_h / 2, az), p.pivot_pin_d + p.pivot_hole_clear,
-                                2 * pivot_hole_depth(p)))
-    return body.cut(*holes)
+    return front_body(p).cut(*[h for hs in front_holes(p).values() for h in hs])
 
 
 def _quadrants(p: Params) -> dict[str, tuple[float, float, float, float]]:
@@ -626,7 +682,8 @@ def front_segments(p: Params) -> dict[str, Part]:
 
 
 # --------------------------------------------------------------------------------------
-# Back frame (acrylic rebate) - printed lip down; door coordinates z in [-ring_t, 0]
+# Back frame (acrylic rebate) - door coordinates z in [-ring_t, 0]; printed lip (z min)
+# down, which is already its orientation in door coordinates.
 # --------------------------------------------------------------------------------------
 @lru_cache(maxsize=4)
 def back_frame(p: Params) -> Part:
@@ -640,6 +697,10 @@ def back_frame(p: Params) -> Part:
              for x, y in ring_screws(p)]
     kx, ky = knob_xy(p)
     holes.append(Pos(kx, ky, 0) * Cylinder(p.knob_screw_d / 2, 4 * p.ring_t))
+    mx, my = stop_magnet(p)
+    md, mt = p.magnet_d + p.magnet_clear, p.magnet_t + p.magnet_clear
+    holes.append(Pos(mx, my, -p.ring_t) * Cylinder(
+        md / 2, mt, align=(Align.CENTER, Align.CENTER, Align.MIN)))
     return ring.cut(*holes)
 
 
@@ -661,47 +722,56 @@ def back_segments(p: Params) -> dict[str, Part]:
 
 
 # --------------------------------------------------------------------------------------
-# Hardware parts (print coordinates directly)
+# Hardware parts (print coordinates directly; origin = cell side wall / front edge)
 # --------------------------------------------------------------------------------------
+def plate_screw_y(p: Params) -> float:
+    """Screw holes sit behind the door so the heads never touch it."""
+    return door_depth(p) + p.plate_screw_margin + p.screw_head_d / 2
+
+
 def pivot_plate(p: Params) -> Part:
-    """Plate screwed to the cell board, flush with the cell front and side wall.
-    Origin: plate corner at the cell side wall / front edge; pin up."""
+    """Plate screwed to the cell board, flush with the cell front and side wall; collar
+    and pin up. The pin carries the door through a hole in its top / bottom rail."""
     px, py = p.pivot_plate
     plate = _box2(0, 0, px, py, 0, p.pivot_plate_t)
     cx, cy = p.gap_side + p.pivot_a, p.pivot_b
     plate += Pos(cx, cy, p.pivot_plate_t) * Cylinder(
-        p.pivot_collar_d / 2, p.gap_tb, align=(Align.CENTER, Align.CENTER, Align.MIN))
-    plate += Pos(cx, cy, p.pivot_plate_t + p.gap_tb) * Cylinder(
+        p.pivot_collar_d / 2, p.pivot_collar_h, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    plate += Pos(cx, cy, p.pivot_plate_t + p.pivot_collar_h) * Cylinder(
         p.pivot_pin_d / 2, p.pivot_pin_h, align=(Align.CENTER, Align.CENTER, Align.MIN))
-    for x, y in ((px - 9, 8), (px - 9, py - 8)):
-        plate -= Pos(x, y, 0) * Cylinder(p.wood_screw_d / 2, 10)
+    for x in p.plate_screw_x:
+        plate -= Pos(x, plate_screw_y(p), 0) * Cylinder(p.wood_screw_d / 2,
+                                                         4 * p.pivot_plate_t)
     return plate
 
 
 def stop_plate(p: Params) -> Part:
-    """Door stop on the free side of the bottom board; the block sits behind the door
-    back (plate origin at cell side wall / front edge)."""
+    """Door stop + magnetic catch on the free side of the bottom board. The block sits
+    behind the door back; its magnet faces the magnet in the back frame."""
     bx, by, bz = p.stop_block
-    depth_door = p.frame_h + p.ring_t
-    py = depth_door + 0.5 + by + 4
-    plate = _box2(0, 0, bx + 12, py, 0, p.pivot_plate_t)
-    plate += _box2(2, depth_door + 0.5, 2 + bx, depth_door + 0.5 + by,
-                   0, p.pivot_plate_t + bz)
-    for x, y in ((bx + 6, 6), (bx + 6, py - 6)):
-        plate -= Pos(x, y, 0) * Cylinder(p.wood_screw_d / 2, 10)
+    y0 = door_depth(p) + p.stop_gap               # block front face
+    y_scr2 = y0 + by + p.plate_screw_margin + p.screw_head_d / 2
+    plate_x = p.stop_inset + bx + p.stop_plate_extra
+    plate_y = y_scr2 + p.screw_head_d / 2 + p.plate_screw_margin
+    plate = _box2(0, 0, plate_x, plate_y, 0, p.pivot_plate_t)
+    plate += _box2(p.stop_inset, y0, p.stop_inset + bx, y0 + by, 0, p.pivot_plate_t + bz)
+    md, mt = p.magnet_d + p.magnet_clear, p.magnet_t + p.magnet_clear
+    plate -= _cyl_along("y", (p.stop_inset + bx / 2, y0, p.pivot_plate_t + bz / 2), md, 2 * mt)
+    for x, y in ((p.stop_inset + bx + p.stop_plate_extra / 2, plate_screw_y(p)),
+                 (p.stop_inset + bx / 2, y_scr2)):
+        plate -= Pos(x, y, 0) * Cylinder(p.wood_screw_d / 2, 4 * p.pivot_plate_t)
     return plate
 
 
 def knob(p: Params) -> Part:
     """Octagonal knob with a pyramidal (finial) top; M4 nut trap in the base."""
-    from build123d import RegularPolygon
-
     r = p.knob_d / 2
-    body_h = p.knob_h - r * 0.45
+    body_h = p.knob_h - r * p.knob_cap_frac
     k = extrude(RegularPolygon(r, 8), body_h)
-    k += Pos(0, 0, body_h) * extrude(RegularPolygon(r, 8), p.knob_h - body_h, taper=40)
-    k -= Cylinder(p.knob_screw_d / 2, 2 * (p.knob_h - 3))
-    k -= extrude(RegularPolygon(p.knob_nut_af / math.sqrt(3), 6), 3.5)
+    k += Pos(0, 0, body_h) * extrude(RegularPolygon(r, 8), p.knob_h - body_h,
+                                     taper=p.knob_cap_taper)
+    k -= Cylinder(p.knob_screw_d / 2, 2 * p.knob_screw_engage)
+    k -= extrude(RegularPolygon(p.knob_nut_af / math.sqrt(3), 6), p.knob_nut_t)
     return k
 
 
@@ -721,7 +791,6 @@ def build(p: Params | None = None) -> dict[str, Part]:
     p = p or Params()
     parts: dict[str, Part] = {}
     parts.update(front_segments(p))
-    # back frame is printed lip (back side) down: flip so z in [0, ring_t] with lip at 0
     parts.update(back_segments(p))
     parts["pivot_plate_top"] = pivot_plate(p)
     parts["pivot_plate_bottom"] = pivot_plate(p)
@@ -730,27 +799,28 @@ def build(p: Params | None = None) -> dict[str, Part]:
     return {k: _on_bed(v, p.bed) for k, v in parts.items()}
 
 
-def to_assembly(p: Params, part: Part, door_z: float = 0.0) -> Part:
+def to_assembly(p: Params, part: Part) -> Part:
     """Door print coordinates -> assembly (front flush with the cell front at Y=0)."""
-    return Pos(0, p.frame_h, 0) * Rot(90, 0, 0) * part.translate((0, 0, door_z))
+    return Pos(0, p.frame_h, 0) * Rot(90, 0, 0) * part
 
 
 def assembly(p: Params | None = None) -> dict[str, Part]:
+    """Door hanging on the bottom collar (lowest position of its vertical play)."""
     p = p or Params()
+    dz = -(vertical_play(p) / 2)
     out: dict[str, Part] = {}
     for k, v in front_segments(p).items():
-        out[k] = to_assembly(p, v)
-    out["back_frame"] = to_assembly(p, back_frame(p))
+        out[k] = Pos(0, 0, dz) * to_assembly(p, v)
+    out["back_frame"] = Pos(0, 0, dz) * to_assembly(p, back_frame(p))
     sheet = _box2(-p.sheet_w / 2, -p.sheet_h / 2, p.sheet_w / 2, p.sheet_h / 2,
                   -p.sheet_t, 0)
-    out["ref_plexi"] = to_assembly(p, sheet)
-    # hinge plates (pins on the pivot axis), stop on the free side, knob on the front
-    from build123d import mirror
-
+    out["ref_plexi"] = Pos(0, 0, dz) * to_assembly(p, sheet)
+    kx, ky = knob_xy(p)
+    out["knob"] = Pos(kx, 0, ky + dz) * Rot(90, 0, 0) * knob(p)
+    # hinge plates (pins on the pivot axis), stop on the free side
     sgn = -1 if p.hinge_left else 1
     ax = sgn * (p.door_w / 2 - p.pivot_a)
-    cx = p.gap_side + p.pivot_a
-    pl = pivot_plate(p).translate((-cx, 0, 0))
+    pl = pivot_plate(p).translate((-(p.gap_side + p.pivot_a), 0, 0))
     if not p.hinge_left:
         pl = mirror(pl, Plane.YZ)
     out["pivot_plate_bottom"] = Pos(ax, 0, -p.cell_h / 2) * pl
@@ -758,15 +828,13 @@ def assembly(p: Params | None = None) -> dict[str, Part]:
     st = stop_plate(p)
     st = mirror(st, Plane.YZ) if p.hinge_left else st
     out["stop_plate"] = Pos(-sgn * p.cell_w / 2, 0, -p.cell_h / 2) * st
-    kx, ky = knob_xy(p)
-    out["knob"] = Pos(kx, 0, ky) * Rot(90, 0, 0) * knob(p)
     # KALLAX cell boards around the opening (shortened depth for the renders)
-    cw, ch, t, d = p.cell_w, p.cell_h, p.board_t, 60.0
-    out["ref_kallax_cell"] = (
+    cw, ch, t, d = p.cell_w, p.cell_h, p.board_t, p.ref_cell_depth
+    cell = (
         _box2(-cw / 2 - t, ch / 2, cw / 2 + t, ch / 2 + t, 0, d)
         + _box2(-cw / 2 - t, -ch / 2 - t, cw / 2 + t, -ch / 2, 0, d)
         + _box2(-cw / 2 - t, -ch / 2, -cw / 2, ch / 2, 0, d)
         + _box2(cw / 2, -ch / 2, cw / 2 + t, ch / 2, 0, d)
     )
-    out["ref_kallax_cell"] = Rot(-90, 0, 0) * out["ref_kallax_cell"]
+    out["ref_kallax_cell"] = Rot(-90, 0, 0) * cell
     return out

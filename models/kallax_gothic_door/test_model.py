@@ -3,7 +3,15 @@ import itertools
 import math
 
 import pytest
-from build123d import Axis, Box, Plane, Pos, Vector
+from build123d import (
+    Axis,
+    Box,
+    Plane,
+    Pos,
+    Sketch,
+    Vector,
+    mirror,
+)
 
 from tools.checks import (
     assert_iou_at_least,
@@ -32,8 +40,18 @@ def front():
 
 
 @pytest.fixture(scope="module")
+def assembly():
+    return M.assembly(P)
+
+
+@pytest.fixture(scope="module")
 def segments():
     return M.front_segments(P)
+
+
+def _ivol(a, b) -> float:
+    r = a & b
+    return 0.0 if r is None else r.volume
 
 
 def _section_area(shape, z, t=0.2):
@@ -51,15 +69,29 @@ def test_r1_door_envelope_matches_kallax_opening(front):
     assert (P.cell_w, P.cell_h) == (336.0, 336.0)
 
 
-def test_r2_clearances():
-    assert 1.0 <= P.gap_side <= 3.0
-    assert P.door_w + 2 * P.gap_side == pytest.approx(P.cell_w)
-    door_depth = P.frame_h + P.ring_t
-    assert 15.0 <= door_depth <= 25.0
+def test_r2_clearances(assembly):
+    """Measured on the assembly: side gaps, top/bottom gaps to the pivot collars."""
+    door = [v for k, v in assembly.items() if k.startswith("front_")]
+    x0 = min(d.bounding_box().min.X for d in door)
+    x1 = max(d.bounding_box().max.X for d in door)
+    z0 = min(d.bounding_box().min.Z for d in door)
+    z1 = max(d.bounding_box().max.Z for d in door)
+    for gap in (x0 + P.cell_w / 2, P.cell_w / 2 - x1):
+        assert 1.0 <= gap <= 3.0
+    bottom_collar = assembly["pivot_plate_bottom"]
+    top_collar = assembly["pivot_plate_top"]
+    # door rests on the bottom collar and has vertical play below the top collar
+    assert z0 == pytest.approx(-P.cell_h / 2 + P.pivot_plate_t + P.pivot_collar_h, abs=1e-3)
+    top_gap = (P.cell_h / 2 - P.pivot_plate_t - P.pivot_collar_h) - z1
+    assert top_gap >= 0.5
+    # the plates' flat faces stay outside the door (only the pins enter it)
+    assert bottom_collar.bounding_box().min.Z == pytest.approx(-P.cell_h / 2)
+    assert top_collar.bounding_box().max.Z == pytest.approx(P.cell_h / 2)
+    assert 15.0 <= M.door_depth(P) <= 25.0
 
 
 # --- R3: gothic composition ------------------------------------------------------------
-def test_r3_main_arch_is_pointed_and_reaches_top_rail():
+def test_r3_main_arch_is_pointed_and_reaches_top_rail(front):
     L = M.layout(P)
     R = P.arch_k * L.span
     # two arcs with different centres meet at an angle -> pointed apex on the axis
@@ -71,6 +103,12 @@ def test_r3_main_arch_is_pointed_and_reaches_top_rail():
     half_angle = math.degrees(math.asin((R - L.span / 2) / R))
     assert 2 * (90 - half_angle) < 180 - 10
     assert 0.5 < P.arch_k <= 1.2
+    # built solid: the apex bar merges into the top rail (material all the way up),
+    # while just beside the apex (below the rail) the spandrel lights are open
+    hy = P.inner_h / 2
+    for y in (hy - 3, hy - 8, hy + 3):
+        assert front.is_inside(Vector(0, y, 1.0)), y
+    assert not front.is_inside(Vector(30, hy - 3, 1.0))
 
 
 def test_r3_rose_window_centred_and_tangent_to_arches():
@@ -97,10 +135,8 @@ def test_r3_rose_spokes_radial():
 
 
 def test_r3_lights_symmetric_about_axis():
-    lights = M.lights(P)
-    areas_l = sorted(round(f.area, 1) for f in lights if f.center().X < -1)
-    areas_r = sorted(round(f.area, 1) for f in lights if f.center().X > 1)
-    assert areas_l == areas_r
+    fe = M.front_elevation(P)
+    assert_iou_at_least(mirror(fe, Plane.YZ), fe, 0.999)
 
 
 # --- R4: transparency --------------------------------------------------------------------
@@ -195,19 +231,14 @@ def test_r8_bar_widths():
 
 
 # --- R9: glazing ----------------------------------------------------------------------------
-def test_r9_rebate_fits_sheet():
-    assert P.pocket_t >= P.sheet_t + 0.3
-    assert P.sheet_clear_xy >= 0.3
-    # sheet covers the whole glazed field and is held by the lip on all sides
-    assert P.sheet_w > P.inner_w and P.sheet_h > P.inner_h
-    assert P.sheet_w + 2 * P.sheet_clear_xy < P.door_w - 2 * 5
-
-
 def test_r9_plexi_sheet_cutting_outline():
+    """The DXF outline covers every light and fits the rebate (§6 tolerances)."""
     sheet = M.sketches(P)["plexi_sheet"]
     assert bbox2d(sheet) == pytest.approx((P.sheet_w, P.sheet_h))
-    # fits the rebate with clearance on every side
-    assert P.sheet_w + 2 * P.sheet_clear_xy <= P.door_w - 2 * 5
+    lights = Sketch() + list(M.lights(P))
+    assert (lights - sheet).area == pytest.approx(0, abs=1e-6)
+    assert P.pocket_t >= P.sheet_t + 0.3
+    assert P.sheet_clear_xy >= 0.3
 
 
 def test_r9_back_frame_pocket_geometry():
@@ -220,6 +251,15 @@ def test_r9_back_frame_pocket_geometry():
     assert ring.is_inside(Vector(P.door_w / 2 - 1, 0, -1))
     # lip opening equals the glazed field: no light is shadowed by the lip
     assert not ring.is_inside(Vector(P.inner_w / 2 - 0.5, 0, -P.ring_t + 0.5))
+    # the measured pocket (built geometry) is >= sheet + clearance in X, Y and depth
+    pocket_x = max(x for x in [P.sheet_w / 2 + d / 10 for d in range(20)]
+                   if not ring.is_inside(Vector(x - 0.01, 0, -1)))
+    assert pocket_x >= P.sheet_w / 2 + 0.3
+
+
+def test_r9_back_frame_screws_engage():
+    engage = P.ring_screw_len - P.ring_t
+    assert 6.0 <= engage <= P.screw_pilot_depth - 0.5
 
 
 # --- R10: printability ----------------------------------------------------------------------
@@ -267,8 +307,10 @@ def test_r12_segments_tile_the_door(segments, front):
 
 
 def test_r12_pin_holes_match_across_seams(segments):
-    r = (P.pin_d + P.pin_hole_clear) / 2
-    for axis, (x, y, z) in M.pin_holes(P):
+    holes = M.pin_holes(P)
+    assert sum(1 for *_, d in holes if d == P.mullion_pin_d) == 2   # sub-mullion pins
+    for axis, (x, y, z), d in holes:
+        r = (d + P.pin_hole_clear) / 2
         hits = 0
         for seg in segments.values():
             for side in (-1, 1):
@@ -320,7 +362,8 @@ def test_r12_back_segments_count_and_seams(parts):
 def test_r13_pivot_holes_on_axis(segments):
     ax, az = M.pivot_axis(P)
     depth = M.pivot_hole_depth(P)
-    assert depth >= 2 * P.pivot_pin_h + P.gap_tb
+    # the pin never bottoms out, whatever the door's vertical position
+    assert depth >= P.pivot_pin_h + M.vertical_play(P) + 0.5
     found = 0
     for seg in segments.values():
         for s in (-1, 1):
@@ -343,23 +386,93 @@ def test_r13_hinge_side_swing_clearance(segments):
     assert P.pivot_pin_d + P.pivot_hole_clear <= 10.0   # bridge rule (AGENTS.md 6)
 
 
-def test_r13_pin_and_plate_mate():
+def test_r13_pivot_hole_is_fully_inside_material():
+    """The pivot holes must not break out into the frame chamfer / moulding."""
+    body, env = M.front_body(P), M._envelope(P)
+    for hole in M.front_holes(P)["pivot"]:
+        assert (hole & body).volume == pytest.approx((hole & env).volume, rel=1e-4)
+
+
+def test_r13_pin_and_plate_mate(assembly):
+    """Built pin vs built door hole: coaxial, sliding fit, pin inside the hole."""
     plate = M.pivot_plate(P)
     bb = plate.bounding_box()
-    assert bb.max.Z == pytest.approx(P.pivot_plate_t + P.gap_tb + P.pivot_pin_h)
-    # pin diameter vs door hole: sliding fit (AGENTS.md 6: +0.2..0.3 per side max)
-    assert 0.2 <= P.pivot_hole_clear <= 0.6
+    assert bb.max.Z == pytest.approx(P.pivot_plate_t + P.pivot_collar_h + P.pivot_pin_h)
+    assert 0.2 <= P.pivot_hole_clear <= 0.6   # AGENTS.md 6 sliding fit
+    door = [v for k, v in assembly.items() if k.startswith("front_")]
+    for name in ("pivot_plate_bottom", "pivot_plate_top"):
+        pl = assembly[name]
+        for d in door:
+            assert _ivol(pl, d) < 1e-3, name   # pin sits in the hole, no collision
+
+
+def test_r13_hardware_does_not_collide(assembly):
+    door = [v for k, v in assembly.items() if k.startswith("front_")] + [
+        assembly["back_frame"]]
+    for name in ("pivot_plate_bottom", "pivot_plate_top", "stop_plate", "knob",
+                 "ref_plexi"):
+        for d in door:
+            assert _ivol(assembly[name], d) < 1e-3, name
+    cell = assembly["ref_kallax_cell"]
+    for k, v in assembly.items():
+        if k != "ref_kallax_cell":
+            assert _ivol(v, cell) < 1e-3, k
+
+
+def test_r13_plate_screw_heads_behind_door():
+    assert M.plate_screw_y(P) - P.screw_head_d / 2 >= M.door_depth(P) + 1.0
+    py = P.pivot_plate[1]
+    assert M.plate_screw_y(P) + P.screw_head_d / 2 <= py
+
+
+def test_r13_door_can_be_installed_with_plates_on_its_pins():
+    """Install: plates on the pins, slide door+plates into the cell, open, screw down."""
+    stack = P.door_h + 2 * (P.pivot_plate_t + P.pivot_collar_h)
+    assert stack <= P.cell_h - 0.5
+    assert P.pivot_collar_h < P.gap_tb
+
+
+def test_r13_knob_seats_flat_and_clears_the_sheet(front):
+    kx, ky = M.knob_xy(P)
+    r = P.knob_d / 2 - 0.05     # the whole knob footprint lies on the flat boss
+    for i in range(8):
+        a = 2 * math.pi * i / 8
+        x, y = kx + r * math.cos(a), ky + r * math.sin(a)
+        hits = front.find_intersection_points(Axis((x, y, 50), (0, 0, -1)))
+        assert max(pt.Z for pt, _ in hits) == pytest.approx(P.frame_h, abs=1e-3)
+    assert abs(kx) + P.knob_d / 2 <= P.door_w / 2
+    # screw hole keeps >= 1 mm from the acrylic pocket edge
+    assert abs(kx) - P.knob_screw_d / 2 - (P.sheet_w / 2 + P.sheet_clear_xy) >= 1.0
+
+
+def test_r13_magnet_catch_aligned(assembly):
+    ring = M.back_frame(P)
+    mx, my = M.stop_magnet(P)
+    # pocket fully inside the door outline (>= 1 mm wall to the bottom edge)
+    md = P.magnet_d + P.magnet_clear
+    assert abs(my) + md / 2 <= P.door_h / 2 - 1.0
+    assert abs(mx) + md / 2 <= P.door_w / 2 - 1.0
+    # pocket in the back frame (from the back face) inside solid wall
+    assert not ring.is_inside(Vector(mx, my, -P.ring_t + 0.5))
+    assert ring.is_inside(Vector(mx, my, -P.ring_t + P.magnet_t + P.magnet_clear + 0.5))
+    assert ring.is_inside(Vector(mx, my + P.magnet_d / 2 + 0.8, -P.ring_t + 0.5))
+    # stop-plate pocket on the same axis (assembly coordinates)
+    st = assembly["stop_plate"]
+    door_dz = -M.vertical_play(P) / 2
+    y_face = M.door_depth(P) + P.stop_gap
+    assert not st.is_inside(Vector(mx, y_face + 0.5, my + door_dz))
+    assert st.is_inside(Vector(mx, y_face + 0.5, my + door_dz + P.magnet_d / 2 + 1.0))
 
 
 def test_r13_knob_hole_through_door_and_back_frame(front):
     kx, ky = M.knob_xy(P)
     assert not front.is_inside(Vector(kx, ky, P.frame_h / 2))
     assert not M.back_frame(P).is_inside(Vector(kx, ky, -P.ring_t / 2))
-    assert P.knob_y - 15 > P.split_y or P.knob_y + 15 < P.split_y
+    assert abs(P.knob_y - P.split_y) > P.knob_d
 
 
-def test_r13_assembly_contains_reference_geometry():
-    asm = M.assembly(P)
+def test_r13_assembly_contains_reference_geometry(assembly):
+    asm = assembly
     assert "ref_plexi" in asm and "ref_kallax_cell" in asm
     door = [v for k, v in asm.items() if k.startswith("front_")]
     for d in door:
