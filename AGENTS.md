@@ -170,10 +170,19 @@ uv run ruff check .
 
 ## 8. CI (`.github/workflows/ci.yml`)
 
-On every push/PR: lint, tests, build all models, upload artifacts
-`exports-<sha>` (STL/STEP/DXF/SVG/manifest) and `renders-<sha>` (PNG). On tags `v*` the
-exports are attached to a GitHub Release. Users download printable files from the
-Actions run or Release — never commit STL/STEP to git.
+CI builds **only what changed** (`tools/changed.py`), to keep runs and artifacts small:
+
+| Trigger | Tests | Exports (STL/STEP/DXF/SVG/PNG) |
+|---|---|---|
+| PR / push touching `models/<name>/` | that model + `tools/` | that model only |
+| PR / push touching shared code (`tools/`, `pyproject.toml`, `uv.lock`, workflow) | **all** models | changed models only |
+| Docs-only change | `tools/` only | none |
+| Tag `v*` (release) | all | **all** models, zipped per model, attached to the GitHub Release |
+| Manual run (`workflow_dispatch`, input `models`) | chosen models | chosen models (`all` = every model) |
+
+Each run uploads a single artifact `exports-<sha>` (exports + renders, kept 14 days).
+Users download printable files from the PR's Actions run or from a Release — never
+commit STL/STEP to git. To release: `git tag v0.X.0 && git push origin v0.X.0`.
 
 ## 9. Printer integration (how to go from export to print)
 
