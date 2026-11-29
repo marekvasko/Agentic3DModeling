@@ -1,25 +1,33 @@
-"""KALLAX gothic tracery door.
+"""KALLAX gothic tracery door (lift-off, magnet-held).
 
-An inset door for one empty IKEA KALLAX cell (33.6 x 33.6 cm), styled as a Geometric /
-Rayonnant gothic church window: one big pointed (equilateral-family) arch, two lancets
-each subdivided into two cusped sub-lancets with a quatrefoil oculus, a large rose
-window (ruzica) with radial spokes and pointed petals in the arch head, and glazed
-spandrels with trefoil roundels. Everything between the tracery bars is open; an opal
-(milky) acrylic sheet sits behind, located in the rebate of a printed back frame.
+An inset cover for one empty IKEA KALLAX cell (33.6 x 33.6 cm), styled as a Geometric /
+Rayonnant gothic church window. The tracery is glued onto an opal (milky) acrylic sheet
+behind it; the door rests on four printed holders taped inside the cell and is held by
+magnets. A carved boss in the rose window is the grip.
 
-How the geometry is made (see REQUIREMENTS.md for the why):
+The model is assembled from swappable components, each chosen by name in ``Params``
+(see README "How to add a variant"):
 
-1. 2D layout (front view, X right, Y up, origin = door centre). Each tracery bar is a
-   "stroke" region of a given width around a centre-line (arc / line / circle).
-   ``lights = inner field - union(strokes) - cusps``.
-2. Moulded bar section ("wein" profile): every bar point's height is a monotone
-   function of its distance ``d`` from the nearest light edge, see
-   :func:`mullion_profile`. Realised as a stack of draft-angle prisms of
-   ``door - offset(lights, d_k)``. Because the height only depends on ``d``, junctions
-   mitre exactly like real tracery and the part is a pure height field: no overhangs,
-   flat back on the bed.
-3. The front is split into printable segments (glued, pinned) and a back frame with the
-   acrylic rebate is added; small hinge / knob parts complete the set.
+=================  ===========================  ======================================
+Params field       registry                     default
+=================  ===========================  ======================================
+``layout``         ``TRACERY_LAYOUTS``          ``"rose_two_lancets"`` (2D tracery)
+``profile``        ``PROFILES``                 ``"roll_fillet"`` (bar cross-section)
+``split``          ``SPLITS``                   ``"rose_and_quarters"`` (print pieces)
+``mount``          ``MOUNTS``                   ``"magnet_holders"`` (holders + pockets)
+``grip``           ``GRIPS``                    ``"rose_boss"`` (pull)
+=================  ===========================  ======================================
+
+How the geometry is made:
+
+1. Layout -> 2D ``front_elevation`` sketch (front view, X right, Y up, origin = door
+   centre): frame + bars + cusps; its holes are the lights.
+2. Profile: every bar point's height is a monotone function of its distance ``d`` from
+   the nearest light edge (:func:`mullion_profile`), realised as a stack of draft prisms
+   of the lights offset by ``d``. Junctions mitre like real tracery and the part is a
+   pure height field: flat back on the bed, no overhangs.
+3. Grip and mount features are added / cut, then the split strategy cuts the front into
+   bed-sized, pinned pieces.
 
 Print coordinates: X = door width, Y = door height (front view), Z = out of the front
 face (back on the bed). Assembly coordinates follow AGENTS.md (Y = depth, Z = up).
@@ -28,7 +36,8 @@ from __future__ import annotations
 
 import itertools
 import math
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from functools import lru_cache
 
 from build123d import (
@@ -51,24 +60,35 @@ from build123d import (
     offset,
 )
 
+from tools.checks import BED
+
 
 @dataclass(frozen=True)
 class Params:
+    # --- component selection (see the registries) ---
+    layout: str = "rose_two_lancets"   # TRACERY_LAYOUTS key
+    profile: str = "roll_fillet"       # PROFILES key
+    split: str = "rose_and_quarters"   # SPLITS key
+    mount: str = "magnet_holders"      # MOUNTS key
+    grip: str = "rose_boss"            # GRIPS key
     # --- KALLAX cell (IKEA customer service: compartments are 33.6 x 33.6 cm) ---
     cell_w: float = 336.0          # mm, inner width of the cell opening
     cell_h: float = 336.0          # mm, inner height of the cell opening
-    cell_d: float = 390.0          # mm, cell depth (reference geometry only)
     board_t: float = 15.0          # mm, shelf board thickness (reference geometry only)
     ref_cell_depth: float = 60.0   # mm, depth of the cell boards drawn in assembly renders
-    gap_side: float = 2.0          # mm, clearance door edge <-> cell side walls
-    gap_tb: float = 1.5            # mm, clearance door edge <-> pivot plate top/bottom
+    gap_side: float = 2.0          # mm, door edge <-> cell side walls
+    gap_tb: float = 4.5            # mm, door edge <-> cell top / bottom boards (the holder
+    # tongues live here; 4.5 keeps the approved 332 x 327 layout)
+    # --- printer (Creality Ender 3 S1, repo default tools.checks.BED) ---
+    bed: tuple[float, float, float] = BED
+    bed_margin: float = 5.0        # mm, every part must fit (bed - margin) in X and Y
     # --- door body ---
     frame_w: float = 16.0          # mm, outer frame (stile/rail) width in the front view
     frame_h: float = 14.0          # mm, frame height above the back plane (print Z)
     frame_chamfer_start: float = 0.0   # mm, extra land before the frame chamfer starts
     frame_chamfer_angle: float = 30.0  # deg from vertical, inner frame chamfer
-    edge_chamfer: float = 3.0      # mm, 45 deg chamfer on the outer front edges (hinge swing)
-    # --- tracery layout ---
+    edge_chamfer: float = 3.0      # mm, 45 deg chamfer on the outer front edges
+    # --- tracery layout "rose_two_lancets" ---
     arch_k: float = 0.85           # radius / span of all pointed arches (1.0 = equilateral)
     springing_y: float | None = None   # mm, main springing line; None = apex touches top rail
     bar_primary: float = 12.0      # mm, main arch, lancet arches, central mullion, rose ring
@@ -81,7 +101,7 @@ class Params:
     spoke_overlap: float = 0.5     # mm, spokes run this far into the petal heads
     min_light_area: float = 25.0   # mm2, smaller slivers are filled solid (not printable)
     light_tip_r: float = 0.6       # mm, acute light corners are rounded to this radius
-    # --- moulded bar section (the "wein" profile), heights above the back plane ---
+    # --- profile "roll_fillet" (heights above the back plane) ---
     reveal_h: float = 3.0          # mm, vertical glass reveal at the light edge
     roll_r: float = 2.0            # mm, outer roll (bowtell) radius, first "half arch"
     cove_r: float = 1.2            # mm, hollow (cavetto) radius rising to the fillet
@@ -89,64 +109,39 @@ class Params:
     step_h: float = 0.6            # mm, quirk step up to the primary roll
     roll2_r: float = 1.0           # mm, primary-order roll radius
     arc_segments: int = 4          # facets per profile arc (draft-prism stack)
-    # --- glazing (opal acrylic sheet behind the tracery) ---
+    # --- glazing: opal acrylic glued to the flat back, same outline as the door ---
     sheet_t: float = 3.0           # mm, nominal acrylic thickness
-    sheet_clear_t: float = 0.4     # mm, extra pocket depth (sheet tolerance, AGENTS.md 6)
-    sheet_overlap: float = 3.5     # mm, sheet overlap behind the frame on each side
-    sheet_clear_xy: float = 0.5    # mm, pocket clearance around the sheet per side
-    lip_t: float = 2.0             # mm, back frame lip thickness holding the sheet
-    # --- segmentation (bed 250 x 210 x 220) ---
-    bed: tuple[float, float, float] = (250.0, 210.0, 220.0)
-    split_y: float = -85.5         # mm, horizontal seam just below the springing line, where
-    # it only crosses straight stiles / mullions (vertical seam on the central mullion x=0)
-    pin_d: float = 3.0             # mm, alignment pin (steel/brass rod or 3 mm dowel)
+    # --- split "rose_and_quarters" ---
+    split_y: float = 40.0          # mm, horizontal seam (above the lancet apexes: it only
+    # cuts the stiles and the main arch); the rose is a separate round piece
+    pin_d: float = 3.0             # mm, frame alignment pins (steel/brass rod, 3 mm dowel)
     pin_hole_clear: float = 0.3    # mm, diameter clearance of pin holes
-    pin_depth: float = 10.0        # mm, pin hole depth on each side of a seam
-    pin_z: float = 5.0             # mm, pin axis height above the back plane
-    mullion_pin_d: float = 1.75    # mm, pins across the seam in the sub-mullions (filament)
-    mullion_pin_z: float = 2.6     # mm, their axis height (inside the bar's reveal)
-    ring_seams: tuple[float, float, float, float] = (60.0, -10.0, -60.0, 60.0)
-    # back-frame seams: top x, right y, bottom x, left y (pinwheel, staggered vs front)
-    screw_hole_d: float = 3.4      # mm, back frame clearance hole (3 mm screw)
-    screw_pilot_d: float = 2.5     # mm, pilot hole in the door back
-    screw_pilot_depth: float = 10.0  # mm
-    screws_tb: tuple[float, ...] = (-125.0, -30.0, 30.0, 125.0)   # x on top/bottom sides
-    screws_lr: tuple[float, ...] = (-125.0, -35.0, 110.0)         # y on left/right sides
-    ring_screw_len: float = 12.0   # mm, back-frame screw length (BOM)
-    # --- hinge (pivot pins) / stop / knob ---
-    hinge_left: bool = True        # hinge on the left stile (seen from the front)
-    pivot_a: float = 7.0           # mm, pivot axis distance from the door hinge-side edge
-    pivot_b: float = 7.5           # mm, pivot axis distance behind the door front face
-    pivot_pin_d: float = 6.0       # mm, printed pivot pin diameter
-    pivot_pin_h: float = 8.0       # mm, pin length into the door
-    pivot_hole_clear: float = 0.4  # mm, diameter clearance of the pivot holes (sliding)
-    pivot_plate_t: float = 3.0     # mm, plate thickness on the cell board
-    pivot_plate: tuple[float, float] = (40.0, 34.0)  # mm, plate x/y size
-    pivot_collar_d: float = 12.0   # mm, bearing collar under the door
-    pivot_collar_h: float = 1.0    # mm, collar height (< gap_tb: leaves vertical play)
-    pivot_hole_extra: float = 1.0  # mm, pivot hole depth beyond pin engagement + play
-    wood_screw_d: float = 3.8      # mm, hole for 3.5 mm wood screws in plates
-    screw_head_d: float = 7.0      # mm, wood screw head diameter (must sit behind the door)
-    plate_screw_margin: float = 2.0  # mm, screw head clearance behind the door back
-    plate_screw_x: tuple[float, float] = (9.0, 30.0)  # mm, screw x from the cell wall
-    stop_block: tuple[float, float, float] = (20.0, 8.0, 12.0)  # mm x, depth, height
-    stop_inset: float = 2.0        # mm, stop block distance from the cell wall
-    stop_gap: float = 0.5          # mm, door back <-> stop block when closed
-    stop_plate_extra: float = 12.0  # mm, plate length beyond the block (screw area), x
-    magnet_d: float = 6.0          # mm, neodymium disc magnet (catch), 2 pcs
-    magnet_t: float = 3.0          # mm
-    magnet_clear: float = 0.2      # mm, diameter / depth clearance of magnet pockets
-    knob_y: float = 30.0           # mm, knob height on the free stile
-    knob_x_in: float = 8.5         # mm, knob axis distance from the door free edge
-    knob_d: float = 11.0           # mm, knob across-corners diameter
-    knob_h: float = 16.0           # mm
-    knob_cap_frac: float = 0.45    # pyramidal cap height / knob radius
-    knob_cap_taper: float = 40.0   # deg, cap face angle from vertical
-    knob_boss_clear: float = 0.5   # mm, flat boss on the stile extends this beyond the knob
-    knob_screw_d: float = 4.4      # mm, M4 clearance
-    knob_screw_engage: float = 13.0  # mm, depth of the screw hole in the knob
-    knob_nut_af: float = 7.3       # mm, M4 nut across flats + clearance
-    knob_nut_t: float = 3.5        # mm, nut trap depth
+    pin_depth: float = 10.0        # mm, frame pin hole depth on each side of a seam
+    pin_z: float = 5.0             # mm, frame pin axis height above the back plane
+    rose_pin_d: float = 1.75       # mm, radial pins across the rose seam (filament)
+    rose_pin_depth: float = 3.5    # mm, on each side of the rose seam
+    rose_pin_z: float = 2.6        # mm, axis height (inside the bar reveal)
+    rose_pin_angles: tuple[float, ...] = (45.0, 135.0, 225.0, 315.0)  # deg, at petal tips
+    # --- mount "magnet_holders" ---
+    magnet_d: float = 8.0          # mm, neodymium disc magnet diameter (8 pcs)
+    magnet_t: float = 3.0          # mm, magnet thickness
+    magnet_clear: float = 0.2      # mm, pocket diameter / depth clearance (glue fit)
+    tape_w: float = 19.0           # mm, double-sided foam tape width (holder pad width)
+    tape_min_len: float = 20.0     # mm, minimum tape pad length
+    holder_front_recess: float = 1.0   # mm, holder tongue stops this far behind the front
+    holder_block_depth: float = 10.0   # mm, stop block behind the door (magnet carrier)
+    holder_block_h: float = 20.0   # mm, stop block height above the board
+    tongue_clear: float = 0.5      # mm, tongue thickness = gap_tb - tongue_clear
+    lip_clear: float = 0.3         # mm, side lip thickness = gap_side - lip_clear
+    lip_h: float = 10.0            # mm, side lip height above the tongue
+    lip_chamfer: float = 3.0       # mm, lead-in chamfer on the lip front
+    # --- grip "rose_boss" ---
+    boss_r: float = 13.0           # mm, octagonal boss circumradius (covers the hub light)
+    boss_h: float = 12.0           # mm, height above the frame front
+    boss_cap_frac: float = 0.55    # pyramidal cap height / boss radius
+    boss_cap_taper: float = 40.0   # deg, cap face angle from vertical
+    boss_collar: float = 2.0       # mm, collar step (wider ring) height at the boss foot
+    boss_collar_extra: float = 2.0  # mm, collar radius beyond the boss
 
     # ---- derived ----
     @property
@@ -155,7 +150,7 @@ class Params:
 
     @property
     def door_h(self) -> float:
-        return self.cell_h - 2 * (self.gap_tb + self.pivot_plate_t)
+        return self.cell_h - 2 * self.gap_tb
 
     @property
     def inner_w(self) -> float:
@@ -166,20 +161,8 @@ class Params:
         return self.door_h - 2 * self.frame_w
 
     @property
-    def pocket_t(self) -> float:
-        return self.sheet_t + self.sheet_clear_t
-
-    @property
-    def ring_t(self) -> float:
-        return self.pocket_t + self.lip_t
-
-    @property
-    def sheet_w(self) -> float:
-        return self.inner_w + 2 * self.sheet_overlap
-
-    @property
-    def sheet_h(self) -> float:
-        return self.inner_h + 2 * self.sheet_overlap
+    def door_depth(self) -> float:
+        return self.frame_h + self.sheet_t
 
 
 # --------------------------------------------------------------------------------------
@@ -197,8 +180,8 @@ def _arc_pts(d0, z0, r, convex, n):
     return pts
 
 
-def mullion_profile(p: Params | None = None) -> list[tuple[float, float]]:
-    """Half section of a tracery bar as (d, z) points.
+def profile_roll_fillet(p: Params) -> list[tuple[float, float]]:
+    """Profile ``"roll_fillet"``: half section of a tracery bar as (d, z) points.
 
     ``d`` = distance from the light (glass) edge into the bar, ``z`` = height above the
     flat back. Monotone in both coordinates (a height field: printable without supports).
@@ -207,7 +190,6 @@ def mullion_profile(p: Params | None = None) -> list[tuple[float, float]]:
     bars continue with a quirk step and a second roll up to the raised central fillet.
     A bar of width w shows the part ``d <= w/2`` mirrored about its centre line.
     """
-    p = p or Params()
     n = p.arc_segments
     pts = [(0.0, 0.0), (0.0, p.reveal_h)]
     pts += _arc_pts(0.0, p.reveal_h, p.roll_r, True, n)
@@ -220,6 +202,18 @@ def mullion_profile(p: Params | None = None) -> list[tuple[float, float]]:
     d, z = pts[-1]
     pts += _arc_pts(d, z, p.roll2_r, True, n)
     return pts
+
+
+#: Bar profiles: name -> f(Params) -> monotone [(d, z), ...] half section.
+PROFILES: dict[str, Callable[[Params], list[tuple[float, float]]]] = {
+    "roll_fillet": profile_roll_fillet,
+}
+
+
+def mullion_profile(p: Params | None = None) -> list[tuple[float, float]]:
+    """The selected bar profile (``Params.profile``)."""
+    p = p or Params()
+    return PROFILES[p.profile](p)
 
 
 def profile_height(p: Params, d: float) -> float:
@@ -317,6 +311,7 @@ def _oculus(cx, span, k, ys):
 
 
 def layout(p: Params) -> Layout:
+    """Construction geometry of the ``"rose_two_lancets"`` layout."""
     span = p.inner_w
     R = p.arch_k * span
     rise = math.sqrt(R**2 - (R - span / 2) ** 2)
@@ -479,6 +474,38 @@ def cusps(p: Params) -> Sketch | None:
     return out
 
 
+# --------------------------------------------------------------------------------------
+# Tracery layouts (pluggable)
+# --------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class TraceryLayout:
+    """Result of a layout function.
+
+    material: bars + cusps inside the glazed field (the frame is added generically).
+    features: named construction features other components may use, e.g.
+              ``{"rose": (x, y, centre-line radius)}`` for the rose split / rose boss.
+    """
+    material: Sketch
+    features: dict = field(default_factory=dict)
+
+
+def layout_rose_two_lancets(p: Params) -> TraceryLayout:
+    """Pointed main arch, 2 lancets x 2 cusped sub-lancets, quatrefoil oculi, 8-spoke
+    rose window, trefoil spandrel roundels (approved in issue #1)."""
+    return TraceryLayout(strokes(p) + cusps(p), {"rose": layout(p).rose})
+
+
+#: Tracery layouts: name -> f(Params) -> TraceryLayout.
+TRACERY_LAYOUTS: dict[str, Callable[[Params], TraceryLayout]] = {
+    "rose_two_lancets": layout_rose_two_lancets,
+}
+
+
+@lru_cache(maxsize=4)
+def tracery(p: Params) -> TraceryLayout:
+    return TRACERY_LAYOUTS[p.layout](p)
+
+
 @lru_cache(maxsize=4)
 def front_elevation(p: Params | None = None) -> Sketch:
     """THE tracery layout: front view of the door material (frame + bars + cusps) as a
@@ -487,8 +514,8 @@ def front_elevation(p: Params | None = None) -> Sketch:
     """
     p = p or Params()
     hx, hy = p.inner_w / 2, p.inner_h / 2
-    field = _rect(-hx, -hy, hx, hy)
-    open_ = field - (strokes(p) + cusps(p))
+    field_ = _rect(-hx, -hy, hx, hy)
+    open_ = field_ - tracery(p).material
     glazed = [f for f in open_.faces() if f.area >= p.min_light_area]
     # round the acute tips of the lights (r = light_tip_r): no knife-edge corners for
     # the nozzle to trace and no degenerate near-tangent vertices for the offsets
@@ -509,9 +536,9 @@ def lights(p: Params) -> tuple[Face, ...]:
 
 
 def plexi_sheet(p: Params | None = None) -> Sketch:
-    """Cutting outline of the opal acrylic sheet (centred on the door)."""
+    """Cutting outline of the opal acrylic sheet: the door outline (glued flush)."""
     p = p or Params()
-    return Rectangle(p.sheet_w, p.sheet_h)
+    return Rectangle(p.door_w, p.door_h)
 
 
 def sketches(p: Params | None = None) -> dict[str, Sketch]:
@@ -521,8 +548,24 @@ def sketches(p: Params | None = None) -> dict[str, Sketch]:
 
 
 # --------------------------------------------------------------------------------------
-# 3D front
+# Generic 3D helpers
 # --------------------------------------------------------------------------------------
+def _box2(x0, y0, x1, y1, z0, z1) -> Part:
+    return Pos((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2) * Box(x1 - x0, y1 - y0, z1 - z0)
+
+
+def _cyl_along(axis: str, c, d, length) -> Part:
+    """Cylinder of diameter d centred at c along 'x', 'y', 'z' or an angle (deg, in XY)."""
+    cyl = Cylinder(d / 2, length)
+    if axis == "x":
+        cyl = Rot(0, 90, 0) * cyl
+    elif axis == "y":
+        cyl = Rot(90, 0, 0) * cyl
+    elif axis != "z":
+        cyl = Rot(0, 0, float(axis)) * Rot(0, 90, 0) * cyl
+    return Pos(*c) * cyl
+
+
 def _light_cutters(p: Params) -> list[Part]:
     """Air above the moulding of every light: one draft prism per light and profile
     segment (the light offset by d grows into the bar as the height rises)."""
@@ -553,231 +596,252 @@ def _envelope(p: Params) -> Part:
     return env + Pos(0, 0, p.frame_h - e) * extrude(Rectangle(W, H), e, taper=45)
 
 
-def pin_holes(p: Params) -> list[tuple[str, tuple[float, float, float], float]]:
-    """Alignment pin holes on the front seams: (axis 'x'|'y', centre xyz, pin diameter).
-
-    Ø3 pins in the frame on both seams; Ø1.75 (filament) pins in the two sub-mullions
-    that cross the horizontal seam."""
-    W, H, fw = p.door_w, p.door_h, p.frame_w
-    out = [("y", (s * (W / 2 - fw / 2), p.split_y, p.pin_z), p.pin_d) for s in (-1, 1)]
-    out += [("x", (0.0, s * (H / 2 - fw / 2), p.pin_z), p.pin_d) for s in (-1, 1)]
-    out += [("y", (s * p.inner_w / 4, p.split_y, p.mullion_pin_z), p.mullion_pin_d)
-            for s in (-1, 1)]
-    return out
-
-
-def ring_screws(p: Params) -> list[tuple[float, float]]:
-    """(x, y) of the back-frame screws (centred in the back-frame wall)."""
-    W, H = p.door_w, p.door_h
-    xs = (W / 2 + (p.sheet_w / 2 + p.sheet_clear_xy)) / 2
-    ys = (H / 2 + (p.sheet_h / 2 + p.sheet_clear_xy)) / 2
-    pts = [(x, s * ys) for x in p.screws_tb for s in (-1, 1)]
-    pts += [(s * xs, y) for y in p.screws_lr for s in (-1, 1)]
-    return pts
-
-
-def pivot_axis(p: Params) -> tuple[float, float]:
-    """(x, z) of the pivot axis in door print coordinates."""
-    s = -1 if p.hinge_left else 1
-    return s * (p.door_w / 2 - p.pivot_a), p.frame_h - p.pivot_b
-
-
-def vertical_play(p: Params) -> float:
-    """Total vertical play of the door between the two pivot collars."""
-    return 2 * (p.gap_tb - p.pivot_collar_h)
-
-
-def pivot_hole_depth(p: Params) -> float:
-    """Pin engagement + the door's vertical play + a margin (the pin never bottoms)."""
-    return p.pivot_pin_h + vertical_play(p) + p.pivot_hole_extra
-
-
-def door_depth(p: Params) -> float:
-    return p.frame_h + p.ring_t
-
-
-def knob_xy(p: Params) -> tuple[float, float]:
-    s = 1 if p.hinge_left else -1
-    return s * (p.door_w / 2 - p.knob_x_in), p.knob_y
-
-
-def stop_magnet(p: Params) -> tuple[float, float]:
-    """(x, y) of the catch magnet in door coordinates (free side, bottom rail)."""
-    s = 1 if p.hinge_left else -1
-    bx, _, bz = p.stop_block
-    x = s * (p.cell_w / 2 - p.stop_inset - bx / 2)
-    # magnet height above the board minus the door bottom (resting on the collar)
-    y = -p.door_h / 2 + (p.pivot_plate_t + bz / 2) - (p.pivot_plate_t + p.pivot_collar_h)
-    return x, y
-
-
-def _cyl_along(axis: str, c, d, length) -> Part:
-    cyl = Cylinder(d / 2, length)
-    if axis == "x":
-        cyl = Rot(0, 90, 0) * cyl
-    elif axis == "y":
-        cyl = Rot(90, 0, 0) * cyl
-    return Pos(*c) * cyl
-
-
 @lru_cache(maxsize=4)
-def front_body(p: Params) -> Part:
-    """Frame + moulded tracery + knob boss, without drilled holes (a pure height field)."""
+def front_moulded(p: Params) -> Part:
+    """Frame + moulded tracery (layout x profile), back on Z=0, no grip, no holes."""
     body = _envelope(p).cut(*_light_cutters(p))
     # frame above the tracery: chamfer up to frame_h. It must start outside every light
     # offset (max profile d), otherwise the frame would overhang the moulding.
     zt = tracery_top(p)
     c0 = mullion_profile(p)[-1][0] + p.frame_chamfer_start
     clear = Rectangle(p.inner_w + 2 * c0, p.inner_h + 2 * c0)
-    body = body - Pos(0, 0, zt) * extrude(clear, p.frame_h - zt + 1,
+    return body - Pos(0, 0, zt) * extrude(clear, p.frame_h - zt + 1,
                                           taper=-p.frame_chamfer_angle)
-    # flat round boss on the stile so the knob seats on a plane (spot face)
-    kx, ky = knob_xy(p)
-    boss = Pos(kx, ky, 0) * Cylinder(p.knob_d / 2 + p.knob_boss_clear, p.frame_h,
-                                     align=(Align.CENTER, Align.CENTER, Align.MIN))
-    return body + (boss & _envelope(p))
+
+
+# --------------------------------------------------------------------------------------
+# Grips (pluggable): name -> f(Params) -> Grip
+# --------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Grip:
+    solid: Part | None          # added to the front (door print coordinates)
+    footprint: Sketch | None    # its outline on the back plane (fills lights there)
+
+
+def grip_none(p: Params) -> Grip:
+    return Grip(None, None)
+
+
+def grip_rose_boss(p: Params) -> Grip:
+    """Carved octagonal boss with a pyramidal finial in the rose hub - the classic
+    central boss of a wheel window, standing proud of the door so it can be pinched
+    to pull the door off its magnets."""
+    feats = tracery(p).features
+    assert "rose" in feats, "grip 'rose_boss' needs a layout with a rose window"
+    x, y, _ = feats["rose"]
+    r = p.boss_r
+    top = p.frame_h + p.boss_h
+    cap_h = r * p.boss_cap_frac
+    collar = Pos(x, y, 0) * extrude(RegularPolygon(r + p.boss_collar_extra, 8),
+                                    tracery_top(p) + p.boss_collar)
+    shaft = Pos(x, y, 0) * extrude(RegularPolygon(r, 8), top - cap_h)
+    cap = Pos(x, y, top - cap_h) * extrude(RegularPolygon(r, 8), cap_h,
+                                           taper=p.boss_cap_taper)
+    foot = Pos(x, y) * RegularPolygon(r + p.boss_collar_extra, 8)
+    return Grip(collar + shaft + cap, foot)
+
+
+GRIPS: dict[str, Callable[[Params], Grip]] = {
+    "rose_boss": grip_rose_boss,
+    "none": grip_none,
+}
+
+
+@lru_cache(maxsize=4)
+def grip(p: Params) -> Grip:
+    return GRIPS[p.grip](p)
+
+
+# --------------------------------------------------------------------------------------
+# Mounts (pluggable): name -> Mount
+# --------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Mount:
+    door_cuts: Callable[[Params], list[Part]]          # pockets etc. in the front
+    parts: Callable[[Params], dict[str, Part]]          # printable, print orientation
+    placed: Callable[[Params], dict[str, Part]]         # assembly coordinates
+
+
+def door_magnets(p: Params) -> list[tuple[float, float]]:
+    """(x, y) of the door magnets: in the frame corners, behind the glued acrylic."""
+    mx = p.door_w / 2 - p.frame_w / 2
+    my = p.door_h / 2 - p.frame_w / 2
+    return [(sx * mx, sy * my) for sx in (-1, 1) for sy in (-1, 1)]
+
+
+def magnet_pocket(p: Params) -> tuple[float, float]:
+    """(diameter, depth) of every magnet pocket."""
+    return p.magnet_d + p.magnet_clear, p.magnet_t + p.magnet_clear
+
+
+def tongue_t(p: Params) -> float:
+    return p.gap_tb - p.tongue_clear
+
+
+def holder_dims(p: Params) -> tuple[float, float]:
+    """(width along the wall-to-door direction x, depth y) of the holder base = tape pad."""
+    width = max(p.tape_w, p.gap_side + p.frame_w / 2 + magnet_pocket(p)[0] / 2 + 2.0)
+    depth = p.door_depth + p.holder_block_depth - p.holder_front_recess
+    return width, depth
+
+
+def magnet_holder(p: Params) -> Part:
+    """Holder taped to a cell board in a corner, print orientation (tape face on Z=0).
+
+    Local axes: x from the cell side wall (x=0) inwards, y from the cell front plane
+    (y=0) into the cell, z up from the board. The door's bottom edge rests on the
+    tongue, its back (acrylic) against the stop block whose magnet faces the door
+    magnet; the thin side lip sits in the side gap and centres the door."""
+    width, depth = holder_dims(p)
+    y0, yd = p.holder_front_recess, p.door_depth
+    t = tongue_t(p)
+    h = _box2(0, y0, width, y0 + depth, 0, t)                                # tongue/base
+    h += _box2(0, yd, width, y0 + depth, 0, p.holder_block_h)                # stop block
+    lip_w = p.gap_side - p.lip_clear
+    lip = _box2(0, y0, lip_w, yd, t, t + p.lip_h)
+    # lead-in chamfer on the lip's top front corner
+    lip -= Pos(lip_w / 2, y0, t + p.lip_h) * Rot(45, 0, 0) * Box(
+        lip_w * 2, p.lip_chamfer * math.sqrt(2), p.lip_chamfer * math.sqrt(2))
+    h += lip
+    md, mt = magnet_pocket(p)
+    mx, mz = p.gap_side + p.frame_w / 2, t + p.frame_w / 2   # = door magnet (resting)
+    h -= _cyl_along("y", (mx, yd, mz), md, 2 * mt)
+    return h
+
+
+def _holder_placements(p: Params) -> dict[str, tuple[int, int]]:
+    """holder name -> (side sx, board sy): sx=-1 left wall, sy=-1 bottom board."""
+    return {"holder_bl": (-1, -1), "holder_br": (1, -1), "holder_tl": (-1, 1),
+            "holder_tr": (1, 1)}
+
+
+def _holder_in_cell(p: Params, sx: int, sy: int) -> Part:
+    h = magnet_holder(p)
+    if sx > 0:
+        h = mirror(h, Plane.YZ)
+    if sy > 0:
+        h = mirror(h, Plane.XY)
+    return Pos(sx * p.cell_w / 2, 0, sy * p.cell_h / 2) * h
+
+
+def _holders_placed(p: Params) -> dict[str, Part]:
+    return {k: _holder_in_cell(p, sx, sy) for k, (sx, sy) in _holder_placements(p).items()}
+
+
+def _holder_parts(p: Params) -> dict[str, Part]:
+    """Printable holders: left-wall type (bottom-left, and flipped top-right) and its
+    mirror (bottom-right, top-left). Mirrored copies print in the same orientation."""
+    a = magnet_holder(p)
+    b = mirror(a, Plane.YZ)
+    return {"holder_bl": a, "holder_tr": a, "holder_br": b, "holder_tl": b}
+
+
+def _magnet_cuts(p: Params) -> list[Part]:
+    md, mt = magnet_pocket(p)
+    return [Pos(x, y, 0) * Cylinder(md / 2, 2 * mt) for x, y in door_magnets(p)]
+
+
+MOUNTS: dict[str, Mount] = {
+    "magnet_holders": Mount(_magnet_cuts, _holder_parts, _holders_placed),
+}
+
+
+# --------------------------------------------------------------------------------------
+# Split strategies (pluggable): name -> f(Params) -> Split
+# --------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Split:
+    regions: dict[str, Sketch]                       # piece name -> 2D region (front view)
+    pins: list[tuple[str, tuple[float, float, float], float, float]]
+    # (axis, centre xyz, pin diameter, hole depth per side); axis 'x' | 'y' | angle(deg)
+
+
+def _frame_pins(p: Params, split_y: float) -> list:
+    W, H, fw = p.door_w, p.door_h, p.frame_w
+    pins = [("y", (s * (W / 2 - fw / 2), split_y, p.pin_z), p.pin_d, p.pin_depth)
+            for s in (-1, 1)]
+    pins += [("x", (0.0, s * (H / 2 - fw / 2), p.pin_z), p.pin_d, p.pin_depth)
+             for s in (-1, 1)]
+    return pins
+
+
+def split_quarters(p: Params) -> Split:
+    big = 1000.0
+    s = p.split_y
+    regions = {"front_tl": _rect(-big, s, 0, big), "front_tr": _rect(0, s, big, big),
+               "front_bl": _rect(-big, -big, 0, s), "front_br": _rect(0, -big, big, s)}
+    return Split(regions, _frame_pins(p, s))
+
+
+def split_rose_and_quarters(p: Params) -> Split:
+    """The rose window is one round piece (cut along its ring's centre-line, so the hub
+    is never split); the rest is cut into quarters at x=0 and y=split_y."""
+    feats = tracery(p).features
+    assert "rose" in feats, "split 'rose_and_quarters' needs a layout with a rose window"
+    x, y, r = feats["rose"]
+    q = split_quarters(p)
+    disk = _disk(x, y, r)
+    regions = {k: v - disk for k, v in q.regions.items()}
+    regions["front_rose"] = disk
+    pins = list(q.pins)
+    for a in p.rose_pin_angles:
+        t = math.radians(a)
+        pins.append((str(a), (x + r * math.cos(t), y + r * math.sin(t), p.rose_pin_z),
+                     p.rose_pin_d, p.rose_pin_depth))
+    return Split(regions, pins)
+
+
+SPLITS: dict[str, Callable[[Params], Split]] = {
+    "rose_and_quarters": split_rose_and_quarters,
+    "quarters": split_quarters,
+}
+
+
+@lru_cache(maxsize=4)
+def split(p: Params) -> Split:
+    return SPLITS[p.split](p)
+
+
+# --------------------------------------------------------------------------------------
+# Assembled front and its pieces
+# --------------------------------------------------------------------------------------
+@lru_cache(maxsize=4)
+def front_body(p: Params) -> Part:
+    """Moulded front + grip, without drilled holes / pockets (a pure height field)."""
+    body = front_moulded(p)
+    g = grip(p)
+    return body if g.solid is None else body + g.solid
 
 
 def front_holes(p: Params) -> dict[str, list[Part]]:
-    holes = {"pins": [_cyl_along(a, c, d + p.pin_hole_clear, 2 * p.pin_depth)
-                      for a, c, d in pin_holes(p)]}
-    holes["screws"] = [Pos(x, y, 0) * Cylinder(p.screw_pilot_d / 2, 2 * p.screw_pilot_depth)
-                       for x, y in ring_screws(p)]
-    kx, ky = knob_xy(p)
-    holes["knob"] = [Pos(kx, ky, 0) * Cylinder(p.knob_screw_d / 2, 4 * p.frame_h)]
-    ax, az = pivot_axis(p)
-    holes["pivot"] = [_cyl_along("y", (ax, s * p.door_h / 2, az),
-                                 p.pivot_pin_d + p.pivot_hole_clear, 2 * pivot_hole_depth(p))
-                      for s in (-1, 1)]
+    holes = {"pins": [_cyl_along(a, c, d + p.pin_hole_clear, 2 * depth)
+                      for a, c, d, depth in split(p).pins]}
+    holes["mount"] = MOUNTS[p.mount].door_cuts(p)
     return holes
 
 
 @lru_cache(maxsize=4)
 def front(p: Params) -> Part:
-    """The complete (unsplit) front with pin, screw, knob and pivot holes; back on Z=0.
-
-    The horizontal pin / pivot holes are the only overhangs (bridges <= 6.4 mm)."""
+    """The complete (unsplit) front with pin holes and magnet pockets; back on Z=0.
+    The horizontal pin holes are the only overhangs (bridges <= 3.3 mm)."""
     return front_body(p).cut(*[h for hs in front_holes(p).values() for h in hs])
-
-
-def _quadrants(p: Params) -> dict[str, tuple[float, float, float, float]]:
-    big = 1000.0
-    return {
-        "tl": (-big, p.split_y, 0.0, big),
-        "tr": (0.0, p.split_y, big, big),
-        "bl": (-big, -big, 0.0, p.split_y),
-        "br": (0.0, -big, big, p.split_y),
-    }
-
-
-def _box2(x0, y0, x1, y1, z0, z1) -> Part:
-    return Pos((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2) * Box(x1 - x0, y1 - y0, z1 - z0)
 
 
 @lru_cache(maxsize=4)
 def front_segments(p: Params) -> dict[str, Part]:
-    """Front split into glued segments (door print coordinates, not yet on the bed)."""
+    """Front split into glued pieces (door print coordinates, not yet on the bed)."""
     f = front(p)
-    return {f"front_{k}": f & _box2(*q, -1, p.frame_h + 1) for k, q in _quadrants(p).items()}
-
-
-# --------------------------------------------------------------------------------------
-# Back frame (acrylic rebate) - door coordinates z in [-ring_t, 0]; printed lip (z min)
-# down, which is already its orientation in door coordinates.
-# --------------------------------------------------------------------------------------
-@lru_cache(maxsize=4)
-def back_frame(p: Params) -> Part:
-    W, H = p.door_w, p.door_h
-    ring = _box2(-W / 2, -H / 2, W / 2, H / 2, -p.ring_t, 0)
-    pw, ph = p.sheet_w / 2 + p.sheet_clear_xy, p.sheet_h / 2 + p.sheet_clear_xy
-    ring -= _box2(-pw, -ph, pw, ph, -p.pocket_t, 1)
-    hx, hy = p.inner_w / 2, p.inner_h / 2
-    ring -= _box2(-hx, -hy, hx, hy, -p.ring_t - 1, 1)
-    holes = [Pos(x, y, 0) * Cylinder(p.screw_hole_d / 2, 4 * p.ring_t)
-             for x, y in ring_screws(p)]
-    kx, ky = knob_xy(p)
-    holes.append(Pos(kx, ky, 0) * Cylinder(p.knob_screw_d / 2, 4 * p.ring_t))
-    mx, my = stop_magnet(p)
-    md, mt = p.magnet_d + p.magnet_clear, p.magnet_t + p.magnet_clear
-    holes.append(Pos(mx, my, -p.ring_t) * Cylinder(
-        md / 2, mt, align=(Align.CENTER, Align.CENTER, Align.MIN)))
-    return ring.cut(*holes)
-
-
-def _ring_regions(p: Params) -> dict[str, tuple[float, float, float, float]]:
-    top_x, right_y, bottom_x, left_y = p.ring_seams
-    big = 1000.0
-    return {
-        "tl": (-big, left_y, top_x, big),
-        "tr": (top_x, right_y, big, big),
-        "br": (bottom_x, -big, big, right_y),
-        "bl": (-big, -big, bottom_x, left_y),
-    }
-
-
-@lru_cache(maxsize=4)
-def back_segments(p: Params) -> dict[str, Part]:
-    r = back_frame(p)
-    return {f"back_{k}": r & _box2(*q, -p.ring_t - 1, 1) for k, q in _ring_regions(p).items()}
-
-
-# --------------------------------------------------------------------------------------
-# Hardware parts (print coordinates directly; origin = cell side wall / front edge)
-# --------------------------------------------------------------------------------------
-def plate_screw_y(p: Params) -> float:
-    """Screw holes sit behind the door so the heads never touch it."""
-    return door_depth(p) + p.plate_screw_margin + p.screw_head_d / 2
-
-
-def pivot_plate(p: Params) -> Part:
-    """Plate screwed to the cell board, flush with the cell front and side wall; collar
-    and pin up. The pin carries the door through a hole in its top / bottom rail."""
-    px, py = p.pivot_plate
-    plate = _box2(0, 0, px, py, 0, p.pivot_plate_t)
-    cx, cy = p.gap_side + p.pivot_a, p.pivot_b
-    plate += Pos(cx, cy, p.pivot_plate_t) * Cylinder(
-        p.pivot_collar_d / 2, p.pivot_collar_h, align=(Align.CENTER, Align.CENTER, Align.MIN))
-    plate += Pos(cx, cy, p.pivot_plate_t + p.pivot_collar_h) * Cylinder(
-        p.pivot_pin_d / 2, p.pivot_pin_h, align=(Align.CENTER, Align.CENTER, Align.MIN))
-    for x in p.plate_screw_x:
-        plate -= Pos(x, plate_screw_y(p), 0) * Cylinder(p.wood_screw_d / 2,
-                                                         4 * p.pivot_plate_t)
-    return plate
-
-
-def stop_plate(p: Params) -> Part:
-    """Door stop + magnetic catch on the free side of the bottom board. The block sits
-    behind the door back; its magnet faces the magnet in the back frame."""
-    bx, by, bz = p.stop_block
-    y0 = door_depth(p) + p.stop_gap               # block front face
-    y_scr2 = y0 + by + p.plate_screw_margin + p.screw_head_d / 2
-    plate_x = p.stop_inset + bx + p.stop_plate_extra
-    plate_y = y_scr2 + p.screw_head_d / 2 + p.plate_screw_margin
-    plate = _box2(0, 0, plate_x, plate_y, 0, p.pivot_plate_t)
-    plate += _box2(p.stop_inset, y0, p.stop_inset + bx, y0 + by, 0, p.pivot_plate_t + bz)
-    md, mt = p.magnet_d + p.magnet_clear, p.magnet_t + p.magnet_clear
-    plate -= _cyl_along("y", (p.stop_inset + bx / 2, y0, p.pivot_plate_t + bz / 2), md, 2 * mt)
-    for x, y in ((p.stop_inset + bx + p.stop_plate_extra / 2, plate_screw_y(p)),
-                 (p.stop_inset + bx / 2, y_scr2)):
-        plate -= Pos(x, y, 0) * Cylinder(p.wood_screw_d / 2, 4 * p.pivot_plate_t)
-    return plate
-
-
-def knob(p: Params) -> Part:
-    """Octagonal knob with a pyramidal (finial) top; M4 nut trap in the base."""
-    r = p.knob_d / 2
-    body_h = p.knob_h - r * p.knob_cap_frac
-    k = extrude(RegularPolygon(r, 8), body_h)
-    k += Pos(0, 0, body_h) * extrude(RegularPolygon(r, 8), p.knob_h - body_h,
-                                     taper=p.knob_cap_taper)
-    k -= Cylinder(p.knob_screw_d / 2, 2 * p.knob_screw_engage)
-    k -= extrude(RegularPolygon(p.knob_nut_af / math.sqrt(3), 6), p.knob_nut_t)
-    return k
+    zt = p.frame_h + p.boss_h + 10
+    return {k: f & Pos(0, 0, -1) * extrude(r, zt) for k, r in split(p).regions.items()}
 
 
 # --------------------------------------------------------------------------------------
 # Public API
 # --------------------------------------------------------------------------------------
+def usable_bed(p: Params) -> tuple[float, float, float]:
+    return p.bed[0] - p.bed_margin, p.bed[1] - p.bed_margin, p.bed[2]
+
+
 def _on_bed(part: Part, bed) -> Part:
     """Move to the bed origin; rotate 90 deg about Z if that is needed to fit X/Y."""
     bb = part.bounding_box()
@@ -791,44 +855,23 @@ def build(p: Params | None = None) -> dict[str, Part]:
     p = p or Params()
     parts: dict[str, Part] = {}
     parts.update(front_segments(p))
-    parts.update(back_segments(p))
-    parts["pivot_plate_top"] = pivot_plate(p)
-    parts["pivot_plate_bottom"] = pivot_plate(p)
-    parts["stop_plate"] = stop_plate(p)
-    parts["knob"] = knob(p)
-    return {k: _on_bed(v, p.bed) for k, v in parts.items()}
+    parts.update(MOUNTS[p.mount].parts(p))
+    return {k: _on_bed(v, usable_bed(p)) for k, v in parts.items()}
 
 
 def to_assembly(p: Params, part: Part) -> Part:
-    """Door print coordinates -> assembly (front flush with the cell front at Y=0)."""
-    return Pos(0, p.frame_h, 0) * Rot(90, 0, 0) * part
+    """Door print coordinates -> assembly: front flush with the cell front (Y=0), door
+    resting on the bottom holder tongues."""
+    dz = -p.cell_h / 2 + tongue_t(p) + p.door_h / 2
+    return Pos(0, p.frame_h, dz) * Rot(90, 0, 0) * part
 
 
 def assembly(p: Params | None = None) -> dict[str, Part]:
-    """Door hanging on the bottom collar (lowest position of its vertical play)."""
     p = p or Params()
-    dz = -(vertical_play(p) / 2)
-    out: dict[str, Part] = {}
-    for k, v in front_segments(p).items():
-        out[k] = Pos(0, 0, dz) * to_assembly(p, v)
-    out["back_frame"] = Pos(0, 0, dz) * to_assembly(p, back_frame(p))
-    sheet = _box2(-p.sheet_w / 2, -p.sheet_h / 2, p.sheet_w / 2, p.sheet_h / 2,
-                  -p.sheet_t, 0)
-    out["ref_plexi"] = Pos(0, 0, dz) * to_assembly(p, sheet)
-    kx, ky = knob_xy(p)
-    out["knob"] = Pos(kx, 0, ky + dz) * Rot(90, 0, 0) * knob(p)
-    # hinge plates (pins on the pivot axis), stop on the free side
-    sgn = -1 if p.hinge_left else 1
-    ax = sgn * (p.door_w / 2 - p.pivot_a)
-    pl = pivot_plate(p).translate((-(p.gap_side + p.pivot_a), 0, 0))
-    if not p.hinge_left:
-        pl = mirror(pl, Plane.YZ)
-    out["pivot_plate_bottom"] = Pos(ax, 0, -p.cell_h / 2) * pl
-    out["pivot_plate_top"] = Pos(ax, 0, p.cell_h / 2) * mirror(pl, Plane.XY)
-    st = stop_plate(p)
-    st = mirror(st, Plane.YZ) if p.hinge_left else st
-    out["stop_plate"] = Pos(-sgn * p.cell_w / 2, 0, -p.cell_h / 2) * st
-    # KALLAX cell boards around the opening (shortened depth for the renders)
+    out: dict[str, Part] = {k: to_assembly(p, v) for k, v in front_segments(p).items()}
+    sheet = Pos(0, 0, -p.sheet_t) * extrude(plexi_sheet(p), p.sheet_t)
+    out["ref_plexi"] = to_assembly(p, sheet)
+    out.update(MOUNTS[p.mount].placed(p))
     cw, ch, t, d = p.cell_w, p.cell_h, p.board_t, p.ref_cell_depth
     cell = (
         _box2(-cw / 2 - t, ch / 2, cw / 2 + t, ch / 2 + t, 0, d)
