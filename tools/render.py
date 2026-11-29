@@ -51,11 +51,21 @@ def render_meshes(meshes: dict[str, trimesh.Trimesh], out: Path, title: str,
     ctr, span = (lo + hi) / 2, (hi - lo).max() / 2 * 1.05
     written: list[Path] = []
 
+    # One collection for all parts: matplotlib depth-sorts polygons only *within* a
+    # collection, so separate collections per part occlude each other wrongly.
+    # Reference geometry (``ref_*``: glass, furniture) is drawn semi-transparent.
+    tris = np.vstack([m.vertices[m.faces] for m in meshes.values()])
+    cols = []
+    for i, (name, m) in enumerate(meshes.items()):
+        rgb = _shade(m, PALETTE[i % len(PALETTE)])
+        alpha = 0.35 if name.startswith("ref_") else 1.0
+        cols.append(np.hstack([rgb, np.full((len(rgb), 1), alpha)]))
+    rgba = np.vstack(cols)
+
     def draw(ax, view):
-        for i, (name, m) in enumerate(meshes.items()):
-            pc = Poly3DCollection(m.vertices[m.faces], linewidths=0)
-            pc.set_facecolor(_shade(m, PALETTE[i % len(PALETTE)]))
-            ax.add_collection3d(pc)
+        pc = Poly3DCollection(tris, linewidths=0)
+        pc.set_facecolor(rgba)
+        ax.add_collection3d(pc)
         for k, setlim in enumerate((ax.set_xlim, ax.set_ylim, ax.set_zlim)):
             setlim(ctr[k] - span, ctr[k] + span)
         ax.set_box_aspect((1, 1, 1))
