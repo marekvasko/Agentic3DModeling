@@ -24,7 +24,7 @@ dev = [
 package = false
 
 [tool.pytest.ini_options]
-testpaths = ["models"]
+testpaths = ["models", "tools"]
 addopts = "-ra"
 
 [tool.ruff]

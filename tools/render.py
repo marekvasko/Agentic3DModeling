@@ -91,6 +91,8 @@ def render_model(name: str, out: Path, views: list[str]) -> list[Path]:
     mod = load_model(name)
     builder = getattr(mod, "assembly", None) or mod.build
     parts = builder()
+    if not parts:
+        return []  # sketch-only model: previews come from tools.build (exports/<m>/sketches)
     meshes = {k: to_trimesh(v, tolerance=0.2, angular_tolerance=0.3) for k, v in parts.items()}
     return render_meshes(meshes, out / name, name, views)
 

@@ -6,7 +6,9 @@ review → CI exports**.
 
 - Modeling: [build123d](https://github.com/gumyr/build123d) (OpenCascade, Python)
 - Every model: `models/<name>/` with `model.py`, `test_model.py`, `REQUIREMENTS.md`
-- CI exports **STL + STEP** + preview renders for every model on every push
+- CI exports **STL + STEP** (3D) and **DXF + SVG** (2D sketches: cutting outlines,
+  templates) plus preview renders for every model on every push
+- 2D drawings (DXF/SVG) can be given as requirements: models are tested against them
 - Rules for agents (and humans): **[AGENTS.md](AGENTS.md)**
 
 ## Quick start
@@ -27,7 +29,7 @@ See AGENTS.md §9 for slicer-CLI and OctoPrint / Moonraker / PrusaLink integrati
 ## Requesting a model
 
 Open an issue with the **New model** template: describe it, give dimensions, a wish-list,
-photos. The agent fills the generic requirements, asks about anything unclear, and
+photos, or a DXF/SVG drawing. The agent fills the generic requirements, asks about anything unclear, and
 opens a PR with renders for review.
 
 ## Models

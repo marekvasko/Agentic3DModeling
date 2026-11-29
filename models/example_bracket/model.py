@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from build123d import Align, Axis, Box, Cylinder, Part, Pos, Rot, fillet
+from build123d import Align, Axis, Box, Circle, Cylinder, Part, Pos, Rectangle, Rot, Sketch, fillet
 
 
 @dataclass(frozen=True)
@@ -31,3 +31,11 @@ def build(p: Params | None = None) -> dict[str, Part]:
     part -= Pos(0, p.leg * 0.65, 0) * Cylinder(p.hole_d / 2, p.thickness * 3)
     part -= Pos(0, 0, p.leg * 0.65) * Rot(90, 0, 0) * Cylinder(p.hole_d / 2, p.thickness * 3)
     return {"bracket": part}
+
+
+def sketches(p: Params | None = None) -> dict[str, Sketch]:
+    """2D deliverables: a 1:1 drill template for marking the mounting hole."""
+    p = p or Params()
+    tpl = Sketch() + Rectangle(p.width, p.leg, align=(Align.CENTER, Align.MIN))
+    tpl -= Pos(0, p.leg * 0.65) * Circle(p.hole_d / 2)
+    return {"drill_template": tpl}

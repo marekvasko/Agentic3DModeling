@@ -31,7 +31,7 @@ models/<model_name>/          # snake_case, one directory per model (= one issue
     model.py                  # Params dataclass + build() (+ optional assembly())
     test_model.py             # requirement-traced tests
     REQUIREMENTS.md           # requirements table, assumptions, open questions
-    references/               # user-provided photos/sketches/notes (optional)
+    references/               # user-provided photos, DXF/SVG drawings, notes (optional)
     README.md                 # print settings, assembly/BOM, hardware (optional but encouraged)
 tools/                        # shared build/render/check helpers
 exports/  renders/            # generated, git-ignored; CI publishes them as artifacts
@@ -46,6 +46,10 @@ exports/  renders/            # generated, git-ignored; CI publishes them as art
 - Optional `assembly(p=None) -> dict[str, Part]` — parts positioned as assembled
   (used for renders). Non-printed items (glass, screws, the furniture it mounts to)
   may appear here as reference geometry, prefixed `ref_`.
+- Optional `sketches(p=None) -> dict[str, Sketch]` — **2D deliverables** (laser/CNC
+  cutting outlines, drill/marking templates, sheet-material cut lists such as acrylic
+  panels, front elevations). Exported by CI to `exports/<model>/sketches/<name>.dxf|.svg|.png`.
+  A model may be *sketch-only*: `build()` returns `{}` and everything is in `sketches()`.
 - Coordinate convention for assemblies: X = width, Y = depth (+Y away from viewer),
   Z = up. Units: millimetres.
 
@@ -103,6 +107,38 @@ The user supplies references: descriptions, dimensions, wish-lists, photos, sket
 - **Quantity / BOM** — non-printed parts (glass/plexi sheets, screws, hinges, magnets).
 - **Acceptance** — what the user will check to call it done.
 
+## 5a. 2D sketches — as input and as output
+
+Sketches are planar regions on XY, **Y up, millimetres**. Tooling: `tools/sketch.py`.
+
+**Sketch as a requirement (input).**
+- Vector drawings go to `models/<name>/references/`. **DXF is preferred** (it carries
+  units). SVG is accepted only if drawn in mm user units; otherwise ask the user for the
+  scale or a known dimension and record it as a `Params` field.
+- Import with `import_reference(path)`: closed outlines become faces, nested outlines
+  become holes, the origin is kept. Check every import with
+  `uv run python -m tools.sketch show <file>` and **look at the PNG** before relying on it.
+- Turn the drawing into requirements: list its critical dimensions in REQUIREMENTS.md,
+  and add a test comparing the model against it: `section_2d(part, plane)` for profiles,
+  `sketches()[...]` for 2D outputs, then `assert_iou_at_least(actual, ref, 0.98)`
+  plus exact dimension asserts for dimensions that matter (an overall IoU can hide a
+  wrong hole size).
+- **Raster references** (photos, hand sketches, screenshots) are never imported as
+  geometry or tested against directly. Trace the intent into a `concept` sketch in
+  code, render it, attach the PNG to the issue and treat it as the requirement **once
+  the user approves it**.
+
+**Sketch-first phase (output for approval).** When a model is defined mainly by one
+2D view (a front elevation, a panel, a tracery pattern), first implement that view in
+`sketches()` (e.g. `"front_elevation"`), commit it, and post its PNG in the issue/PR for
+user approval before extruding to 3D. The 3D model must then reuse the same sketch
+function, so the approved 2D layout and the 3D part can't drift apart.
+
+**2D checks** (`tools/checks.py`): `bbox2d`, `assert_iou_at_least`,
+`assert_min_feature_width(sketch, w)` (finds every region narrower than `w`, including
+sharp tips, via erode/dilate). Run the minimum-width check on every sketch that will be
+printed or cut.
+
 ## 6. Printability rules (defaults; override per model with justification)
 
 | Rule | Default |
@@ -126,14 +162,15 @@ uv sync                                   # install
 uv run pytest                             # all tests
 uv run pytest models/<name> -x            # one model
 uv run python -m tools.render <name>      # renders -> renders/<name>/
-uv run python -m tools.build [<name>...]  # STL+STEP+manifest -> exports/<name>/
+uv run python -m tools.build [<name>...]  # STL+STEP+sketches(DXF/SVG/PNG)+manifest -> exports/<name>/
+uv run python -m tools.sketch show <f.dxf|f.svg>  # import a reference drawing, render PNG
 uv run ruff check .
 ```
 
 ## 8. CI (`.github/workflows/ci.yml`)
 
 On every push/PR: lint, tests, build all models, upload artifacts
-`exports-<sha>` (STL/STEP/manifest) and `renders-<sha>` (PNG). On tags `v*` the
+`exports-<sha>` (STL/STEP/DXF/SVG/manifest) and `renders-<sha>` (PNG). On tags `v*` the
 exports are attached to a GitHub Release. Users download printable files from the
 Actions run or Release — never commit STL/STEP to git.
 

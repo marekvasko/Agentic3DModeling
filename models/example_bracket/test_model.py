@@ -41,3 +41,27 @@ def test_printable(part):
     assert_single_body(part)
     assert_watertight(part)
     assert_fits_bed(part)
+
+
+# --- 2D: reference drawing as requirement (R5) and sketch deliverable (R6) ---------
+def test_side_profile_matches_reference(part):
+    from build123d import Plane
+
+    from tools.checks import assert_iou_at_least
+    from tools.registry import MODELS_DIR
+    from tools.sketch import import_reference, section_2d
+
+    ref = import_reference(MODELS_DIR / "example_bracket/references/side_profile.dxf")
+    # cut beside the holes; plane local X = model Y (depth), local Y = model Z (height)
+    profile = section_2d(part, Plane.YZ.offset(10))
+    assert_iou_at_least(profile, ref, 0.98)  # fillet is the only intended deviation
+
+
+def test_drill_template():
+    from tools.checks import assert_min_feature_width, bbox2d
+
+    tpl = M.sketches()["drill_template"]
+    assert bbox2d(tpl) == pytest.approx((30, 40))
+    hole = tpl.faces()[0].inner_wires()
+    assert len(hole) == 1
+    assert_min_feature_width(tpl, 1.2)
