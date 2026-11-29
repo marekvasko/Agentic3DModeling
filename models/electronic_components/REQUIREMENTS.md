@@ -3,7 +3,7 @@
 Issue: #9. Reference models of the bought electronics used by enclosure models (first
 user: `room_sensor`, #10). **Nothing here is printed** — `build()` returns `{}`.
 
-**References:** seven photos from the user in `references/` (breadboard prototype, each
+**References:** nine photos from the user in `references/` (breadboard prototype, each
 module, the battery on a cutting mat). The parts were identified from the silkscreen in
 those photos. Photos are never used as geometry (AGENTS.md §5a); dimensions come from the
 sources below. Dimensioned drawings generated from the model are in `docs/`.
@@ -14,10 +14,10 @@ sources below. Dimensioned drawings generated from the model are in `docs/`.
 | `xiao_esp32c3` — Seeed Studio XIAO ESP32-C3 | silk "Model: XIAO-ESP32-C3" (photo 02) | Seeed [KiCad v1.3](https://files.seeedstudio.com/wiki/XIAO_WiFi/Resources/XIAO_ESP32C3_v1.3_KiCad_260116.zip), [dimension DXF v1.2](https://files.seeedstudio.com/wiki/Seeed-Studio-XIAO-ESP32/XIAO_ESP32C3_v1.2_Dimensioning.zip), Seeed [shield drawing](https://forum.seeedstudio.com/t/xiao-esp32c3-step-file/268505) | outline, pads, USB plan, U.FL, buttons: drawing. PCB thickness (1.2), USB height (3.26), shield position: estimated |
 | `ld2410s` — Hi-Link HLK-LD2410S 24 GHz radar | silk "HLK-LD2410S" (photo 05) | Hi-Link [user manual V1.2](https://www.elemon.com.ar/images/industry_news/11-HLK-LD2410S-User-manual-V1.2.pdf) fig. 7-1; Hi-Link [radome design guide](https://files.waveshare.com/wiki/HMMD-mmWave-Sensor/HMMD-mmWave-Sensor%20Radome%20Design%20Guide%20.pdf) | outline, thickness, pin pitch and position along the edge: drawing. Pin row inset (1.3), part heights: estimated |
 | `gmt130` — GMT130-V1.0 1.3" IPS 240×240, 7 pin | silk "GMT130-V1.0 IPS 240*240" (photo 06) | LCDwiki [1.3" IPS module drawing](http://www.lcdwiki.com/1.3inch_IPS_Module), [TFT1301 panel spec](https://www.lcdwiki.com/res/MSP1308/TFT1301-SPEC.pdf) | outline, holes, glass, active area: drawing (generic 7-pin module, not a GMT130-branded sheet). PCB thickness, pin row inset (2.0), back parts: estimated |
-| `gy_bme280` — purple "BME/BMP280" 4-pin breakout | silk "BME/BMP280", VIN GND SCL SDA (photo 03) | **no drawing exists**; seller listings of the 4-pin board (≈ 13 × 10.5 mm); sensor can from the [Bosch datasheet](https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bme280-ds002.pdf) | **estimated — measure with callipers** |
+| `gy_bme280` — purple "BME/BMP280" 4-pin breakout | silk "BME/BMP280", VIN GND SCL SDA (photo 03) | **no drawing exists**; scaled from the user's close-up `09_bme280_closeup_on_breadboard.jpg` against the 2.54 mm breadboard pitch: 10.5 × 13.0, hole and sensor side by side 2.7 mm from the far edge; sensor can from the [Bosch datasheet](https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bme280-ds002.pdf) | ± 0.3 mm (photo scaling; consistent with seller listings of ≈ 13 × 10.5) |
 | `lipo_104050` — GEB 104050, 3.7 V 2500 mAh | print on the cell (photo 07); cutting mat shows ≈ 40 × 52 mm | [GEB datasheet](https://www.laskakit.cz/user/related_files/geb_104050_3-7v_2500mah_-_datasheet.pdf): pack ≤ 10.0 × 40.5 × 52.5, ≤ 10.8 thick after cycle life | datasheet maxima |
 | `perfboard_40x60` — 4 × 6 cm double-sided perfboard | user: "some sort of prototyping board" (not in the photos) | [Adafruit 4785](https://www.adafruit.com/product/4785): 14 × 20 holes, 4 × Ø2 holes | grid count: vendor. Grid assumed centred (3.49 / 5.87 mm margins); clones vary ± 0.3 |
-| `fpc_antenna` — 2.4 GHz FPC antenna on the XIAO's U.FL | photo 01 | none | **estimated from the photo** |
+| `fpc_antenna` — Seeed FPC antenna "V1.2" on the XIAO's U.FL | photos 01, 08 | scaled from the user's photo with a ruler (08): 42 × 20 mm, coax soldered ≈ 4 mm off-centre | ± 1 mm; feed blob height (2.0) and pigtail length (100) estimated |
 
 Also visible in the photos: two resistors on the breadboard (presumably the battery
 voltage divider to an ADC pin). They are wiring, not modelled.
@@ -31,7 +31,7 @@ voltage divider to an ADC pin). They are wiring, not modelled.
 | R4 | Display: glass 5.0 mm from both short edges, active area 23.4 × 23.4 inside the glass with its centre 18.03 mm from the header edge, holes 2.5 mm from the edges | `test_r4_display_window_geometry` |
 | R5 | XIAO: USB-C overhangs the PCB edge by 1.51 mm and is the tallest part | `test_r5_usb_overhangs_the_xiao_edge` |
 | R6 | Perfboard: 14 × 20 centred grid + 4 mounting holes; can be modelled snapped through two hole rows | `test_r6_perfboard_grid` |
-| R7 | Every 3D body is one valid solid whose bounding box follows from its dataclass (with and without header) | `test_r7_bodies_are_valid_and_sized_from_params` |
+| R7 | Every 3D body is one valid solid whose bounding box follows from its dataclass (with and without header); antenna and BME280 breakout follow the user's ruler photos | `test_r7_*` |
 | R8 | 2D outlines (PCB, mounting holes, pin holes) exported for every component | `test_r8_outline_sketches` |
 | R9 | Every component records its source and has a dimensioned drawing in `docs/` | `test_r9_every_component_is_sourced_and_drawn` |
 | R10 | All dimensions are fields of frozen dataclasses | `test_r10_*` + review |
@@ -43,14 +43,16 @@ Bed-fit / watertight / min-wall rules do not apply: nothing is printed.
 - **A1** Modules keep their pin headers as soldered in the photos (2.54 mm plastic spacer
   under the PCB, pins pointing away from the parts side). `module(c, header=False)` gives
   the bare board.
-- **A2** The BME280 breakout is the common 4-pin "GYBMEP" board, about 10.5 × 13 mm.
+- **A2** The BME280 breakout is 10.5 × 13 mm (scaled from photo 09, not callipered).
 - **A3** The perfboard is the generic 40 × 60 mm, 14 × 20 hole board, 1.6 mm thick.
 - **A4** Simplified bodies: boxes for connectors, shield, LCD; no passives.
 
 ## Open questions (calliper checks — each is one dataclass field)
-- [ ] BME280 breakout: PCB width × length, hole and sensor position (`GyBme280`).
 - [ ] XIAO: PCB thickness (1.2 or 1.6?) and height of the USB-C shell above the PCB.
 - [ ] LD2410S: distance of the pin row from the board edge (`pin_row_from_edge`, 1.3?).
 - [ ] GMT130: distance of the pin row from the board edge (2.0?), tallest part on the back.
-- [ ] Perfboard: which board do you have (size, hole count, edge-to-first-hole distance)?
-- [ ] FPC antenna size (`FpcAntenna`, 12 × 40 assumed).
+- [x] Perfboard: any size, the user cuts it (#10). The 40 × 60 / 14 × 20 board stays the
+      modelled stock; check its edge-to-first-hole distance (3.49 assumed) before cutting.
+- [x] BME280 breakout size: answered by photo 09 (10.5 × 13, ± 0.3).
+- [x] FPC antenna size: answered by photo 08 (42 × 20, ± 1).
+- [ ] FPC antenna: height of the solder blob at the feed and pigtail length.
