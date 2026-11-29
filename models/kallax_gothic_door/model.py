@@ -76,6 +76,7 @@ class Params:
     sub_trefoil_top: float = 0.62  # top foil = head scaled by this about the apex
     sub_trefoil_side: float = 0.55  # side foil radius / clear half width of sub-lancet
     min_light_area: float = 25.0   # mm2, smaller slivers are filled solid (not printable)
+    light_tip_r: float = 0.6       # mm, acute light corners are rounded to this radius
     # --- moulded bar section (the "wein" profile), heights above the back plane ---
     reveal_h: float = 3.0          # mm, vertical glass reveal at the light edge
     roll_r: float = 2.0            # mm, outer roll (bowtell) radius, first "half arch"
@@ -455,13 +456,44 @@ def cusps(p: Params) -> Sketch | None:
 
 
 @lru_cache(maxsize=4)
-def lights(p: Params) -> tuple[Face, ...]:
-    """All open (glazed) regions of the front, as planar faces in the XY plane."""
+def front_elevation(p: Params | None = None) -> Sketch:
+    """THE tracery layout: front view of the door material (frame + bars + cusps) as a
+    2D sketch (XY, Y up, origin = door centre). The 3D front is built from exactly this
+    sketch (its holes are the lights), so the approved 2D layout and the part can't drift.
+    """
+    p = p or Params()
     hx, hy = p.inner_w / 2, p.inner_h / 2
     field = _rect(-hx, -hy, hx, hy)
-    material = strokes(p) + cusps(p)
-    open_ = field - material
-    return tuple(f for f in open_.faces() if f.area >= p.min_light_area)
+    open_ = field - (strokes(p) + cusps(p))
+    glazed = [f for f in open_.faces() if f.area >= p.min_light_area]
+    # round the acute tips of the lights (r = light_tip_r): no knife-edge corners for
+    # the nozzle to trace and no degenerate near-tangent vertices for the offsets
+    r = p.light_tip_r
+    glazed = [g for f in glazed for g in offset(offset(f, -r, kind=Kind.ARC), r,
+                                                  kind=Kind.ARC).faces()]
+    out = Rectangle(p.door_w, p.door_h)
+    for f in glazed:
+        out = out - f
+    return out
+
+
+@lru_cache(maxsize=4)
+def lights(p: Params) -> tuple[Face, ...]:
+    """All open (glazed) regions = the holes of :func:`front_elevation`."""
+    (mat,) = front_elevation(p).faces()
+    return tuple(Face(w) for w in mat.inner_wires())
+
+
+def plexi_sheet(p: Params | None = None) -> Sketch:
+    """Cutting outline of the opal acrylic sheet (centred on the door)."""
+    p = p or Params()
+    return Rectangle(p.sheet_w, p.sheet_h)
+
+
+def sketches(p: Params | None = None) -> dict[str, Sketch]:
+    """2D deliverables: the approved tracery layout and the acrylic cutting outline."""
+    p = p or Params()
+    return {"front_elevation": front_elevation(p), "plexi_sheet": plexi_sheet(p)}
 
 
 # --------------------------------------------------------------------------------------
