@@ -1,45 +1,50 @@
 # kallax_gothic_door
 
-Gothic tracery door for one IKEA KALLAX cell (33.6 × 33.6 cm): a big pointed arch with a
-rose window, cusped lancets and moulded (roll-and-fillet) bars, glazed with an opal
-acrylic sheet. See [REQUIREMENTS.md](REQUIREMENTS.md) for dimensions and assumptions.
+A lift-off gothic tracery cover for one IKEA KALLAX cell (33.6 × 33.6 cm). It has a big pointed arch with a rose window, cusped lancets and moulded (roll-and-fillet) bars. The tracery is glued onto an opal acrylic sheet, and magnets hold the cover on four small holders taped inside the cell. See [REQUIREMENTS.md](REQUIREMENTS.md) for dimensions and decisions.
 
 ![preview](docs/preview.png)
 
 ## Printed parts (`uv run python -m tools.build kallax_gothic_door`)
+Printer: Creality Ender 3 S1 (220 × 220 mm). Every part is ≤ 215 mm.
+
 | Part | Qty | Notes |
 |---|---|---|
 | `front_tl`, `front_tr`, `front_bl`, `front_br` | 1 each | back face down, no supports; 0.2 mm layers, 3 perimeters, 15–20 % infill |
-| `back_tl`, `back_tr`, `back_br`, `back_bl` | 1 each | lip down, pocket up |
-| `pivot_plate_top`, `pivot_plate_bottom` | 1 each | pin up; 100 % infill for the pin, or replace the pin with a Ø6 steel rod |
-| `stop_plate` | 1 | |
-| `knob` | 1 | M4 nut pressed into the base |
+| `front_rose` | 1 | the rose window with its central boss (the grip); back face down |
+| `holder_bl`, `holder_tr` | 1 each | identical; tape face down |
+| `holder_br`, `holder_tl` | 1 each | mirrored copy; tape face down |
 
-Material: PLA (decorative) or PETG, any colour (stone grey / black / bronze look good
-against the opal glass).
+Material: PLA (decorative) or PETG, in any colour. Stone grey, black or bronze look good against the opal glass.
 
 ## Non-printed parts (BOM)
-- Opal (milky) acrylic sheet 3 mm, **307 × 302 mm** — cutting outline
-  `exports/kallax_gothic_door/sketches/plexi_sheet.dxf`
-- 4 × Ø3 mm pin, 20 mm long (steel/brass rod, or 3 mm dowel) + 2 × 20 mm of 1.75 mm filament (sub-mullion pins)
-- 14 × 3 × 12 mm pan-head screws (back frame → door)
-- 2 × Ø6 × 3 mm neodymium disc magnets (catch: stop block + back frame; mind the polarity)
-- optional felt / foam tape strip if the sheet rattles
-- 4 × 3.5 × 12 mm wood screws (pivot plates) + 2 for the stop plate (double-sided tape also works)
-- 1 × M4 × 30 screw + M4 nut (knob)
-- CA glue or epoxy
+- Opal (milky) acrylic sheet, 3 mm, **332 × 327 mm** (the door outline). The cutting outline is in `exports/kallax_gothic_door/sketches/plexi_sheet.dxf`.
+- 8 × Ø8 × 3 mm neodymium disc magnets (N35 or stronger).
+- Double-sided foam mounting tape, 19 mm wide (4 pads of 19 × 26 mm).
+- 4 × Ø3 mm pins, 20 mm long (steel/brass rod, or 3 mm dowel).
+- 4 × 7 mm lengths of 1.75 mm filament (radial pins around the rose).
+- CA glue or epoxy for the PLA seams and magnets.
+- Clear adhesive for PLA to acrylic: clear epoxy, or a transparent MS-polymer / acrylic-compatible adhesive. Don't use solvent cement, because it attacks PLA.
 
 ## Assembly
-1. Glue the four front quadrants on a flat surface with the pins in the seam holes
-   (seams: central mullion, and the horizontal seam just below the springing line).
-2. Lay the acrylic sheet on the back of the door, put the four back-frame pieces over it
-   (pocket towards the door) — their seams are staggered so they bridge the front seams —
-   and screw them on with 12 mm screws. Glue one magnet into the back-frame pocket
-   (bottom, free side).
-3. Fit the knob (M4 screw from the back through the back frame and the stile boss).
-4. Put both pivot plates on the door's pins (collar towards the door), slide door + plates
-   into the cell as one stack, flush with the front edge and the hinge-side wall. Open the
-   door 90° and screw the plates to the boards (the screw holes sit behind the door).
-5. Glue the second magnet into the stop block (opposite pole), close the door, and screw
-   the stop plate to the bottom board at the free-side wall with the block touching the
-   door back.
+1. **Glue the front.** Dry-fit the four quarters and the rose with the pins: Ø3 pins in the frame seams, 1.75 mm filament pins in the four radial holes around the rose. Then glue them on a flat surface, back face down.
+2. **Magnets in the door.** Glue one magnet into each of the four corner pockets on the back of the door, flush with the back. **Mark the outward face of all door magnets with the same pole, e.g. N.**
+3. **Glue on the acrylic.** Apply thin beads of clear adhesive on the back of the frame and the bars, lay the sheet on flush with the door edges, and weigh it down flat. The sheet covers the magnets.
+4. **Magnets in the holders.** Glue one magnet into each holder's pocket with the pole facing out **opposite** to the door magnets (S if the door shows N). Check the polarity by letting each holder magnet snap to a door magnet before the glue sets.
+5. **Holders in the cell.** Stick a 19 mm foam-tape pad under each holder. Place them in the four corners: the two bottom holders on the bottom board, and the two top holders upside down under the top board. Each holder's side lip goes against the side wall, and its tongue front sits 1 mm behind the cell front edge. The included assembly render shows the positions.
+6. **Hang the door.** Set the bottom edge on the two lower tongues, then tilt the top back until the magnets snap. To remove it, pinch the rose boss and pull the top forward, then lift the door off the tongues.
+
+## How to add a variant
+The model is built from five swappable components. Each one is a plain function in a registry in `model.py`, selected by name in `Params`:
+
+| Params field | Registry | Signature | Default |
+|---|---|---|---|
+| `layout` | `TRACERY_LAYOUTS` | `f(Params) -> TraceryLayout(material: Sketch, features: dict)` | `"rose_two_lancets"` |
+| `profile` | `PROFILES` | `f(Params) -> [(d, z), ...]` monotone half section | `"roll_fillet"` |
+| `split` | `SPLITS` | `f(Params) -> Split(regions: {name: Sketch}, pins: [...])` | `"rose_and_quarters"` (also `"quarters"`) |
+| `mount` | `MOUNTS` | `Mount(door_cuts, parts, placed)` | `"magnet_holders"` |
+| `grip` | `GRIPS` | `f(Params) -> Grip(solid, footprint)` | `"rose_boss"` (also `"none"`) |
+
+To add a variant (new issue, `model/kallax_gothic_door-<variant>` branch):
+1. Write the new function. For a new tracery, return the bars and cusps inside the field as a `Sketch` built from the helpers `_arch_band`, `_ring`, `_line_stroke` and `_foils`. Put any features other components need (e.g. `"rose"`) in `features`. Add it to the registry and any new dimensions to `Params`.
+2. Select it with `Params(layout="my_layout", ...)`. To make it the model's default, change the `Params` default. Components that need a feature (the rose split and the rose boss need `"rose"`) assert on it, so pair them with `split="quarters"` / `grip="none"` or provide an equivalent.
+3. Render the `front_elevation` sketch first and get it approved (AGENTS.md §5a). Then run the tests, which are generic and parametrised by `Params`, and extend `REQUIREMENTS.md`.
