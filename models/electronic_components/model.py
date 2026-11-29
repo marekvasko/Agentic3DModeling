@@ -282,7 +282,7 @@ class GyBme280:
 
 @dataclass(frozen=True)
 class Lipo104050:
-    """LiPo pouch cell 104050, 2500 mAh, with protection PCB. Leads leave at +Y."""
+    """LiPo pouch cell 104050, 2500 mAh; protection PCB and leads at the +Y end."""
 
     name: str = "lipo_104050"
     w: float = 40.0            # cell width (X), nominal
