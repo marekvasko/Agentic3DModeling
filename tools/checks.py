@@ -22,7 +22,11 @@ def assert_single_body(shape: Part) -> None:
     assert n == 1, f"expected one connected solid, got {n} (floating islands?)"
 
 
-def assert_fits_bed(shape: Shape, bed=(250.0, 210.0, 220.0)) -> None:
+# Default printer: Creality Ender 3 S1 (X, Y, Z) in mm — see AGENTS.md §5
+BED = (220.0, 220.0, 270.0)
+
+
+def assert_fits_bed(shape: Shape, bed=BED) -> None:
     """Fits the bed in *some* axis-aligned orientation (sorted dims comparison)."""
     s = shape.bounding_box().size
     dims, bdims = sorted([s.X, s.Y, s.Z]), sorted(bed)
