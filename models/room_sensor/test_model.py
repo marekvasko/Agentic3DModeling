@@ -211,7 +211,7 @@ def test_r5_partition_separates_the_bay(printed):
 
 
 def test_r5_bay_is_ventilated(printed):
-    """Cross-flow: in through both side walls, out through the cover (up, on a desk)."""
+    """Cross-flow: in through both side walls, out through the cover."""
     xs = M._vent_xs(P, L)
     vz0, vz1 = M.side_vent_z(P, L)
     front = [x for x in xs if abs(x - P.bme_x) >= P.stop_w / 2 + P.vent_w]

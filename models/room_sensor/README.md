@@ -1,6 +1,6 @@
 # room_sensor
 
-Compact desk-top / tape-mounted case (46.4 × 63.9 × 25.7 mm) for a battery room sensor: XIAO ESP32-C3,
+Compact free-standing / tape-mounted case (46.4 × 63.9 × 25.7 mm) for a battery room sensor: XIAO ESP32-C3,
 HLK-LD2410S presence radar, GMT130 1.3" display, BME280, LiPo 104050, on a cut 40 mm
 perfboard. Requirements, assumptions and open questions: [REQUIREMENTS.md](REQUIREMENTS.md).
 
@@ -51,9 +51,8 @@ show which holes take which module. Hole columns/rows are numbered as on the sto
    its pins in the partition slot. The display's lower edge lands on the carrier's rest.
 8. **Cover:** press on until both sides click. To open, twist a screwdriver in the notch
    at the bottom edge.
-9. **Place** it on the desk, display up; two strips of foam tape on the back keep it
-   there. Leave the side slots of the sensor bay uncovered. Note the radar then looks
-   straight up.
+9. **Place** it standing on the sensor-bay end (USB-C up) or tape its back to something,
+   display and radar facing you. Keep the two side slots of the sensor bay uncovered.
 
 ![sections](docs/sections.png)
 
