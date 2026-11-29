@@ -754,7 +754,7 @@ def assembly(p: Params | None = None) -> dict[str, Part]:
     if not p.hinge_left:
         pl = mirror(pl, Plane.YZ)
     out["pivot_plate_bottom"] = Pos(ax, 0, -p.cell_h / 2) * pl
-    out["pivot_plate_top"] = Pos(ax, 0, p.cell_h / 2) * Rot(0, 180, 0) * pl
+    out["pivot_plate_top"] = Pos(ax, 0, p.cell_h / 2) * mirror(pl, Plane.XY)
     st = stop_plate(p)
     st = mirror(st, Plane.YZ) if p.hinge_left else st
     out["stop_plate"] = Pos(-sgn * p.cell_w / 2, 0, -p.cell_h / 2) * st
