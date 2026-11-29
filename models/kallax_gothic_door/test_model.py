@@ -3,15 +3,19 @@ import itertools
 import math
 
 import pytest
-from build123d import Axis, Box, Pos, Vector
+from build123d import Axis, Box, Plane, Pos, Vector
 
 from tools.checks import (
+    assert_iou_at_least,
+    assert_min_feature_width,
     assert_single_body,
     assert_valid_solid,
     assert_watertight,
     bbox,
+    bbox2d,
 )
 from tools.registry import load_model
+from tools.sketch import section_2d
 
 M = load_model("kallax_gothic_door")
 P = M.Params()
@@ -118,6 +122,14 @@ def test_r4_spandrels_are_glazed():
         assert any(f.is_inside(pt) for f in lights), pt
 
 
+def test_r4_3d_front_is_built_from_the_approved_sketch(front):
+    """Sketch-first (AGENTS.md 5a): the back face of the 3D front equals the 2D
+    front_elevation sketch."""
+    sec = section_2d(front, Plane.XY.offset(0.5))
+    assert_iou_at_least(sec, M.front_elevation(P), 0.99)
+    assert bbox2d(M.front_elevation(P)) == pytest.approx((P.door_w, P.door_h))
+
+
 # --- R5: connectivity ---------------------------------------------------------------------
 def test_r5_tracery_is_one_connected_body(front):
     assert_valid_solid(front)
@@ -170,6 +182,12 @@ def test_r6_built_mullion_follows_profile(front):
 
 
 # --- R8: minimum feature sizes ------------------------------------------------------------
+def test_r8_front_elevation_min_feature_width():
+    """No bar of the approved tracery sketch is narrower than the secondary bar width
+    (0.5 mm allowance for curve discretisation; cusp tips are short chips by design)."""
+    assert_min_feature_width(M.front_elevation(P), P.bar_secondary - 0.5)
+
+
 def test_r8_bar_widths():
     assert P.bar_secondary >= 2.0 and P.bar_primary >= P.bar_secondary
     assert P.frame_w >= 10.0
@@ -183,6 +201,13 @@ def test_r9_rebate_fits_sheet():
     # sheet covers the whole glazed field and is held by the lip on all sides
     assert P.sheet_w > P.inner_w and P.sheet_h > P.inner_h
     assert P.sheet_w + 2 * P.sheet_clear_xy < P.door_w - 2 * 5
+
+
+def test_r9_plexi_sheet_cutting_outline():
+    sheet = M.sketches(P)["plexi_sheet"]
+    assert bbox2d(sheet) == pytest.approx((P.sheet_w, P.sheet_h))
+    # fits the rebate with clearance on every side
+    assert P.sheet_w + 2 * P.sheet_clear_xy <= P.door_w - 2 * 5
 
 
 def test_r9_back_frame_pocket_geometry():
