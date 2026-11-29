@@ -1,59 +1,65 @@
 # kallax_gothic_door — requirements
 
-Issue: #1. Decorative inset door for one empty IKEA KALLAX cell, styled as a gothic
-church window, glazed with an opal (milky) acrylic sheet behind open tracery.
+Issue: #1. A decorative lift-off cover for one empty IKEA KALLAX cell, styled as a gothic
+church window. Open tracery is glued onto an opal (milky) acrylic sheet, and magnets
+hold the cover on printed holders.
 
 **References:** the user's request mentions references, but **no reference files were
-provided**. The design is based on general knowledge of 13th–14th c. Geometric /
-Rayonnant bar tracery (e.g. the two-light-plus-oculus pattern of Reims / Westminster /
-Sainte-Chapelle style windows, cusped heads, wheel-type rose windows) and of
-roll-and-fillet mullion mouldings. Replace with the real references when available.
+provided**. The design draws on general knowledge of 13th–14th c. Geometric /
+Rayonnant bar tracery and roll-and-fillet mullion mouldings. The 2D layout
+(`docs/front_elevation.png`) was **approved by the user** in #1.
 
 ## Sources
-- KALLAX compartment size **33.6 × 33.6 cm** — IKEA customer service:
-  <https://www.ikea.com/nl/en/customer-service/knowledge/articles/5b03f162-g5f0-445g-893c-fb4g736c4563.html>
-  ("The compartments of a KALLAX cabinet always have the same size (33.6 by 33.6 cm)").
-  KALLAX depth 39 cm (product pages, e.g. <https://www.ikea.com/gb/en/p/kallax-shelving-unit-with-4-inserts-white-s59425916>).
+- KALLAX compartment size **33.6 × 33.6 cm**, from IKEA customer service:
+  <https://www.ikea.com/nl/en/customer-service/knowledge/articles/5b03f162-g5f0-445g-893c-fb4g736c4563.html>.
+- Printer: Creality Ender 3 S1, 220 × 220 × 270 mm bed (user, #1). The repo default is `tools.checks.BED`. Target is ≤ 215 mm in X/Y.
+
+## User decisions (#1)
+1. 2D layout approved and kept unchanged.
+2. Printer is an Ender 3 S1, so every part must fit 220 × 220 with margin (≤ 215 mm).
+3. Mounting is a **lift-off cover with no hinges**. Separate printed holders are stuck in the cell with double-sided foam tape, and the cover is held by magnets.
+4. A grip must exist without breaking the gothic look. Chosen: a **carved octagonal boss with a pyramidal finial in the rose-window hub**, the classic central boss of a wheel window.
+5. Assembly: glue the printed pieces together, then glue the tracery onto the acrylic. No screwed back frame.
+6. Make variants cheap to add. Layout, profile, split, mount and grip are swappable components selected by name in `Params` (see README "How to add a variant").
 
 ## Design summary (defaults)
 | Item | Value |
 |---|---|
-| Door (front) | 332 × 327 × 14 mm (cell 336 × 336 − 2 mm side gaps − 2 × (3 mm pivot plate + 1.5 mm gap)); rests on 1 mm collars → 1 mm vertical play |
-| Back frame | 332 × 327 × 5.4 mm, 3.4 mm deep rebate for the 3 mm sheet, 2 mm lip |
-| Total depth | 19.4 mm, front flush with the cell front |
-| Acrylic sheet | 3 mm opal, 307 × 302 mm (3.5 mm overlap behind the frame) |
-| Composition | main pointed arch (radius 0.85 × span) springing at y ≈ −85 mm (≈63 mm of straight jamb), apex on the top rail; 2 lancets each with 2 trefoil-cusped sub-lancets and a quatrefoil oculus; rose window Ø≈141 mm (centre-line) with 8 spokes, hub and 8 pointed petals; 2 spandrel roundels with trefoils |
-| Bars | primary 12 mm, secondary 8 mm (front-view width), 7.8 mm relief, frame 16 mm wide × 14 mm |
-| Bar section | vertical glass reveal 3 mm → convex roll R2 ("half arch") → hollow R1.2 → secondary fillet; primary bars add a quirk step + roll R1 up to a raised central fillet (1.6 mm wide). Flat back. |
-| Segments | 4 front quadrants (seams on the central mullion x=0 and at y=−85.5 mm, just below the springing, where only straight stiles/mullions are cut; Ø3 pins in the frame, Ø1.75 filament pins in the two sub-mullions), 4 back-frame L-pieces with pinwheel seams staggered ≥20 mm from the front seams |
-| Hardware | 4 × Ø3 mm pins (20 mm), 2 × Ø1.75 mm filament pins (20 mm), 14 × 3 × 12 mm pan-head screws (back frame), 6 × 3.5 mm wood screws (plates, heads behind the door), 2 × Ø6 × 3 mm magnets (catch), 1 × M4 × 30 screw + nut (knob) |
+| Door (front) | 332 × 327 × 14 mm. Gaps: 2 mm at the sides, 4.5 mm top/bottom (the holder tongues sit there). The 332 × 327 size keeps the approved layout. |
+| Acrylic sheet | 3 mm opal, **332 × 327 mm**: the door outline, glued flush, so it locates itself on the edges. Total depth 17 mm, flush with the cell front. |
+| Composition (`rose_two_lancets`) | Pointed main arch with radius 0.85 × span. It springs at y ≈ −85 mm and its apex is on the top rail. 2 lancets, each split into 2 trefoil-cusped sub-lancets with a quatrefoil oculus. 8-spoke rose window, Ø ≈ 141 mm on the centre-line. 2 trefoil spandrel roundels. |
+| Bar section (`roll_fillet`) | Vertical 3 mm glass reveal, then a convex roll R2 ("half arch"), a hollow R1.2 and the secondary fillet. Primary bars add a quirk step and a roll R1 up to a raised central fillet. Flat back. |
+| Split (`rose_and_quarters`) | The rose is one round piece, Ø141 mm, cut on its ring centre-line so the hub is never split. The rest is cut into quarters at x = 0 and y = +40 mm. The +40 mm seam is above the lancet apexes, so it only cuts the stiles and the main arch. Pieces measure 166 × 204, 166 × 124 and Ø141 mm. Alignment: Ø3 pins in the frame, plus 4 radial Ø1.75 filament pins across the rose seam. |
+| Mount (`magnet_holders`) | 4 corner holders, each with a 19 × 26 mm tape pad (19 mm foam tape). Each holder has a 4 mm tongue the door rests on, a 1.7 mm side lip with a lead-in chamfer that centres the door, and a stop block with a Ø8 × 3 magnet facing a door magnet. The door magnets sit in frame corner pockets, under the acrylic. |
+| Grip (`rose_boss`) | Octagonal boss, Ø26 across corners, on a moulded collar. It stands 12 mm proud of the frame front and ends in a pyramidal finial. |
+| Hardware | 8 × Ø8 × 3 mm N35+ disc magnets, foam tape (19 mm), 4 × Ø3 × 20 mm pins, 4 × 7 mm lengths of 1.75 mm filament, acrylic adhesive / clear epoxy, CA for the PLA seams. |
 
 ## Requirements
 | ID | Requirement | Verified by |
 |----|-------------|-------------|
-| R1 | Door envelope = KALLAX opening (336 × 336, IKEA) minus clearances | `test_r1_door_envelope_matches_kallax_opening` |
-| R2 | Clearance 1–3 mm per side, ≥ 0.5 mm below the top collar (measured on the assembly); total door depth 15–25 mm | `test_r2_clearances` |
-| R3 | Gothic composition: one big **pointed** centre arch reaching the top rail; large rose window centred on the axis and tangent to the main arch and both lancets; radial, evenly spaced spokes (none on the glue seam); left/right symmetric lights | `test_r3_*` + render |
-| R0 | Sketch-first: the tracery layout is the 2D `front_elevation` sketch (posted for approval, `docs/front_elevation.png`); the 3D front is built from that same sketch | `test_r4_3d_front_is_built_from_the_approved_sketch` (IoU ≥ 0.99 of the back-face section vs the sketch) |
-| R4 | Surface is transparent: everything between bars is open — open area ≥ 55 % of the glazed field (≥ 45 % of the whole door incl. frame), measured from a section of the built solid; spandrels are glazed too | `test_r4_open_area_fraction`, `test_r4_spandrels_are_glazed` |
-| R5 | Tracery is one connected body (no floating islands) | `test_r5_tracery_is_one_connected_body`, `test_r10_every_part_printable` |
-| R6 | Bar ("wein") cross-section follows gothic mouldings: two convex rolls ("half arches") flanking a raised central fillet (≥ 0.8 mm wide, ≥ 0.6 mm above the rolls); documented `mullion_profile()` / `bar_section()`; the built geometry follows it | `test_r6_*` + zoom renders |
-| R7 | Style reads as a gothic church window from the front | render only (visual; `docs/preview.png`) |
-| R8 | Minimum features: no bar of the tracery sketch narrower than the secondary bar (8 mm, checked at 7.5 mm), bars ≥ 2 mm (structural), lip ≥ 1.2 mm, plates ≥ 2 mm; acute light corners rounded to r = 0.6 mm | `test_r8_front_elevation_min_feature_width` (`assert_min_feature_width`), `test_r8_bar_widths`; cusp tips taper to a point by design (short chips, ignored by the check; print as ~0.4 mm tips) |
-| R9 | Opal acrylic sheet behind all lights, cutting outline delivered as DXF/SVG (`plexi_sheet` sketch → `exports/kallax_gothic_door/sketches/plexi_sheet.dxf`), located in a rebate ≥ sheet + 0.3 mm deep with ≥ 0.3 mm side clearance, retained by a lip that does not shade the lights | `test_r9_*` |
-| R10 | Every printed part: valid, single, watertight solid, on Z=0, fits 250 × 210 × 220 bed in its print orientation | `test_r10_*` |
-| R11 | Support-free: front printed back-down is a height field (every section contained in the one below); only overhangs are the horizontal pin / pivot holes (bridges ≤ 6.4 mm). The test samples 6 Z levels (one per profile region) — a smoke test, backed by the construction (monotone profile) | `test_r11_front_is_a_height_field`, `test_r13_hinge_side_swing_clearance` |
-| R12 | Door split into bed-sized segments; pins align across every front seam; back frame bridges every front seam with screws on both sides | `test_r12_*` |
-| R13 | Mounting: pivot pins (printed plates) on a vertical axis; pivot holes fully in material; door edge clears the cell wall while swinging; door + plates (on the pins) slide into the cell as one stack and the plates are screwed with the door open (screw heads behind the door); no hardware collides with the door, sheet or cell; stop + magnetic catch aligned; knob on a flat boss, clear of the sheet; assembly shows door, `ref_plexi`, `ref_kallax_cell` | `test_r13_*` + render |
+| R0 | Sketch-first: the 3D front is built from the approved 2D `front_elevation` sketch, plus only the grip footprint | `test_r0_3d_front_is_built_from_the_approved_sketch` (IoU ≥ 0.99) |
+| R1 | Door envelope = KALLAX opening (336 × 336, IKEA) minus the clearances | `test_r1_door_envelope_matches_kallax_opening` |
+| R2 | In the cell: 2 mm side gaps; the door rests on the bottom tongues; ≥ 0.8 mm top clearance, which is more than the corner rise when the door is tipped out; front flush with the cell | `test_r2_door_sits_in_the_cell` (measured on the assembly) |
+| R3 | Gothic composition: pointed main arch reaching the top rail; rose window centred and tangent to the arches; radial spokes; symmetric | `test_r3_*` + render |
+| R4 | Transparent: ≥ 55 % of the field and ≥ 45 % of the door is open; spandrels are glazed | `test_r4_*` |
+| R5 | Tracery is one connected body | `test_r5_*`, `test_r10_*` |
+| R6 | Gothic bar section: two convex rolls ("half arches") flanking a raised central fillet (≥ 0.8 mm wide, ≥ 0.6 mm above the rolls); the built geometry follows it | `test_r6_*` |
+| R7 | Reads as a gothic church window from the front | render only (`docs/preview.png`) |
+| R8 | Minimum features: no bar in the sketch is narrower than 7.5 mm; bars ≥ 2 mm; holder lip ≥ 1.2 mm | `test_r8_*` |
+| R9 | Opal acrylic glued flush on the flat back. The sheet covers every light and every door magnet pocket. Cutting outline is exported as DXF/SVG (`plexi_sheet`) | `test_r9_*` |
+| R10 | Every printed part is a valid, single, watertight solid on Z = 0, and fits the Ender 3 S1 bed (220 × 220 × 270) with ≤ 215 mm in X/Y | `test_r10_*` (`assert_fits_bed(bed=P.bed)` + margin) |
+| R11 | Support-free. The front (back down) is a height field, boss included. The holder only shrinks upwards. The only bridges are the horizontal pin holes (≤ 3.3 mm) and the holder magnet pocket (8.2 mm ≤ 10 mm) | `test_r11_*` |
+| R12 | Split: pieces tile the door; the rose hub is not split; the horizontal seam avoids lancets, oculi and cusps; every pin hole has a matching half in the neighbouring piece | `test_r12_*` |
+| R13 | Mount: holder tape pad ≥ 19 × 20 mm and flat; magnet pockets = magnet + 0.2 mm; holder magnets face the door magnets (top holders within the 1 mm vertical play); the holder lip centres the door with 0.3 mm clearance; nothing collides (holders / door / sheet / cell) | `test_r13_*` |
+| R15 | Grip present: stands ≥ 8 mm proud, ≥ 20 mm wide, part of the rose design (hub boss) | `test_r15_*` + render |
+| R16 | Modularity: layout, profile, split, mount and grip are registered components selected by `Params` | `test_r16_*` |
 | R14 | All dimensions are `Params` fields | review |
 
-## Assumptions (until the open questions in #1 are answered)
-- **A1** Bed 250 × 210 × 220 (Prusa MK4 class), 0.4 mm nozzle, PLA, 0.2 mm layers → 2×2 split (the 332 mm door does not fit even diagonally). With a ≥ 340 mm bed the split could be dropped (`split_y`, quadrants).
-- **A2** Inset door, flush with the cell front; 2 mm side gap; 3 mm pivot plates with 1 mm collars (0.5 mm top/bottom when centred).
-- **A3** Hinge: pivot pins on printed plates screwed (or taped) to the cell top/bottom boards, left side; free-side stop plate with a Ø6×3 magnet catch; Ø11 octagonal finial knob on a flat boss on the right stile. KALLAX boards are not drilled.
-- **A4** 3 mm opal acrylic, cut to 307 × 302 mm. The pocket is 0.4 mm deeper than the sheet (§6); add a strip of felt / foam tape if it rattles.
-- **A5** Composition: 2 lancets × 2 sub-lancets, 8-spoke rose, arch radius 0.85 × span (slightly blunter than equilateral so the lights keep ≈63 mm of straight jamb in a near-square door; equilateral (1.0) would leave only ≈35 mm).
-- **A6** Parts are glued (CA / epoxy) along the seams; the back frame and the acrylic stiffen the glued front. The vertical seam splits the rose hub and the top/bottom petal tips (glue faces only).
+## Assumptions
+- **A1** PLA, 0.4 mm nozzle, 0.2 mm layers.
+- **A2** Magnets Ø8 × 3 mm. Holding force through the 3 mm acrylic is modest; if the door feels loose, use Ø10 × 3 (`magnet_d = 10`). The door's weight is carried by the bottom tongues, not by the magnets.
+- **A3** The holder magnets at the top sit 1 mm (2 × `tongue_clear`) lower than ideal, because the same holder part is used top and bottom. The magnets still overlap 7 of 8 mm.
+- **A4** The vertical seam on x = 0 still splits the central mullion and the apex below and above the rose; these are glue faces.
 
 ## Open questions
-See issue #1 (bed size, hinge style & side, sheet thickness, colour, depth, lancet / spoke count, split acceptable, gap, references).
+None. All of the questions in #1 have been answered.
