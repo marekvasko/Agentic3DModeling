@@ -127,6 +127,9 @@ class Params:
     # (all rose / seam-crossing pins run along y so the pieces can be assembled:
     #  TL+TR and BL+BR along x, then rose onto the bottom half and top half along y)
     seam_pin_min_w: float = 3.75   # mm, bars the seam crosses at least this wide get a pin
+    seam_pin_full_w: float = 8.0   # mm, narrower crossings get the short pin depth
+    seam_pin_short_depth: float = 2.0  # mm, pin depth per side in narrow / oblique bars
+    pin_min_wall: float = 1.2      # mm, material around every pin hole (AGENTS.md 6)
     pin_end_clear: float = 0.5     # mm, extra hole depth per side (pin never bottoms)
     # --- mount "magnet_holders" ---
     magnet_d: float = 8.0          # mm, neodymium disc magnet diameter (8 pcs)
@@ -150,9 +153,15 @@ class Params:
     ledge_pocket_w: float = 8.0    # mm, pocket width (x)
     ledge_pocket_h: float = 8.0    # mm, pocket height (y); top face bears on the ledge
     ledge_engage: float = 4.5      # mm, ledge reach into the frame beyond its back plane
-    ledge_tip_clear: float = 0.5   # mm, pocket deeper than the ledge reach
+    ledge_tip_clear: float = 1.0   # mm, pocket deeper than the ledge reach (bridge sag)
     ledge_side_clear: float = 0.3  # mm, per side, pocket vs ledge (self-centring)
-    ledge_lift: float = 1.0        # mm, lift needed to hook the door on (insertion play)
+    ledge_lift: float = 1.0        # mm, MAX lift while hooking on: the window is 0..ledge_lift
+    ledge_mouth_chamfer: float = 0.75  # mm, 45 deg lead-in chamfer at the pocket mouth
+    ledge_notch: float = 13.0      # mm, square notch in the acrylic at each bottom corner
+    notch_relief_d: float = 3.0    # mm, relief hole drilled at the notch's inner corner
+    holder_wall_gap: float = 1.0   # mm, holders stop short of the side wall (cell tolerance)
+    bottom_magnet_x_in: float = 21.0  # mm, bottom door magnets: distance from the side edge
+    cut_overshoot: float = 1.0     # mm, boolean cutters overshoot faces by this
     holder_base_t: float = 3.0     # mm, holder base plate thickness
     holder_block_clear: float = 3.0  # mm, block height above the ledge top / magnet
     # --- grip "rose_boss" ---
@@ -712,7 +721,9 @@ def magnet_pocket(p: Params) -> tuple[float, float]:
 
 def tongue_t(p: Params) -> float:
     t = p.gap_tb - p.tongue_clear - p.tape_t
-    assert t > 1.0, "mount 'magnet_holders' needs gap_tb >= ~3.5 mm (tongues in the gap)"
+    if t <= 1.0:
+        raise ValueError(f"mount 'magnet_holders' needs gap_tb > "
+                         f"{p.tongue_clear + p.tape_t + 1.0} mm (tongues sit in the gap)")
     return t
 
 
@@ -829,56 +840,80 @@ def ledge_profile(p: Params) -> dict[str, float]:
 
 
 def top_magnets(p: Params) -> list[tuple[float, float]]:
-    """(x, y) of the door magnets: top frame corners, under the acrylic."""
+    """(x, y) of the door's top magnets: top frame corners, under the acrylic."""
     mx = p.door_w / 2 - p.frame_w / 2
     my = p.door_h / 2 - p.frame_w / 2
     return [(-mx, my), (mx, my)]
 
 
+def bottom_magnets(p: Params) -> list[tuple[float, float]]:
+    """(x, y) of the door's bottom magnets: in the bottom rail beside the ledge pockets
+    (under the acrylic). They keep the bottom from sliding forward off the ledges."""
+    mx = p.door_w / 2 - p.bottom_magnet_x_in
+    my = p.door_h / 2 - p.frame_w / 2
+    return [(-mx, -my), (mx, -my)]
+
+
 def ledge_holder_dims(p: Params) -> tuple[float, float]:
-    """(width x, depth y) of the holder base = tape pad (behind the door)."""
-    width = max(p.tape_w, p.gap_side + p.frame_w / 2 + magnet_pocket(p)[0] / 2
-                + p.holder_wall)
+    """(width x, depth y) of the holder base = tape pad (behind the door). The base
+    starts holder_wall_gap from the side wall, so the door (not the wall) locates it."""
+    reach = p.gap_side + p.bottom_magnet_x_in + magnet_pocket(p)[0] / 2 + p.holder_wall
+    width = max(p.tape_w, reach - p.holder_wall_gap)
     return width, p.holder_block_depth + p.tape_min_len
 
 
 def ledge_holder(p: Params, top: bool = False) -> Part:
     """Holder in print orientation (tape face on Z=0), for the left wall (x=0 wall,
     x inwards, y from the cell front into the cell). Everything stays behind the door
-    back (y >= door_depth) except the ledge, which is inside the door's own outline."""
+    back (y >= door_depth) except the ledge, which is inside the door's own outline.
+    Bottom holders: ledge + magnet; top holders: magnet."""
     width, depth = ledge_holder_dims(p)
+    xw = p.holder_wall_gap
     yb = p.door_depth
     lp = ledge_profile(p)
-    z_d = lp["z_door"]
-    if top:
-        mz = z_d + p.frame_w / 2                       # door top magnet (mirror height)
-        block_h = mz + magnet_pocket(p)[0] / 2 + p.holder_block_clear
-    else:
-        block_h = lp["z_top"] + p.holder_block_clear
-    h = _box2(0, yb, width, yb + depth, 0, p.holder_base_t)
-    h += _box2(0, yb, width, yb + p.holder_block_depth, 0, block_h)
-    if top:
-        md, mt = magnet_pocket(p)
-        h -= _cyl_along("y", (p.gap_side + p.frame_w / 2, yb, mz), md, 2 * mt)
-    else:
+    mz = lp["z_door"] + p.frame_w / 2                  # door magnet height (rail centre)
+    md, mt = magnet_pocket(p)
+    block_h = max(mz + md / 2, lp["z_top"] if not top else 0.0) + p.holder_block_clear
+    h = _box2(xw, yb, xw + width, yb + depth, 0, p.holder_base_t)
+    h += _box2(xw, yb, xw + width, yb + p.holder_block_depth, 0, block_h)
+    mx = p.gap_side + (p.frame_w / 2 if top else p.bottom_magnet_x_in)
+    h -= _cyl_along("y", (mx, yb, mz), md, 2 * mt)
+    if not top:
         x0 = p.gap_side + p.ledge_pocket_x0 + p.ledge_side_clear
         x1 = p.gap_side + p.ledge_pocket_x0 + p.ledge_pocket_w - p.ledge_side_clear
-        prof = Polygon((yb + 1, lp["z_root"] - 1), (yb, lp["z_root"]),
+        o = p.cut_overshoot
+        prof = Polygon((yb + o, lp["z_root"] - o), (yb, lp["z_root"]),
                        (lp["y_tip"], lp["z_tip_under"]), (lp["y_tip"], lp["z_top"]),
-                       (yb + 1, lp["z_top"]), align=None)
+                       (yb + o, lp["z_top"]), align=None)
         ledge = Plane.YZ * extrude(prof, x1 - x0)
         h += ledge.translate((x0 - ledge.bounding_box().min.X, 0, 0))
     return h
 
 
+def acrylic_notches(p: Params) -> Sketch:
+    """Square notches at the two bottom corners (behind the frame border) with a relief
+    hole at each inner corner (drill first, then two saw cuts)."""
+    W, H, n, o = p.door_w, p.door_h, p.ledge_notch, p.cut_overshoot
+    out = None
+    for s in (-1, 1):
+        xe, xi = s * (W / 2 + o), s * (W / 2 - n)
+        sk = _rect(min(xe, xi), -H / 2 - o, max(xe, xi), -H / 2 + n)
+        sk += _disk(xi, -H / 2 + n, p.notch_relief_d / 2)
+        out = sk if out is None else out + sk
+    return out
+
+
 def mount_ledge_holders(p: Params) -> Mount:
     md, mt = magnet_pocket(p)
-    cuts = [Pos(x, y, 0) * Cylinder(md / 2, 2 * mt) for x, y in top_magnets(p)]
-    dpt = ledge_pocket_depth(p)
-    cuts += [_box2(x0, y0, x1, y1, -1, dpt) for x0, x1, y0, y1 in ledge_pockets(p)]
-    W, H, fw = p.door_w, p.door_h, p.frame_w
-    notches = _rect(-W / 2 - 1, -H / 2 - 1, -W / 2 + fw, -H / 2 + fw) + _rect(
-        W / 2 - fw, -H / 2 - 1, W / 2 + 1, -H / 2 + fw)
+    cuts = [Pos(x, y, 0) * Cylinder(md / 2, 2 * mt)
+            for x, y in top_magnets(p) + bottom_magnets(p)]
+    dpt, c = ledge_pocket_depth(p), p.ledge_mouth_chamfer
+    for x0, x1, y0, y1 in ledge_pockets(p):
+        cuts.append(_box2(x0, y0, x1, y1, -p.cut_overshoot, dpt))
+        # 45 deg lead-in at the mouth (widens towards the bed: no overhang > 45 deg)
+        mouth = Rectangle(x1 - x0 + 2 * c, y1 - y0 + 2 * c)
+        cuts.append(Pos((x0 + x1) / 2, (y0 + y1) / 2, 0) * extrude(mouth, c, taper=45))
+    notches = acrylic_notches(p)
     parts, placed = {}, {}
     width, depth = ledge_holder_dims(p)
     for name, (sx, sy) in holder_placements(p).items():
@@ -886,7 +921,8 @@ def mount_ledge_holders(p: Params) -> Mount:
         if sx > 0:
             h = mirror(h, Plane.YZ)
         parts[name] = h
-        tape = _box2(0, p.door_depth, width, p.door_depth + depth, -p.tape_t, 0)
+        xw = p.holder_wall_gap
+        tape = _box2(xw, p.door_depth, xw + width, p.door_depth + depth, -p.tape_t, 0)
         if sx > 0:
             tape = mirror(tape, Plane.YZ)
         both = [h, tape]
@@ -946,8 +982,8 @@ def _seam_pins(p: Params, material: Sketch, y: float) -> list:
     pins = []
     for a, b in seam_crossings(material, y, -hx, hx):
         if b - a >= p.seam_pin_min_w and not (a < 0 < b):
-            pins.append(("y", ((a + b) / 2, y, p.rose_pin_z), p.rose_pin_d,
-                         p.rose_pin_depth))
+            depth = p.rose_pin_depth if b - a >= p.seam_pin_full_w else p.seam_pin_short_depth
+            pins.append(("y", ((a + b) / 2, y, p.rose_pin_z), p.rose_pin_d, depth))
     return pins
 
 
