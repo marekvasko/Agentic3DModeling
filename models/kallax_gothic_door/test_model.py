@@ -15,6 +15,7 @@ from tools.checks import (
     bbox,
     bbox2d,
 )
+from tools.mesh import to_trimesh
 from tools.registry import load_model
 from tools.sketch import section_2d
 
@@ -66,25 +67,27 @@ def test_r1_door_envelope_matches_kallax_opening(front):
 
 
 def test_r2_door_sits_in_the_cell(assembly):
-    """Measured on the assembly: side gaps, door on the bottom tongues, top clearance,
-    front flush with the cell front."""
+    """Measured on the assembly (foam tape included): side gaps, door on the bottom
+    tongues, top clearance > the corner rise when tipping out, front flush."""
     door = [v for k, v in assembly.items() if k.startswith("front_")] + [
         assembly["ref_plexi"]]
     bb = [d.bounding_box() for d in door]
     x0, x1 = min(b.min.X for b in bb), max(b.max.X for b in bb)
     z0, z1 = min(b.min.Z for b in bb), max(b.max.Z for b in bb)
-    y1 = max(b.max.Y for b in bb)
     assert x0 + P.cell_w / 2 == pytest.approx(P.gap_side, abs=1e-3)
     assert P.cell_w / 2 - x1 == pytest.approx(P.gap_side, abs=1e-3)
-    assert z0 == pytest.approx(-P.cell_h / 2 + M.tongue_t(P), abs=1e-3)
-    top_holder = assembly["holder_tl"].bounding_box()
-    top_tongue_underside = P.cell_h / 2 - M.tongue_t(P)
-    assert top_tongue_underside - z1 >= 0.8          # lift-off clearance at the top
-    assert top_holder.max.Z == pytest.approx(P.cell_h / 2, abs=1e-3)
-    assert y1 == pytest.approx(P.door_depth, abs=1e-3)
-    # the door's top back corner rises by sqrt(H^2+D^2)-H when it is tipped out
+    bottom_tongue = max(assembly[k].bounding_box().min.Z for k in ("holder_bl", "holder_br"))
+    assert bottom_tongue == pytest.approx(-P.cell_h / 2 + P.tape_t, abs=1e-3)
+    assert z0 == pytest.approx(bottom_tongue + M.tongue_t(P), abs=1e-3)   # rests on it
+    top_tongue_underside = P.cell_h / 2 - P.tape_t - M.tongue_t(P)
+    clearance = top_tongue_underside - z1
+    assert clearance == pytest.approx(M.top_clearance(P), abs=1e-3)
+    assert clearance >= 1.2                      # lift-off + cell tolerance
     rise = math.hypot(P.door_h, P.door_depth) - P.door_h
-    assert top_tongue_underside - z1 > rise
+    assert clearance > rise + 0.5
+    assert max(b.max.Y for b in bb) == pytest.approx(P.door_depth, abs=1e-3)
+    for k in ("ref_tape_bl", "ref_tape_tr"):     # tape modelled between holder and board
+        assert assembly[k].bounding_box().size.Z == pytest.approx(P.tape_t)
 
 
 # --- R3: gothic composition ------------------------------------------------------------
@@ -211,7 +214,7 @@ def test_r8_bar_widths():
 
 # --- R9: glazing ----------------------------------------------------------------------------------
 def test_r9_plexi_sheet_covers_the_back_flush():
-    """The DXF outline equals the door outline (glued flush = self-locating) and
+    """The DXF outline equals the door outline (glued flush, aligned on a square) and
     covers every light and every magnet pocket."""
     sheet = M.sketches(P)["plexi_sheet"]
     assert bbox2d(sheet) == pytest.approx((P.door_w, P.door_h))
@@ -252,20 +255,28 @@ def test_r10_expected_parts(parts):
 
 # --- R11: support-free ----------------------------------------------------------------------------
 def test_r11_front_is_a_height_field():
-    """Every horizontal section is contained in the one below (smoke test over the
-    profile regions, the grip boss and its cap)."""
-    front = M.front_body(P)
+    """Moulded front (without the grip): every horizontal section is contained in the
+    one below (smoke test, one level per profile region)."""
+    front = M.front_moulded(P)
     zt = M.tracery_top(P)
     zs = [0.5, P.reveal_h + 0.5, P.reveal_h + P.roll_r + 0.3, zt - 0.2, zt + 1,
-          P.frame_h - 0.2, P.frame_h + P.boss_h * 0.5, P.frame_h + P.boss_h - 0.5]
+          P.frame_h - 0.2]
     t = 0.2
     W, H = P.door_w + 10, P.door_h + 10
     slabs = [front & (Pos(0, 0, z) * Box(W, H, t)) for z in zs]
-    for (z0, lo), (z1, hi) in zip(zip(zs, slabs, strict=True), zip(zs[1:], slabs[1:],
-                                                                    strict=True),
-                                  strict=False):
+    for z0, z1, lo, hi in zip(zs, zs[1:], slabs, slabs[1:], strict=False):
         overhang = hi.translate((0, 0, z0 - z1)) - lo
         assert overhang.volume < 1.0, (z0, z1, overhang.volume)
+
+
+def test_r11_grip_overhangs_at_most_45_degrees():
+    """The boss finial's necking groove is the only overhang on the front: <= 45 deg."""
+    m = to_trimesh(M.grip(P).solid, tolerance=0.02, angular_tolerance=0.1)
+    nz = m.face_normals[:, 2]
+    zc = m.triangles_center[:, 2]
+    down = (nz < -math.cos(math.radians(45)) - 1e-3) & (zc > 1e-3)
+    assert not down.any(), zc[down][:5]
+    assert (nz < -0.5).any()          # the groove exists (it is the finger hold)
 
 
 def test_r11_holder_is_support_free():
@@ -320,15 +331,25 @@ def test_r12_pin_holes_match_across_seams(segments):
         assert hits == 2, (axis, x, y, hits)                 # one half in each piece
 
 
-def test_r12_seams_avoid_curved_tracery_where_possible():
-    """The horizontal seam lies above the lancet apexes (it crosses only the stiles and
-    the main arch), so no lancet, oculus or cusp is cut."""
-    L = M.layout(P)
-    sub = L.span / 2
-    R = P.arch_k * sub
-    lancet_apex = L.ys + math.sqrt(R**2 - (R - sub / 2) ** 2) + P.bar_primary / 2
-    oculus_top = max(y + r for _, y, r in L.oculi) + P.bar_secondary / 2
-    assert P.split_y > max(lancet_apex, oculus_top)
+def test_r12_pins_allow_an_assembly_order():
+    """TL+TR and BL+BR join along x (rail pins); then the rose drops onto the bottom
+    half and the top half onto both along y - so every other pin must be along y."""
+    sp = M.split(P)
+    x_pins = [pin for pin in sp.pins if pin[0] == "x"]
+    assert len(x_pins) == 2 and all(abs(pin[1][0]) < 1e-9 for pin in x_pins)
+    assert all(pin[0] in ("x", "y") for pin in sp.pins)
+
+
+def test_r12_every_bar_cut_by_the_seam_is_pinned():
+    """Intersect the horizontal seam with the built 2D material (minus the rose disk):
+    every tracery bar it cuts gets a pin, the stiles get the frame pins."""
+    x, y, r = M.layout(P).rose
+    mat = M.front_elevation(P) - M._disk(x, y, r)
+    crossings = M.seam_crossings(mat, P.split_y, -P.door_w / 2, P.door_w / 2)
+    pins_x = [pin[1][0] for pin in M.split(P).pins if abs(pin[1][1] - P.split_y) < 1e-9]
+    for a, b in crossings:
+        assert any(a < px < b for px in pins_x), (a, b)
+    assert len(crossings) == 6            # stile, main arch, rose-ring half per side
 
 
 # --- R13: mounting (magnet holders) ----------------------------------------------------------
@@ -351,16 +372,13 @@ def test_r13_magnet_pockets_sized_and_aligned(front, assembly):
         assert front.is_inside(Vector(x + md / 2 + 1.0, y, 1.0))
     # every holder magnet faces a door magnet (bottom: coaxial; top: within the
     # door's vertical play)
-    dz = -P.cell_h / 2 + M.tongue_t(P) + P.door_h / 2
+    dz = M.mount(P).door_z
     y_face = P.door_depth
-    for name, (sx, sy) in M._holder_placements(P).items():
+    for name, (sx, sy) in M.holder_placements(P).items():
         h = assembly[name]
         x = sx * (P.door_w / 2 - P.frame_w / 2)
         z = sy * (P.door_h / 2 - P.frame_w / 2) + dz
-        tol = 0.0 if sy < 0 else 2 * P.tongue_clear
-        found = any(not h.is_inside(Vector(x, y_face + 0.5, z + dzz))
-                    for dzz in (0.0, tol))
-        assert found, name
+        assert not h.is_inside(Vector(x, y_face + 0.5, z)), name   # coaxial pocket
         assert h.is_inside(Vector(x, y_face + mt + 0.5, z)), name
 
 
@@ -377,30 +395,53 @@ def test_r13_nothing_collides(assembly):
         assert _ivol(d, cell) < 1e-3
 
 
-def test_r13_holders_centre_the_door():
-    lip = P.gap_side - P.lip_clear
-    assert 0.1 <= P.gap_side - lip <= 0.5
-    assert M.tongue_t(P) < P.gap_tb
+def test_r13_holders_centre_the_door(assembly):
+    """Measured: the holder lips sit in the side gap with lip_clear to the door."""
+    door = [v for k, v in assembly.items() if k.startswith("front_")]
+    dx0 = min(d.bounding_box().min.X for d in door)
+    dx1 = max(d.bounding_box().max.X for d in door)
+    zmid = -P.cell_h / 2 + P.tape_t + M.tongue_t(P) + P.lip_h / 2
+    probe = Pos(0, P.door_depth / 2, zmid) * Box(P.cell_w + 10, 1, 1)
+    left = assembly["holder_bl"] & probe
+    right = assembly["holder_br"] & probe
+    assert dx0 - left.bounding_box().max.X == pytest.approx(P.lip_clear, abs=1e-3)
+    assert right.bounding_box().min.X - dx1 == pytest.approx(P.lip_clear, abs=1e-3)
 
 
 # --- R15: grip -------------------------------------------------------------------------------
 def test_r15_grip_present_and_graspable(front):
-    g = M.grip(P)
-    assert g.solid is not None
+    """The rose boss stands proud, is in the rose hub, and has a finger groove: the
+    section at the neck is narrower than above and below it."""
     x, y, _ = M.layout(P).rose
-    top = _height(front, x, y)
-    assert top >= P.frame_h + 8.0                     # stands proud of the door front
-    assert 2 * P.boss_r >= 20.0                       # pinchable
-    # it sits in the rose hub (part of the rose window design, not on the frame)
-    hub_r = P.rose_hub_frac * (M.layout(P).rose[2])
-    assert P.boss_r < 2 * hub_r + P.bar_secondary
+    assert _height(front, x, y) >= P.frame_h + 15.0
+    z_shaft = P.frame_h + P.boss_shaft_h - 0.5
+    z_neck = P.frame_h + P.boss_shaft_h + P.boss_neck
+    z_cap = z_neck + P.boss_neck + 0.3
+
+    def width(z):
+        s = front & (Pos(x, y, z) * Box(60, 1, 0.1))
+        return s.bounding_box().size.X
+
+    assert width(z_neck) < width(z_shaft) - 3 and width(z_neck) < width(z_cap) - 3
+    assert width(z_shaft) >= 20.0                     # pinchable
 
 
 # --- R16: modularity ---------------------------------------------------------------------------
 def test_r16_components_are_registered_and_selectable():
     assert P.layout in M.TRACERY_LAYOUTS and P.profile in M.PROFILES
     assert P.split in M.SPLITS and P.mount in M.MOUNTS and P.grip in M.GRIPS
-    # a variant is just Params: e.g. no grip + plain quarters split, 2D level only
-    q = M.SPLITS["quarters"](P)
-    assert set(q.regions) == {"front_tl", "front_tr", "front_bl", "front_br"}
-    assert M.GRIPS["none"](P).solid is None
+
+
+def test_r16_variant_builds():
+    """A non-default variant (plain quarters split, no grip) builds printable parts."""
+    v = M.Params(split="quarters", grip="none")
+    parts = M.build(v)
+    assert {k for k in parts if k.startswith("front_")} == {
+        "front_tl", "front_tr", "front_bl", "front_br"}
+    for name, part in parts.items():
+        assert_valid_solid(part)
+        assert_single_body(part)
+        bb = part.bounding_box()
+        assert bb.size.X <= M.usable_bed(v)[0] and bb.size.Y <= M.usable_bed(v)[1], name
+    assert M.grip(v).solid is None
+
