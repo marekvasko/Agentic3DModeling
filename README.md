@@ -38,7 +38,7 @@ opens a PR with renders for review.
 | Model | Description |
 |---|---|
 | [`example_bracket`](models/example_bracket) | Reference L-bracket demonstrating repo conventions |
-| [`kallax_gothic_door`](models/kallax_gothic_door) | Gothic tracery lift-off cover (pointed arch, rose window, moulded bars, opal acrylic) for an IKEA KALLAX cell; magnet holders, 5 glued pieces |
+| [`kallax_gothic_door`](models/kallax_gothic_door) | Gothic tracery lift-off cover (pointed arch, rose window, moulded bars, opal acrylic) for an IKEA KALLAX cell; 2 mm gap all round, hidden-ledge + magnet holders, 5 glued pieces |
 
 ## License
 
