@@ -111,6 +111,17 @@ def test_r7_bodies_are_valid_and_sized_from_params(cat):
         (P.battery.w, P.battery.l_total, P.battery.t), abs=0.01)
 
 
+def test_r7_antenna_and_bme_follow_the_users_ruler_photos(cat):
+    a = P.antenna
+    assert (a.w, a.l) == pytest.approx((20.0, 42.0))                 # photo 08
+    assert bbox(cat["fpc_antenna"]) == pytest.approx((a.w, a.l, a.t + a.feed_h), abs=0.01)
+    assert abs(a.feed_cx) + a.feed_w / 2 < a.w / 2 and abs(a.feed_cy) + a.feed_l / 2 < a.l / 2
+    b = P.bme
+    assert (b.w, b.l) == pytest.approx((10.5, 13.0))                 # photo 09
+    assert b.hole_cx > 0 > b.sensor_cx      # VIN-side hole, SDA-side sensor (parts up)
+    assert b.hole_cy == pytest.approx(b.sensor_cy)                   # side by side
+
+
 def test_r8_outline_sketches():
     sk = M.sketches(P)
     assert set(sk) == {"xiao_esp32c3", "ld2410s", "gmt130", "gy_bme280", "lipo_104050",

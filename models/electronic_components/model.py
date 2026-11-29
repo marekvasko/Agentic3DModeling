@@ -250,19 +250,19 @@ class GyBme280:
     """GY-BME280 3.3 V breakout (purple, 4 pins VIN GND SCL SDA). Pin row at +Y."""
 
     name: str = "gy_bme280"
-    w: float = 10.5            # PCB (X), along the pin row  (estimate - measure!)
-    l: float = 13.0            # PCB (Y)                     (estimate - measure!)
+    w: float = 10.5            # PCB (X), along the pin row  (photo 09, +-0.3)
+    l: float = 13.0            # PCB (Y)                     (photo 09, +-0.3)
     t: float = 1.6             # PCB thickness
     corner_r: float = 0.5
     n_pins: int = 4
-    pin_row_from_edge: float = 1.4     # pin row centre from the +Y edge
+    pin_row_from_edge: float = 1.3     # pin row centre from the +Y edge
     hole_d: float = 3.0        # single mounting hole
     hole_cx: float = 2.4       # hole centre in the module frame
-    hole_cy: float = -3.4
+    hole_cy: float = -3.8
     sensor_w: float = 2.5      # BME280 metal can
     sensor_h: float = 0.93
     sensor_cx: float = -2.4    # sensor centre in the module frame
-    sensor_cy: float = -3.4
+    sensor_cy: float = -3.8
     header: PinHeader = HEADER
 
     def pins(self) -> list[XY]:
@@ -335,13 +335,24 @@ class Perfboard:
 
 @dataclass(frozen=True)
 class FpcAntenna:
-    """2.4 GHz self-adhesive FPC antenna with U.FL pigtail (supplied with the XIAO)."""
+    """Seeed 2.4 GHz FPC antenna "V1.2" with U.FL pigtail (supplied with the XIAO).
+
+    Flat in XY, long axis = Y, adhesive side = Z 0. The coax is soldered at the feed, a
+    blob on the +Z face a little off-centre; it leaves towards -Y.
+    """
 
     name: str = "fpc_antenna"
-    w: float = 12.0            # X  (estimated from the photo - measure!)
-    l: float = 40.0            # Y  (estimated from the photo - measure!)
-    t: float = 0.3
+    w: float = 20.0            # X  (photo 08 against a ruler, +-1)
+    l: float = 42.0            # Y  (photo 08 against a ruler, +-1)
+    t: float = 0.3             # FPC + adhesive
+    corner_r: float = 0.5
+    feed_cx: float = 2.8       # feed centre in the antenna frame
+    feed_cy: float = 4.0
+    feed_w: float = 3.0        # solder blobs + coax end (X)
+    feed_l: float = 5.5        # ... (Y)
+    feed_h: float = 2.0        # ... above the FPC
     cable_d: float = 1.13      # coax diameter
+    cable_l: float = 100.0     # pigtail length (estimate)
 
 
 @dataclass(frozen=True)
@@ -367,11 +378,11 @@ SOURCES: dict[str, str] = {
                "inset and part heights estimated.",
     "gmt130": "LCDwiki 1.3in IPS 7-pin module drawing + TFT1301 panel spec (outline, "
               "holes, glass, active area); pin row inset, PCB and back heights estimated.",
-    "gy_bme280": "NO DRAWING FOUND. Outline from seller listings of the 4-pin board, "
-                 "hole/sensor positions from the photo. Sensor can: Bosch datasheet.",
+    "gy_bme280": "No drawing exists. Scaled from the user's close-up (photo 09) against "
+                 "the 2.54 mm breadboard pitch, +-0.3 mm. Sensor can: Bosch datasheet.",
     "lipo_104050": "GEB 104050 datasheet (maxima incl. protection PCB, swelling).",
     "perfboard_40x60": "Adafruit 4785 (grid 14x20, holes); grid assumed centred; 1.6 mm.",
-    "fpc_antenna": "Estimated from the photo.",
+    "fpc_antenna": "Scaled from the user's photo with a ruler (photo 08), +-1 mm.",
 }
 
 
@@ -440,7 +451,9 @@ def perfboard(c: Perfboard | None = None, snap_rows: tuple[int, int] | None = No
 
 def antenna(c: FpcAntenna | None = None) -> Part:
     c = c or FpcAntenna()
-    return extrude(RectangleRounded(c.w, c.l, 1.0), c.t)
+    feed = Pos(c.feed_cx, c.feed_cy, c.t) * Box(
+        c.feed_w, c.feed_l, c.feed_h, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    return extrude(RectangleRounded(c.w, c.l, c.corner_r), c.t) + feed
 
 
 # -------------------------------------------------------------------- 2D outlines
