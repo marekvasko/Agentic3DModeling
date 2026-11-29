@@ -12,18 +12,26 @@ double-sided-tape mountable on a surface; uses the given battery; tight layout o
 prototyping board; really flat with every component on one side; the sensor "somewhere
 outside" so the other parts' heat does not affect it; battery on the back; no open space.
 
+## User decisions (#10, second message)
+1. The sensor **lies flat on a desk** (tape face down, display up).
+2. **Cutting the perfboard is fine**; use whatever size packs tightest.
+3. A **ventilated pod/bay is acceptable**. The one hard rule: the BME280 must not share a
+   bay with the battery, the other sensor (radar) or the display.
+4. Antenna (photo 08, with ruler) and BME280 breakout (photo 09) sizes supplied: 42 × 20
+   and 10.5 × 13 mm.
+
 ## Design summary (defaults)
 | Item | Value |
 |---|---|
 | Envelope | **46.4 × 63.9 × 25.7 mm** (W × H × depth). The battery alone is 40.5 × 52.5 × 10.8 |
 | Depth budget | back 1.2 + battery 10.8 (+0.2) + carrier 1.0 + solder joints 2.2 + board 1.6 + header spacers 2.54 + XIAO with USB-C 4.46 (+0.5) + cover 1.2 |
-| Layout (front view) | top row: XIAO (USB-C through the top wall) and radar side by side; below: display, landscape, pins on the left; bottom: sensor bay. See `docs/layout.png` |
+| Layout (seen from above, USB end = "top") | top row: XIAO (USB-C through the top wall) and radar side by side; below: display, landscape, pins on the left; bottom: sensor bay. See `docs/layout.png` |
 | Perfboard | 40 × 60 board snapped through hole rows 0 and 18 → 40 × 45.7 mm, 17 rows used. 26 header pins land on its holes (`board_layout` sketch = soldering map) |
 | Parts | `base` (back tray), `carrier` (plate between battery and board), `cover` (front). No screws: the cover snaps on (two beaded lips, 0.35 mm engagement) and is located by two plain tabs |
-| Sensor bay | 43 × 6.5 × 23 mm chamber at the bottom behind a 1.2 mm partition; BME280 breakout slides in edge-on on two rails, sensor facing 10 vent slots in the bottom wall; more vents in both sides and the front. Its header pins reach through a slot in the partition for the 4 wires |
-| Antenna | the XIAO's FPC antenna lies on the bay floor (front half): the only all-plastic corner, away from battery and display |
+| Sensor bay | 43 × 6.5 × 23 mm chamber at the end opposite the USB-C, behind a 1.2 mm partition. It holds only the BME280 breakout (edge-on on two rails) and the passive antenna. Cross-ventilated: a 3.5 × 15.8 mm slot in each side wall, in line with the sensor, and 8 outlet slots in the cover (facing up on a desk). The header pins reach through a slot in the partition for the 4 wires |
+| Antenna | the 42 × 20 mm FPC antenna is stuck to the inside of the bay's end wall (43 × 23 mm, kept closed): the only all-plastic face big enough, ≥ 5 mm from battery, board and display. Coax: notch at the right end of the partition → beside the display → under the radar → up between radar and XIAO |
 | Radar | behind a 1.0 mm zone of the cover, 4.0 mm air gap, nothing else in front |
-| Mount | flat 46 × 64 mm back for two strips of 19 mm foam tape |
+| Mount | lies on its flat 46 × 64 mm back; two strips of 19 mm foam tape fix it to the desk |
 
 ![layout](docs/layout.png)
 ![sections](docs/sections.png)
@@ -35,22 +43,27 @@ outside" so the other parts' heat does not affect it; battery on the back; no op
 | R2 | Prototyping-board layout: every header pin of XIAO / radar / display sits on a hole of the snapped board, no hole used twice; soldering map exported as `board_layout` (DXF/SVG/PNG) | `test_r2_*` |
 | R3 | Compact / tight: width ≤ battery + 6 mm, height ≤ battery + bay + 5 mm; depth = sum of the stack + ≤ 0.8 mm; cavity no bigger than battery pocket + ledges; only the 0.5 mm fit clearance beside board / modules; main cavity ≥ 60 % filled (bounding boxes) | `test_r3_*` |
 | R4 | Flat, one-sided, battery on the back: all modules on the front of the board; battery behind it in a pocket sized for the datasheet maximum + swelling (≤ 10.8 mm); a plate between pouch and every solder joint; the plate rests on tray ledges, not on the battery; the display's free edge is supported | `test_r4_*` |
-| R5 | Sensor outside the warm zone: BME280 in its own bay below all other parts, ≥ 35 mm from the XIAO; partition ≥ 96.5 % closed (a cover tongue fills the pin slot); rail lips clear of the header solder joints; ≥ 180 mm² of vents, bottom vents right under the sensor; breakout held by rails and a cover finger, slides in from the front; antenna has an all-plastic place with a coax notch | `test_r5_*` |
+| R5 | Sensor outside the warm zone: BME280 in its own bay below all other parts, ≥ 35 mm from the XIAO; partition ≥ 96.5 % closed (a cover tongue fills the pin slot); rail lips clear of the header solder joints; cross-ventilated (≥ 100 mm² side inlets in line with the sensor, ≥ 50 mm² outlets in the cover); breakout held by rails and a cover finger, slides in from the front; antenna has a closed all-plastic wall ≥ 5 mm from every conductive part, its feed clear of the BME280 rails, and a probed coax route | `test_r5_*` |
 | R6 | Display: window = active area (23.4 × 23.4) + 0.5 mm per side, centred on it, flared 45° to the front; nothing covers pixels; a ring from the cover lands on the LCD glass (blocks stray light, stops the display lifting) | `test_r6_*` |
 | R7 | Radar: only one uniform, parallel layer of plastic in front (1.0 mm ≤ λ/8), no other part, no snap lip; air gap ≥ 2.5 mm (A4) | `test_r7_*` |
 | R8 | USB-C reachable: opening ≥ shell + 0.3 mm per side, connector face ≤ 0.6 mm behind the outside, plug path free | `test_r8_usb_c_is_reachable` |
 | R9 | Tape mount: back face flat (≥ 97 % of the footprint in one plane), room for 2 × 19 mm tape | `test_r9_flat_back_for_tape` |
-| R10 | Printability: each part one valid watertight solid on Z = 0, fits the Ender 3 S1; walls ≥ 1.2 (one justified local exception, A8), features ≥ 0.8; support-free (only 1.6 mm bridges over the vent slots, 45° snap groove and window flare) | `test_r10_*` |
+| R10 | Printability: each part one valid watertight solid on Z = 0, fits the Ender 3 S1; walls ≥ 1.2 (one justified local exception, A8), features ≥ 0.8; support-free (only 3.5 mm bridges over the two side vent slots, 45° snap groove and window flare) | `test_r10_*` |
 | R11 | Assembly: board with modules drops in from the front, BME280 slides in along the same direction, carrier drops in; cover snaps (0.5 mm beads, 0.35 mm engagement), is located in ±X and ±Y by the tray (never by a component) and holds the board down; battery leads have a notch past the carrier | `test_r11_*` |
 | R12 | All dimensions are `Params` / component dataclass fields; the layout re-derives from them | `test_r12_layout_follows_params` + review |
 | R13 | Looks right: plain rounded slab, display window in the lower two thirds (1.6 mm left of centre: the active area is offset on the module), vents at the bottom, USB-C on top | render only: `docs/preview.png`, `docs/exploded.png` |
 | R14 | Real-world fit of the bought parts (clone boards vary), snap feel, radar range and temperature offset | **print only** — cannot be verified in CAD; see open questions |
 
 ## Assumptions
-- **A1 Wall-mounted, upright**: USB-C up, sensor bay down (cool air enters from below,
-  the XIAO's heat leaves upward, away from the BME280). It also works lying on a desk.
-- **A2 Perfboard is cut**: a stock 40 × 60 board is scored and snapped through hole rows
-  0 and 18. Uncut it would make the case ≈ 10 mm taller.
+- **A1 Lies flat on a desk** (user). Air enters the bay through the side slots and
+  leaves upward through the cover slots; the XIAO's heat rises out of the other end.
+  Consequence to be aware of: **the radar looks straight up** (±60° cone), so it sees
+  someone at or leaning over the desk rather than the whole room. Standing the case on
+  its sensor-bay end or sticking it to a wall changes that without any model change.
+- **A2 Perfboard is cut** (user: fine) to 40 × 45.7 mm, 14 × 17 holes, from a stock
+  40 × 60 board snapped through hole rows 0 and 18. A narrower or shorter board would
+  **not** shrink the case: width (battery 40.5 + play + two 1 mm carrier ledges = 43.0)
+  and length (battery 52.5 + play) are set by the battery; the modules need 43.2 × 50.4.
 - **A3 Headers stay** on the modules as in the photos; pins are flush-cut to ≤ 1.5 mm
   behind the board (`pin_stub`) after soldering.
 - **A4 Radar gap**: Hi-Link's radome guide asks for a 6.2 mm air gap (λ/2) and a wall of
@@ -59,8 +72,10 @@ outside" so the other parts' heat does not affect it; battery on the back; no op
 - **A5 Battery leads are soldered** to the XIAO's BAT pads (no room for the JST-PH pair);
   no power switch; BOOT/RESET and the charge LED are only reachable with the cover off.
 - **A6 PETG**, 0.4 mm nozzle, 0.2 mm layers.
-- **A7 Component dimensions** are those of `electronic_components` — the BME280 breakout,
-  the FPC antenna and several pin offsets are estimates (#9).
+- **A7 Component dimensions** are those of `electronic_components`. BME280 breakout and
+  antenna are scaled from the user's ruler photos (± 0.3 / ± 1 mm); several pin offsets
+  and heights are still estimates (#9). The antenna has 0.6 mm of play in the 43.2 mm
+  bay: if it is longer than 42.5 mm, trim the bare FPC margin or widen `step_w`.
 - **A8 Snap fit**: the lips are rigid; the 1.6 mm tray walls must flex 0.35 mm at
   mid-span. Unverifiable in CAD - if too tight/loose change `bead`. The right lip is
   shorter (nothing may sit in front of the radar); a plain tab at the top wall supports
@@ -69,10 +84,11 @@ outside" so the other parts' heat does not affect it; battery on the back; no op
 - **A9 The pin slot and coax notch** leave ≈ 17 mm² open between bay and main cavity; a
   dab of hot glue closes it if the temperature reads high.
 
-- **A10 "Outside" is read as a separate ventilated bay inside the outline**, not a probe
-  on a cable. The sensor is 37 mm from the XIAO, but only ≈ 8 mm below the display's
-  lower edge (backlight) and one 1.2 mm partition away from the battery end (warm only
-  while charging). Dim / sleep the backlight, or expect a small offset to calibrate.
+- **A10 Sensor bay** (user: acceptable). The BME280 shares it only with the passive
+  antenna. The sensor is 37 mm from the XIAO; the display's lower edge (backlight) is
+  ≈ 8 mm away behind the partition, the battery end is behind the same partition (warm
+  only while charging). The sensor can faces the antenna-covered end wall across a
+  1.4 mm air gap that the side slots blow through; `bay_h` widens it.
 - **A11 The fits radar-to-display (0.43 mm) and radar pin row** follow from the 2.54 mm
   grid and cannot be widened without another hole row.
 - **A12 One header type** (2.54 mm spacer) is assumed under all three board modules.
@@ -80,12 +96,11 @@ outside" so the other parts' heat does not affect it; battery on the back; no op
   (2.5 mm headroom: 1/8 W axial or SMD), not on the back (2.2 mm).
 
 ## Open questions
-- [ ] Is a ventilated bay inside the case "outside" enough (A10), or do you want the
-      BME280 on a short cable / in a separate pod?
-- [ ] Wall-mounted upright (A1) or flat on a desk? (decides where the vents should face)
-- [ ] OK to cut the perfboard (A2)?
+- [x] Orientation → flat on a desk (A1).
+- [x] Cutting the perfboard → yes (A2).
+- [x] Bay vs. separate pod → bay accepted (A10).
+- [x] BME280 breakout and antenna sizes → photos 08 / 09 (A7).
+- [ ] Radar pointing at the ceiling when the case lies flat — intended? (A1)
 - [ ] Headers stay (A3), or are you willing to desolder them (≈ 2.5 mm flatter)?
-- [ ] Radar: flat (3.8 mm gap) or optimal (6.2 mm gap, +2.4 mm depth)? (A4)
+- [ ] Radar: flat (4.0 mm gap) or optimal (6.2 mm gap, +2.2 mm depth)? (A4)
 - [ ] Power switch / button access / LED window wanted? (A5)
-- [ ] USB-C at the top OK?
-- [ ] Measured sizes of the BME280 breakout and the FPC antenna (#9).

@@ -211,40 +211,73 @@ def test_r5_partition_separates_the_bay(printed):
 
 
 def test_r5_bay_is_ventilated(printed):
+    """Cross-flow: in through both side walls, out through the cover (up, on a desk)."""
     xs = M._vent_xs(P, L)
-    bz0, bz1 = M.bottom_vent_z(P, L)
     vz0, vz1 = M.side_vent_z(P, L)
     front = [x for x in xs if abs(x - P.bme_x) >= P.stop_w / 2 + P.vent_w]
-    area = (len(xs) * P.vent_w * (bz1 - bz0) + 2 * P.vent_w * (vz1 - vz0)
-            + len(front) * P.vent_w * (P.bay_h - 1.6))
-    assert area >= 180, f"only {area:.0f} mm2 of vents"
-    zb, zs = (bz0 + bz1) / 2, (vz0 + vz1) / 2
-    for x in xs:   # the slots really go through the walls
-        assert _ivol(printed["base"], _box(x - 0.3, x + 0.3, 0, P.wall, zb, zb + 1)) < EPS
-    y = (L.y_bay0 + L.y_bay1) / 2
-    for x in (L.ox0, L.x_hi):
-        assert _ivol(printed["base"], _box(x, x + P.wall, y - 0.3, y + 0.3, zs, zs + 1)) < EPS
-    assert len(front) >= 6
+    sides = 2 * P.side_vent_h * (vz1 - vz0)
+    out = len(front) * P.vent_w * (P.bay_h - 2 * P.front_vent_inset)
+    assert sides >= 100 and out >= 50, f"vents: sides {sides:.0f}, cover {out:.0f} mm2"
+    assert P.side_vent_h <= 10 and P.bay_h - P.side_vent_h >= 1.2   # bridge, bar above
+    zs, y = (vz0 + vz1) / 2, (L.y_bay0 + L.y_bay1) / 2
+    ys = L.y_bay0 + P.side_vent_h / 2
+    for x in (L.ox0, L.x_hi):   # the slots really go through the walls
+        assert _ivol(printed["base"], _box(x, x + P.wall, ys - 1, ys + 1, zs, zs + 1)) < EPS
     for x in front:
         assert _ivol(printed["cover"], _box(x - 0.3, x + 0.3, y - 1, y + 1, L.z_fi, L.depth)) < EPS
-    # the bottom vents are right under the sensor can
-    sensor_z = L.bme_z + CP.bme.sensor_cy
-    assert bz0 <= sensor_z <= bz1
+    # the side slots span the air gap in front of the sensor can, at the sensor's depth
+    bm = CP.bme
+    gap_y0, gap_y1 = L.y_bay0, L.bme_y - bm.top_h
+    assert L.y_bay0 + P.side_vent_h >= gap_y1 and gap_y1 - gap_y0 >= 1.0
+    assert vz0 <= L.bme_z + bm.sensor_cy <= vz1
 
 
 def test_r5_antenna_has_an_all_plastic_place(printed, comps):
     a = CP.antenna
     ax0, ax1, az0, az1 = M.antenna_zone(P, L)
-    assert ax0 >= L.x_lo and ax1 <= L.x_hi and az0 > M.bottom_vent_z(P, L)[1]
-    assert ax1 - ax0 >= a.l + 1 and az1 - az0 >= a.w + 1
+    assert ax0 >= L.x_lo and ax1 <= L.x_hi and az0 >= P.back_t
     bb = comps["antenna"].bounding_box()
     assert bb.size.X == pytest.approx(a.l) and bb.size.Z == pytest.approx(a.w)
-    assert bb.min.Y == pytest.approx(L.y_bay0) and bb.max.Y < L.bme_y - CP.bme.top_h
-    # floor under it is closed
-    floor = _box(ax0, ax1, 0, P.wall, az0, az1 - P.pry_h)
-    assert _ivol(printed["base"], floor) == pytest.approx(floor.volume, rel=1e-3)
+    assert bb.min.Y == pytest.approx(L.y_bay0)                 # flat on the end wall
+    assert bb.min.X >= L.x_lo + 0.3 and bb.max.X <= L.x_hi - 0.3
+    # the wall behind it is closed (no vents under the antenna)
+    wall = _box(ax0, ax1, 0, P.wall, az0, az1 - P.pry_h)
+    assert _ivol(printed["base"], wall) == pytest.approx(wall.volume, rel=5e-3)
+    # nothing conductive within 5 mm in front of it except the BME280 breakout
+    for n in ("battery", "display", "xiao", "radar", "board"):
+        assert comps[n].bounding_box().min.Y - bb.max.Y >= 5.0, n
+    # the soldered feed is clear of the BME280 and its rails by >= 2 mm
+    feed_x = bb.center().X + (a.feed_cy if P.bme_x < 0 else -a.feed_cy)
+    rail_edge = P.bme_x + (CP.bme.w / 2 + P.bme_fit + P.bme_rail_t) * (1 if P.bme_x < 0 else -1)
+    assert abs(feed_x - rail_edge) - a.feed_l / 2 >= 2.0
     cx0, cx1, cz0 = M.coax_notch(P, L)
     assert cx1 - cx0 >= a.cable_d + 0.3 and L.z_fi - cz0 >= a.cable_d + 0.3
+    assert (cx0 - feed_x) * (1 if P.bme_x < 0 else -1) > 0     # notch on the feed's side
+
+
+def test_r5_coax_has_a_route(printed, comps):
+    """Probes along the coax path: notch -> beside the display -> under the radar ->
+    up between radar and XIAO. Each probe is a coax-sized box that must be free."""
+    d = CP.antenna.cable_d
+    cx0, cx1, _ = M.coax_notch(P, L)
+    xc = (cx0 + cx1) / 2
+    probes = {
+        "notch": _box(xc - d / 2, xc + d / 2, L.y_bay1, L.ym0, L.z_fi - d - 0.2, L.z_fi - 0.2),
+        "beside display": _box(L.display.x1 + 0.2, L.display.x1 + 0.2 + d, L.display.y0,
+                               L.display.y1, L.z_b1 + 0.3, L.z_b1 + 0.3 + d),
+        "under radar": _box(L.radar.x0 + 1, L.radar.x1 - 1, L.radar.y0 + 1, L.radar.y0 + 1 + d,
+                            L.z_b1 + 0.2, L.z_b1 + 0.2 + d),
+        "between radar and xiao": _box((L.xiao.x1 + L.radar.x0 - d) / 2,
+                                       (L.xiao.x1 + L.radar.x0 + d) / 2, L.radar.y0 + 1,
+                                       L.radar.y0 + 6, L.z_b1 + 0.2, L.z_fi - 0.2),
+    }
+    assert L.radar.x0 - L.xiao.x1 >= d + 0.5
+    solids = {**printed, **{k: v for k, v in comps.items() if k != "antenna"}}
+    for where, probe in probes.items():
+        for n, part in solids.items():
+            assert _ivol(part, probe) < EPS, f"coax blocked {where} by {n}"
+    run = (L.x_hi - 4) + (L.radar.y0 - L.ym0) + (L.radar.x1 - L.xiao.x1) + 15
+    assert run <= CP.antenna.cable_l            # the pigtail is long enough
 
 
 def test_r5_bme280_is_held_and_slides_in_from_the_front(printed, comps):
@@ -374,9 +407,8 @@ def test_r10_support_free(parts, name):
     tris = m.triangles[over]
     area = m.area_faces[over].sum()
     if name == "base":
-        n = len(M._vent_xs(P, L)) + 2            # vent slot tops: 1.6 mm bridges
-        assert area <= n * P.vent_w * P.wall + 1.0, f"unexpected overhang {area:.1f} mm2"
-        assert P.vent_w <= 10
+        # the two side vent slot tops: 3.5 mm bridges
+        assert area <= 2 * P.side_vent_h * P.wall + 1.0, f"unexpected overhang {area:.1f} mm2"
     elif name == "cover":
         # the radar thin zone is a 0.2 mm deep recess in the first layers' top: not an
         # overhang in print orientation; nothing else may hang

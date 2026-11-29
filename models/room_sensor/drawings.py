@@ -86,7 +86,7 @@ def draw_layout(p, out: Path) -> Path:
             "BME280 edge-on, sensor facing down", fontsize=6, va="center")
     zx0, zx1, _, _ = M.antenna_zone(p, L)
     ax.add_patch(Rectangle((zx0, L.y_bay0), zx1 - zx0, 0.5, fc=COL["antenna"]))
-    ax.text(zx1, L.y_bay0 + 1.0, "FPC antenna on the bay floor", fontsize=6, ha="right")
+    ax.text(zx1, L.y_bay0 + 1.0, "FPC antenna on the end wall", fontsize=6, ha="right")
     rx0, rx1, ry0, ry1 = M.rest_wall(p, L)
     ax.add_patch(Rectangle((rx0, ry0), rx1 - rx0, ry1 - ry0, fc=COL["carrier"], ec="black",
                            lw=0.4))

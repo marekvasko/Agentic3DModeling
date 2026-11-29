@@ -1,6 +1,6 @@
 # room_sensor
 
-Compact tape-mounted case (46.4 × 63.9 × 25.7 mm) for a battery room sensor: XIAO ESP32-C3,
+Compact desk-top / tape-mounted case (46.4 × 63.9 × 25.7 mm) for a battery room sensor: XIAO ESP32-C3,
 HLK-LD2410S presence radar, GMT130 1.3" display, BME280, LiPo 104050, on a cut 40 mm
 perfboard. Requirements, assumptions and open questions: [REQUIREMENTS.md](REQUIREMENTS.md).
 
@@ -12,7 +12,7 @@ PETG, 0.4 mm nozzle, 0.2 mm layers, 3 perimeters, no supports.
 
 | Part | Orientation | Notes |
 |---|---|---|
-| `base` | tape face down | vent slots and USB slot print as short bridges / open slots |
+| `base` | tape face down | the two side vent slots print as 3.5 mm bridges, the USB slot is open to the rim |
 | `carrier` | plate down | |
 | `cover` | front face down | the front gets the bed texture |
 
@@ -39,9 +39,10 @@ show which holes take which module. Hole columns/rows are numbered as on the sto
    them out under the XIAO at its antenna end) and four ≈ 40 mm wires from the board to
    the BME280 header pin tips. Plug the antenna into the U.FL socket.
 4. **Battery** into the tray pocket, leads at the top right corner.
-5. **Antenna** flat on the floor of the sensor bay, front half (tweezers help); coax up
-   through the notch at the left end of the partition, along the left wall beside the
-   display, to the XIAO. Stow slack below the display's lower edge.
+5. **Antenna** onto the inside of the sensor bay's end wall, long edge against the
+   cover side, solder blob facing into the bay and towards the right (away from the
+   BME280 rails). Coax through the notch at the right end of the partition, up beside
+   the display, under the radar, and up between radar and XIAO to the U.FL socket.
 6. **Carrier** onto the ledges above the battery. Battery, antenna and BME280 are already
    wired to the board at this point: the carrier's corner notch is open to the edge, so
    slip the battery leads in sideways.
@@ -50,7 +51,9 @@ show which holes take which module. Hole columns/rows are numbered as on the sto
    its pins in the partition slot. The display's lower edge lands on the carrier's rest.
 8. **Cover:** press on until both sides click. To open, twist a screwdriver in the notch
    at the bottom edge.
-9. **Mount** with two strips of foam tape, sensor bay down.
+9. **Place** it on the desk, display up; two strips of foam tape on the back keep it
+   there. Leave the side slots of the sensor bay uncovered. Note the radar then looks
+   straight up.
 
 ![sections](docs/sections.png)
 

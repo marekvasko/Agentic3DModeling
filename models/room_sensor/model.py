@@ -106,7 +106,8 @@ class Params:
     vent_w: float = 1.6          # vent slot width (bridged, <= 10 mm)
     vent_pitch: float = 4.0      # vent slot pitch
     vent_margin: float = 2.5     # solid wall kept at slot ends
-    antenna_fit: float = 1.0     # play round the FPC antenna on the bay floor
+    antenna_fit: float = 0.5     # play round the FPC antenna on the bay's end wall
+    side_vent_h: float = 3.5     # side vent slot height (Y) from the end wall (bridged)
     coax_notch_w: float = 1.6    # notch in the partition rim for the antenna coax
     coax_notch_h: float = 2.0
 
@@ -119,7 +120,7 @@ class Params:
     groove_over: float = 0.3     # groove longer than the bead, per end
     tab_t: float = 1.2           # locating tabs (no bead) at top wall and partition
     tab_top_w: float = 4.5       # top tab width, between XIAO USB and radar zone
-    tab_bottom_w: float = 15.0   # bottom tab width, right of the cavity centre
+    tab_bottom_w: float = 15.0   # bottom tab width, centred
     tongue_extra: float = 0.5    # pin-slot tongue thicker than the partition by this
     bead_z: float = 1.0          # bead centre below the tray rim
     window_margin: float = 0.5   # window larger than the active area, per side
@@ -135,7 +136,7 @@ class Params:
     stop_t: float = 2.4          # ... and thickness (Y), centred on the PCB
     lip_pin_clear: float = 0.5   # BME rail lips stop this far behind the header spacer
     front_vent_inset: float = 0.8    # front vents shorter than the bay height, per end
-    coax_inset: float = 1.0      # coax notch from the left lip
+    coax_inset: float = 1.0      # coax notch from the right lip
     pry_w: float = 8.0           # pry notch under the cover
     pry_h: float = 0.8
 
@@ -326,16 +327,12 @@ def window(p: Params, L: Layout) -> tuple[float, float, float, float]:
 
 
 def antenna_zone(p: Params, L: Layout) -> tuple[float, float, float, float]:
-    """Flat strip of the bay floor kept free of vents for the FPC antenna (x0, x1, z0, z1):
-    the front part of the floor, the only all-plastic corner of the case."""
+    """Inside face of the bay's end wall, kept closed for the FPC antenna (x0, x1, z0,
+    z1): the only all-plastic face big enough, at the edge of the case and away from
+    battery and display. The antenna sits against the cover end."""
     a = p.parts.antenna
     hw = a.l / 2 + p.antenna_fit
     return -hw, hw, L.z_fi - a.w - 2 * p.antenna_fit, L.z_fi
-
-
-def bottom_vent_z(p: Params, L: Layout) -> tuple[float, float]:
-    """Bottom vents sit behind the antenna strip, right under the BME280."""
-    return p.back_t + p.vent_margin, antenna_zone(p, L)[2] - p.vent_margin / 2
 
 
 def side_vent_z(p: Params, L: Layout) -> tuple[float, float]:
@@ -350,10 +347,11 @@ def pin_slot(p: Params, L: Layout) -> tuple[float, float, float]:
 
 
 def coax_notch(p: Params, L: Layout) -> tuple[float, float, float]:
-    """Notch in the partition rim for the antenna coax (x0, x1, z0), left-hand side:
-    the coax runs down the channel between the display PCB and the left wall."""
-    x0 = L.x_lo + p.slide + p.lip_t + p.coax_inset
-    return x0, x0 + p.coax_notch_w, L.z_fi - p.coax_notch_h
+    """Notch in the partition rim for the antenna coax (x0, x1, z0), right-hand side:
+    the coax leaves the feed to the right, runs up the channel between the display PCB
+    and the right wall, under the radar and up between radar and XIAO to the U.FL."""
+    x1 = L.x_hi - p.slide - p.lip_t - p.coax_inset
+    return x1 - p.coax_notch_w, x1, L.z_fi - p.coax_notch_h
 
 
 def locating_tabs(p: Params, L: Layout) -> list[tuple[float, float, float, float]]:
@@ -361,7 +359,8 @@ def locating_tabs(p: Params, L: Layout) -> list[tuple[float, float, float, float
     wall between the USB shell and the radar zone, one against the partition."""
     top_x1 = L.radar.x0 - p.radar_margin
     return [(top_x1 - p.tab_top_w, top_x1, L.ym1 - p.slide - p.tab_t, L.ym1 - p.slide),
-            (0.0, p.tab_bottom_w, L.ym0 + p.slide, L.ym0 + p.slide + p.tab_t)]
+            (-p.tab_bottom_w / 2, p.tab_bottom_w / 2, L.ym0 + p.slide,
+             L.ym0 + p.slide + p.tab_t)]
 
 
 def usb_opening(p: Params, L: Layout) -> tuple[float, float, float, float]:
@@ -407,13 +406,10 @@ def base(p: Params | None = None) -> Part:
         xw = L.x_lo if s < 0 else L.x_hi
         part -= _diamond_y(xw, L.z_fi - p.bead_z, y0 - p.groove_over, y1 + p.groove_over,
                            p.bead + p.groove_play)
-    # sensor bay vents: bottom wall and both side walls (bridged slots)
-    bz0, bz1 = bottom_vent_z(p, L)
-    for x in _vent_xs(p, L):
-        part -= _box(x - p.vent_w / 2, x + p.vent_w / 2, -0.1, p.wall + 0.1, bz0, bz1)
+    # sensor bay vents through both side walls (bridged slots); the end wall stays
+    # closed behind the antenna, the cover has the outlet vents
     vz0, vz1 = side_vent_z(p, L)
-    yv = (L.y_bay0 + L.y_bay1) / 2
-    part -= _box(L.ox0 - 0.1, L.ox1 + 0.1, yv - p.vent_w / 2, yv + p.vent_w / 2, vz0, vz1)
+    part -= _box(L.ox0 - 0.1, L.ox1 + 0.1, L.y_bay0, L.y_bay0 + p.side_vent_h, vz0, vz1)
     # partition: slot for the BME280 header pins and notch for the coax (open to the rim)
     sx0, sx1, sz0 = pin_slot(p, L)
     part -= _box(sx0, sx1, L.y_bay1 - 0.1, L.ym0 + 0.1, sz0, L.z_fi + 1)
@@ -531,8 +527,9 @@ def components(p: Params | None = None) -> dict[str, Part]:
     out["bme280"] = Pos(p.bme_x, L.bme_y, L.bme_z) * Rot(90, 0, 0) * C.module(cp.bme)
     bat = cp.battery
     ax0, ax1, az0, az1 = antenna_zone(p, L)
-    out["antenna"] = Pos((ax0 + ax1) / 2, L.y_bay0 + cp.antenna.t, (az0 + az1) / 2) \
-        * Rot(90, 0, 0) * Rot(0, 0, 90) * C.antenna(cp.antenna)
+    # stuck to the end wall, feed towards the bay, feed end away from the BME280
+    out["antenna"] = Pos((ax0 + ax1) / 2, L.y_bay0, (az0 + az1) / 2) \
+        * Rot(-90, 0, 0) * Rot(0, 0, -90 if p.bme_x < 0 else 90) * C.antenna(cp.antenna)
     out["battery"] = Pos((L.px0 + L.px1) / 2, (L.py0 + L.py1) / 2, p.back_t) * C.battery(bat)
     return out
 
