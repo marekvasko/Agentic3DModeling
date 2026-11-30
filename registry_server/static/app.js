@@ -1,0 +1,397 @@
+// Model registry frontend: plain ES module, no build step.
+//   /                     all models (newest version of each); ?commit=<sha> filters
+//   /m/<model>            newest version of a model
+//   /m/<model>/<version>  one version (commit sha, sha prefix, tag or "latest")
+const VIEWER_JS = "/static/vendor/three-cad-viewer.esm.min.js";
+const app = document.getElementById("app");
+const bar = { left: document.getElementById("crumbs"), center: document.getElementById("bar-center"),
+              right: document.getElementById("bar-actions") };
+const setBar = (left = [], center = [], right = []) => {
+  bar.left.replaceChildren(...clean([left]));
+  bar.center.replaceChildren(...clean([center]));
+  bar.right.replaceChildren(...clean([right]));
+};
+
+// Icons: Lucide (https://lucide.dev, ISC licence), inlined so there is nothing to load.
+const ICONS = {
+  commit: '<circle cx="12" cy="12" r="3"/><line x1="3" x2="9" y1="12" y2="12"/><line x1="15" x2="21" y1="12" y2="12"/>',
+  branch: '<line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
+  tag: '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.580a2.426 2.426 0 0 0 0-3.420z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>',
+  pr: '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" x2="6" y1="9" y2="21"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+  code: '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  box: '<path d="M21 8a2 2 0 0 0-1-1.730l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.730l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.300 7 8.700 5 8.700-5"/><path d="M12 22V12"/>',
+  play: '<polygon points="6 3 20 12 6 21 6 3"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  chevron: '<path d="m6 9 6 6 6-6"/>',
+  copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.100 0-2-.900-2-2V4c0-1.100.900-2 2-2h10c1.100 0 2 .900 2 2"/>',
+  up: '<path d="m17 11-5-5-5 5"/><path d="m17 18-5-5-5 5"/>',
+  image: '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+  pen: '<path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.620-.620l.838-2.872a2 2 0 0 1 .506-.854z"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.540.540l3-3a5 5 0 0 0-7.070-7.070l-1.720 1.710"/><path d="M14 11a5 5 0 0 0-7.540-.540l-3 3a5 5 0 0 0 7.070 7.070l1.710-1.710"/>',
+  braces: '<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.100.900 2 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.100.900-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/>',
+  list: '<path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/>',
+};
+const icon = (name) => {
+  const el = h("span", { class: "icon", "aria-hidden": "true" });
+  el.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
+  return el;
+};
+document.body.classList.add("registry");
+
+const clean = (kids) => kids.flat(Infinity).filter((k) => k != null && k !== false && k !== "");
+const show = (...kids) => app.replaceChildren(...clean(kids));
+const h = (tag, attrs = {}, ...kids) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "class") el.className = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  el.append(...clean(kids));
+  return el;
+};
+const api = async (path) => {
+  const r = await fetch(path);
+  if (!r.ok) {
+    const detail = (await r.json().catch(() => ({}))).detail;   // string, or a list for 422
+    throw new Error(typeof detail === "string" ? detail : `HTTP ${r.status}`);
+  }
+  return r.json();
+};
+const short = (sha) => sha.slice(0, 10);
+const day = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "");
+const size = (n) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} kB`);
+const fileUrl = (v, path, download) =>
+  `/files/${v.model}/${v.commit}/${path.split("/").map(encodeURIComponent).join("/")}${download ? "?download=1" : ""}`;
+const refChips = (v, isLatest) => [
+  isLatest && h("span", { class: "chip ok" }, icon("check"), "latest"),
+  v.tag && h("span", { class: "chip tag" }, icon("tag"), v.tag),
+  v.pr ? h("span", { class: "chip pr" }, icon("pr"), `PR #${v.pr}`)
+       : v.ref && h("span", { class: "chip branch" }, icon("branch"), v.ref),
+];
+const plural = (n, word, many = word + "s") => `${n} ${n === 1 ? word : many}`;
+
+// ---- index -------------------------------------------------------------------
+async function showIndex(token) {
+  const commit = new URLSearchParams(location.search).get("commit");
+  const { models } = await api("/api/models" + (commit ? `?commit=${encodeURIComponent(commit)}` : ""));
+  if (stale(token)) return;
+  setBar();
+  document.title = "3D model registry";
+  show(
+    commit && h("div", { class: "notice" }, "Models published at commit ", h("code", {}, short(commit)), " · ",
+      h("a", { href: "/" }, "show all models")),
+    models.length
+      ? h("div", { class: "grid" }, models.map((m) => {
+          const v = m.latest;
+          return h("a", { class: "card", href: `/m/${m.name}${commit ? "/" + v.commit : ""}` },
+            h("div", { class: "thumb" }, v.thumbnail
+              ? h("img", { src: fileUrl(v, v.thumbnail), alt: "", loading: "lazy" })
+              : h("span", { class: "muted" }, "no render")),
+            h("div", { class: "body" },
+              h("div", { class: "name" }, m.name),
+              h("div", { class: "sub" }, h("span", { class: "mono" }, short(v.commit)), " · ", day(v.uploaded_at)),
+              h("div", { class: "sub" }, `${v.parts.length} part${v.parts.length === 1 ? "" : "s"}`,
+                v.sketches.length ? ` · ${v.sketches.length} sketch${v.sketches.length === 1 ? "" : "es"}` : "",
+                ` · ${m.versions} version${m.versions === 1 ? "" : "s"}`)));
+        }))
+      : h("p", { class: "muted" }, "Nothing published yet. CI uploads models here with ",
+          h("code", {}, "python -m tools.publish"), "."));
+}
+
+// ---- model page ----------------------------------------------------------------
+// Slicers whose URL handler accepts a download link from any host.
+const SLICER_LINKS = [["OrcaSlicer", "orcaslicer"], ["Bambu Studio", "bambustudio"], ["Cura", "cura"]];
+const copyButton = (label, text, title) => {
+  const b = h("button", { class: "btn", title: `${title}\n\n${text}`, onclick: async () => {
+    await navigator.clipboard.writeText(text);
+    b.lastChild.textContent = "Copied";
+    setTimeout(() => { b.lastChild.textContent = label; }, 1500);
+  } }, icon("copy"), h("span", {}, label));
+  return b;
+};
+let setDrawer = () => {};
+
+async function showModel(token, model, ver) {
+  const [list, v] = await Promise.all([api(`/api/models/${model}`), api(`/api/models/${model}/versions/${ver || "latest"}`)]);
+  if (stale(token)) return;
+  const isLatest = v.commit === list.latest;
+  document.title = `${model} @ ${short(v.commit)} — 3D model registry`;
+
+  // Top bar: model / [version menu] on the left, where the version comes from in the
+  // middle, downloads on the right.
+  const gh = v.repo && `https://github.com/${v.repo}`;
+  const menu = h("div", { class: "menu", hidden: true, role: "listbox" },
+    list.versions.map((o) => h("a", { class: "menu-row", role: "option", href: `/m/${model}/${o.commit}`,
+        "aria-selected": o.commit === v.commit, title: o.message },
+      h("span", { class: "mono" }, icon("commit"), short(o.commit)),
+      h("span", { class: "chips" }, refChips(o, o.commit === list.latest)),
+      h("span", { class: "muted" }, day(o.uploaded_at)),
+      h("span", { class: "msg" }, o.message))));
+  const picker = h("button", { class: "picker", "aria-haspopup": "listbox", "aria-expanded": "false",
+      title: `${plural(list.versions.length, "version")} — switch`,
+      onclick: (e) => { e.stopPropagation(); toggleMenu(); } },
+    icon("commit"), h("span", { class: "mono" }, short(v.commit)), icon("chevron"));
+  const toggleMenu = (open = menu.hidden) => {
+    menu.hidden = !open;
+    picker.setAttribute("aria-expanded", open);
+  };
+  document.onclick = (e) => { if (!menu.contains(e.target)) toggleMenu(false); };
+  document.onkeydown = (e) => { if (e.key === "Escape") { toggleMenu(false); setDrawer(false); } };
+  const link = (href, ic, label, title) => h("a", { class: "barlink", href, title }, icon(ic), label);
+  setBar(
+    [h("span", { class: "sep" }, "/"), h("a", { class: "model", href: `/m/${model}` }, icon("box"), model),
+     h("span", { class: "sep" }, "/"), h("span", { class: "pickwrap" }, picker, menu)],
+    [refChips(v, isLatest),
+     h("span", { class: "barlink muted", title: `published ${new Date(v.uploaded_at).toLocaleString()}` },
+       icon("clock"), day(v.uploaded_at)),
+     gh && link(`${gh}/commit/${v.commit}`, "commit", "commit", v.message),
+     gh && v.pr && link(`${gh}/pull/${v.pr}`, "pr", "pull request"),
+     gh && link(`${gh}/tree/${v.commit}/models/${model}`, "code", "source"),
+     v.run_url && link(v.run_url, "play", "CI run")],
+    h("a", { class: "btn primary", href: `/files/${model}/${v.commit}.zip`, title: "Everything in one zip" },
+      icon("download"), h("span", { class: "label" }, "Download all")));
+
+  const parts = Object.entries(v.parts);
+  const sketches = Object.entries(v.sketches);
+  const has = new Set(v.files.map((f) => f.path));
+  const sizes = Object.fromEntries(v.files.map((f) => [f.path, f.size]));
+  const renders = v.files.filter((f) => f.path.startsWith("renders/") && f.path.endsWith(".png"));
+  const abs = (path) => location.origin + fileUrl(v, path);
+  const dl = (path, label) => has.has(path) &&
+    h("a", { class: "btn", href: fileUrl(v, path, true), title: size(sizes[path]) }, label);
+
+  const viewerBox = h("div", { class: "viewer" });
+  const tabs = h("div", { class: "tabs", role: "tablist", "aria-label": "3D scene" });
+  const showScene = (name) => {
+    for (const b of tabs.children) b.setAttribute("aria-selected", b.dataset.scene === name);
+    history.replaceState(null, "", `#${name}`);
+    setDrawer(false);
+    renderScene(viewerBox, fileUrl(v, `viewer/${name}.json`));
+  };
+  tabs.append(...v.scenes.map((s) => h("button", { role: "tab", "data-scene": s, onclick: () => showScene(s) }, s)));
+
+  // The page itself never scrolls: the viewer fills the window, and everything else
+  // lives in a drawer that slides up over it from a bar at the bottom edge and scrolls
+  // inside.
+  // The bar doubles as the drawer's navigation: one tab per section; a tab opens the
+  // drawer at its section, and the tab of the section being read is highlighted.
+  const sections = [
+    parts.length && ["parts", "box", "Parts", parts.length],
+    sketches.length && ["sketches", "pen", "Sketches", sketches.length],
+    renders.length && ["renders", "image", "Renders", renders.length],
+    ["links", "link", "Links", null],
+  ].filter(Boolean);
+  const more = h("div", { class: "drawer-body" });
+  const anchor = (id) => more.querySelector(`[data-sec="${id}"]`);
+  const navTabs = sections.map(([id, ic, label, n]) => h("button", { class: "sec", "data-to": id, title: label,
+      onclick: (e) => { e.stopPropagation(); setDrawer(true, id); } },
+    icon(ic), h("span", { class: "label" }, label), n != null && h("span", { class: "n" }, String(n))));
+  const mark = (id) => { for (const t of navTabs) t.setAttribute("aria-current", String(t.dataset.to === id)); };
+  const toggleLabel = h("span", { class: "label" });
+  const toggle = h("button", { class: "toggle" }, icon("up"), toggleLabel);
+  const moreBar = h("div", { class: "morebar", onclick: () => setDrawer(!drawer.classList.contains("open")) },
+    h("span", { class: "grip", "aria-hidden": "true" }), h("nav", { "aria-label": "Sections" }, navTabs), toggle);
+  const drawer = h("section", { class: "drawer", "aria-label": "Parts, downloads and renders" }, moreBar, more);
+  const scrim = h("div", { class: "scrim", onclick: () => setDrawer(false) });
+  setDrawer = (open, section) => {
+    drawer.classList.toggle("open", open);
+    scrim.classList.toggle("open", open);
+    toggle.setAttribute("aria-expanded", String(open));
+    toggleLabel.textContent = open ? "Close" : "Open";
+    more.inert = !open;
+    if (!open) return mark(null);
+    more.scrollTo({ top: section ? anchor(section).offsetTop - 12 : 0, behavior: section ? "smooth" : "instant" });
+    mark(section || sections[0][0]);
+  };
+  more.onscroll = () => {
+    if (!drawer.classList.contains("open")) return;
+    const atEnd = more.scrollTop + more.clientHeight >= more.scrollHeight - 4;
+    const seen = sections.filter(([id]) => anchor(id).offsetTop <= more.scrollTop + 60);
+    mark((atEnd ? sections.at(-1) : seen.at(-1) || sections[0])[0]);
+  };
+  document.body.classList.add("fixed");
+
+  show(
+    v.scenes.length ? h("div", { class: "viewer-frame" }, tabs, viewerBox) : h("p", { class: "muted" }, "This version has no 3D viewer data."),
+    scrim, drawer);
+  setDrawer(!v.scenes.length);
+  more.append(...clean([
+    parts.length && [
+      h("h2", { "data-sec": "parts" }, "Printable parts"),
+      h("div", { class: "tablewrap" }, h("table", {},
+        h("tr", {}, ["Part", "Size X × Y × Z (mm)", "Volume", "Download", "Open in"].map((t) => h("th", {}, t))),
+        parts.map(([name, p]) => h("tr", {},
+          h("td", {}, v.scenes.includes(name) ? h("a", { href: `#${name}`, onclick: (e) => { e.preventDefault(); showScene(name); } }, name) : name),
+          h("td", { class: "num" }, p.bbox_mm.join(" × ")),
+          h("td", { class: "num" }, `${p.volume_cm3} cm³`),
+          h("td", { class: "actions" }, dl(p.stl, "STL"), dl(p.step, "STEP")),
+          h("td", { class: "actions" }, has.has(p.stl) && [
+            // PrusaSlicer's prusaslicer:// handler only downloads from printables.com and
+            // thingiverse.com, so for it we hand over a shell command instead of a link.
+            copyButton("PrusaSlicer", `curl -fLo '${model}-${name}.stl' '${abs(p.stl)}' && prusa-slicer '${model}-${name}.stl'`,
+              "Copies this command (download the part, open it in PrusaSlicer):"),
+            SLICER_LINKS.map(([label, scheme]) => h("a", { class: "btn", title: `Open in ${label} (must be installed)`,
+              href: `${scheme}://open?file=${encodeURIComponent(abs(p.stl))}` }, label))])))))],
+
+    sketches.length && [
+      h("h2", { "data-sec": "sketches" }, "2D sketches"),
+      h("div", { class: "tablewrap" }, h("table", {},
+        h("tr", {}, ["Sketch", "Size X × Y (mm)", "Area", "Download"].map((t) => h("th", {}, t))),
+        sketches.map(([key, s]) => {
+          const png = s.svg.replace(/\.svg$/, ".png");
+          return h("tr", {},
+            h("td", {}, has.has(png) ? h("a", { href: fileUrl(v, png) }, key) : key),
+            h("td", { class: "num" }, s.bbox_mm.join(" × ")),
+            h("td", { class: "num" }, `${s.area_cm2} cm²`),
+            h("td", { class: "actions" }, dl(s.dxf, "DXF"), dl(s.svg, "SVG"), dl(png, "PNG")));
+        })))],
+
+    renders.length && [
+      h("h2", { "data-sec": "renders" }, "Renders"),
+      h("div", { class: "gallery" }, renders.map((f) => h("a", { href: fileUrl(v, f.path) },
+        h("img", { src: fileUrl(v, f.path), alt: f.path, loading: "lazy" }),
+        h("span", {}, f.path.slice(8, -4).replace(model, "").replace(/^_/, "") || "contact sheet"))))],
+
+    [h("h2", { "data-sec": "links" }, "Stable links for scripts and other tools"),
+      h("pre", { class: "links" }, [
+        `# this exact version (immutable)`,
+        `${location.origin}/files/${model}/${v.commit}.zip`,
+        ...parts.map(([, p]) => abs(p.stl)),
+        ``,
+        `# always the newest build of the default branch`,
+        `${location.origin}/files/${model}/latest.zip`,
+        ...parts.map(([, p]) => `${location.origin}/files/${model}/latest/${p.stl}`),
+        ``,
+        `# metadata (JSON)`,
+        `${location.origin}/api/models/${model}/versions/${v.commit}`,
+      ].join("\n"))]]));
+
+  for (const table of more.querySelectorAll("table")) {
+    const titles = [...table.querySelectorAll("th")].map((th) => th.textContent);
+    for (const tr of table.querySelectorAll("tr")) [...tr.children].forEach((td, i) => td.setAttribute("data-label", titles[i]));
+  }
+  if (v.scenes.length) {
+    let wanted = "";
+    try { wanted = decodeURIComponent(location.hash.slice(1)); } catch { /* malformed hash */ }
+    showScene(v.scenes.includes(wanted) ? wanted : v.scenes[0]);
+  }
+}
+
+// ---- 3D viewer (three-cad-viewer) ---------------------------------------------
+let viewer = null, display = null, sceneToken = 0, currentShapes = null, resizeTimer = null;
+
+function disposeViewer() {
+  try { viewer?.dispose(); } catch (e) { console.warn(e); }
+  viewer = display = currentShapes = null;
+}
+
+async function renderScene(box, url) {
+  const token = ++sceneToken;
+  disposeViewer();
+  box.replaceChildren(h("div", { class: "state" }, "Loading 3D view…"));
+  try {
+    const [tcv, data] = await Promise.all([import(VIEWER_JS), api(url)]);
+    if (token !== sceneToken) return;
+    currentShapes = () => tcv.decodeInstancedFormat(structuredClone(data));
+    draw(box, tcv);
+  } catch (e) {
+    if (token === sceneToken) box.replaceChildren(h("div", { class: "state" }, `3D view failed: ${e.message}`));
+  }
+}
+
+// The viewer is sized from the page, not put in a scroll box: the frame breaks out of
+// the text column to the full window width, the canvas takes that width and most of
+// the window height, and the tree / tools float over the canvas ("glass" mode).
+const MIN_HEIGHT = 120;
+const VIEWER_CHROME = 18;  // px the viewer adds around its canvas (margins + borders)
+const VIEWER_TOOLBAR = 60; // px the viewer adds above its canvas (toolbar); corrected by trim()
+// The frame's size is fixed by CSS (window width; height minus top bar and drawer bar), so it
+// is the same before, while and after a scene loads; the canvas is fitted into it.
+function viewerSize(box) {
+  const cadWidth = Math.max(300, box.clientWidth - VIEWER_CHROME);
+  const height = Math.max(MIN_HEIGHT, box.clientHeight - VIEWER_TOOLBAR);
+  return { cadWidth, height, treeWidth: Math.min(260, Math.round(cadWidth * 0.45)) };
+}
+
+// Correct the estimates above against what the viewer actually rendered: shrink the
+// canvas by any horizontal overflow, and make the viewer exactly as tall as its box.
+function trim(box, size) {
+  const style = getComputedStyle(box);
+  const room = box.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+  const over = Math.max(0, box.scrollWidth - box.clientWidth);
+  const tooTall = box.firstElementChild.offsetHeight - room;
+  const height = Math.max(MIN_HEIGHT, Math.round(size.height - tooTall));
+  if (over || height !== size.height) {
+    viewer.resizeCadView(Math.max(200, size.cadWidth - over), size.treeWidth, height, true);
+  }
+}
+
+function draw(box, tcv) {
+  const make = currentShapes;
+  disposeViewer();
+  currentShapes = make;
+  const mount = h("div");
+  box.replaceChildren(mount);
+  const dark = matchMedia("(prefers-color-scheme: dark)");
+  const options = {
+    ...viewerSize(box), theme: dark.matches ? "dark" : "light", glass: true, tools: true,
+    pinning: false, up: "Z", axes: false, grid: [false, false, false], ortho: true, collapse: 1,
+  };
+  display = new tcv.Display(mount, options);
+  viewer = new tcv.Viewer(display, options, () => {});
+  viewer.render(make(),
+    { ambientIntensity: 1.0, directIntensity: 1.1, metalness: 0.3, roughness: 0.65,
+      edgeColor: 0x707070, defaultOpacity: 0.5, normalLen: 0 },
+    options);
+  const fit = () => {
+    if (!viewer || !box.isConnected) return;
+    const size = viewerSize(box);
+    viewer.resizeCadView(size.cadWidth, size.treeWidth, size.height, true);
+    trim(box, size);
+  };
+  trim(box, options);
+  // On a phone-sized canvas the floating tree would sit on top of the model.
+  if (options.cadWidth < 700 || options.height < 420) viewer.showToolsPanel(false);
+  window.onresize = () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(fit, 100); };
+  dark.onchange = () => viewer?.setTheme(dark.matches ? "dark" : "light");
+}
+
+// ---- router --------------------------------------------------------------------
+let routeToken = 0;   // a slow page load must not paint over a newer navigation
+const stale = (token) => token !== routeToken;
+async function route() {
+  const token = ++routeToken;
+  sceneToken++;
+  disposeViewer();
+  window.onresize = document.onclick = document.onkeydown = null;
+  document.body.classList.remove("fixed");
+  setDrawer = () => {};
+  const m = location.pathname.match(/^\/m\/([a-z0-9_]+)(?:\/([^/]+))?\/?$/);
+  try {
+    await (m ? showModel(token, m[1], m[2]) : showIndex(token));
+  } catch (e) {
+    if (stale(token)) return;
+    setBar();
+    show(h("h1", {}, "Not found"), h("p", { class: "muted" }, e.message),
+      h("p", {}, h("a", { href: "/" }, "All models")));
+  }
+}
+function go(path) {
+  history.pushState(null, "", path);
+  route();
+}
+document.addEventListener("click", (e) => {
+  const a = e.target.closest?.("a[href^='/']");
+  if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  if (!/^\/(m\/|$|\?)/.test(a.getAttribute("href"))) return;
+  e.preventDefault();
+  go(a.getAttribute("href"));
+});
+const topBar = document.querySelector(".top");
+new ResizeObserver(() => document.documentElement.style.setProperty("--top", `${topBar.offsetHeight}px`)).observe(topBar);
+window.addEventListener("popstate", route);
+route();

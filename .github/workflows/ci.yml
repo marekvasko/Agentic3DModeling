@@ -3,6 +3,8 @@ name: CI
 # Pushes / PRs: test + export ONLY the models that changed (shared code changes run
 # every model's tests but still export only changed models). Tags v*: rebuild and
 # export ALL models and attach them to a GitHub Release. See AGENTS.md §8.
+# Every exported model is then published to the model registry (docs/registry.md),
+# tagged by its commit, and linked from the PR / commit as a GitHub deployment.
 
 on:
   push:
@@ -29,6 +31,9 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      any_build: ${{ steps.sel.outputs.any_build }}
+      models: ${{ steps.sel.outputs.build }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -69,14 +74,14 @@ jobs:
           fi
 
       - name: Tests (framework + selected models)
-        run: uv run pytest -n auto tools ${{ steps.sel.outputs.test_paths }}
+        run: uv run pytest -n auto tools registry_server ${{ steps.sel.outputs.test_paths }}
 
       - name: Export STL + STEP + sketches and render
         if: steps.sel.outputs.any_build == 'true'
         run: uv run python -m tools.build ${{ steps.sel.outputs.build }}
 
       - uses: actions/upload-artifact@v4
-        if: steps.sel.outputs.any_build == 'true' && env.IS_RELEASE != 'true'
+        if: steps.sel.outputs.any_build == 'true'
         with:
           name: exports-${{ github.sha }}
           path: |
@@ -89,5 +94,46 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd exports && for d in */; do zip -qr "../${d%/}.zip" "$d"; done && cd ..
+          cd exports && for d in */; do zip -qr "../${d%/}.zip" "$d" -x "*/viewer/*"; done && cd ..
           gh release create "${GITHUB_REF_NAME}" *.zip --generate-notes
+
+  # Upload the exports to the model registry: one version per model, tagged by commit.
+  # Needs repo variable REGISTRY_URL and secret REGISTRY_TOKEN; skipped for fork PRs
+  # (no secrets there) and when no model was built.
+  publish:
+    needs: build
+    if: >-
+      needs.build.outputs.any_build == 'true' && vars.REGISTRY_URL != '' &&
+      (github.event_name != 'pull_request' ||
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      deployments: write
+    environment:
+      name: model-registry
+      url: ${{ steps.publish.outputs.url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # the commit the version is tagged with (PR head, not the merge commit)
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: exports-${{ github.sha }}
+      - name: Publish to the model registry
+        id: publish
+        env:
+          REGISTRY_URL: ${{ vars.REGISTRY_URL }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          MODELS: ${{ needs.build.outputs.models }}
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          # branch the commit was built from; empty for a tag build, which is not
+          # necessarily on main and must not become "latest"
+          REF: ${{ github.head_ref || (github.ref_type == 'branch' && github.ref_name) || '' }}
+          PR: ${{ github.event.pull_request.number }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python -m tools.publish $MODELS --commit "$COMMIT" --ref "$REF" \
+            --pr "$PR" --tag "$TAG" --run-url "$RUN_URL"
