@@ -1,6 +1,7 @@
-# Model registry (registry_server/) behind the host's Traefik.
-#   echo "REGISTRY_TOKEN=$(openssl rand -hex 32)" > .env    # upload secret, git-ignored
+# Model registry (registry_server/) behind an existing Traefik. See README "Host your
+# own registry". Settings come from .env (copy .env.example).
 #   docker compose up -d --build
+# No Traefik? Use compose.standalone.yaml instead.
 name: models-3d-registry
 services:
   registry:
@@ -16,18 +17,19 @@ services:
       - registry-data:/data
     restart: unless-stopped
     networks:
-      - web
+      - proxy
     labels:
       traefik.enable: "true"
-      traefik.docker.network: web
-      traefik.http.routers.models-3d-registry.rule: "Host(`${REGISTRY_HOST:-models-3d-registry.spis-ai.com}`)"
-      traefik.http.routers.models-3d-registry.entrypoints: websecure
+      traefik.docker.network: ${TRAEFIK_NETWORK:-web}
+      traefik.http.routers.models-3d-registry.rule: "Host(`${REGISTRY_HOST:?set REGISTRY_HOST in .env}`)"
+      traefik.http.routers.models-3d-registry.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
       traefik.http.routers.models-3d-registry.tls: "true"
-      traefik.http.routers.models-3d-registry.tls.certresolver: tlschallenge
+      traefik.http.routers.models-3d-registry.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-tlschallenge}
       traefik.http.routers.models-3d-registry.service: models-3d-registry
       traefik.http.services.models-3d-registry.loadbalancer.server.port: "8000"
 volumes:
   registry-data:
 networks:
-  web:
+  proxy:
+    name: ${TRAEFIK_NETWORK:-web}   # the Docker network your Traefik watches
     external: true

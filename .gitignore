@@ -10,3 +10,4 @@ renders/
 *.3mf
 registry_server/static/vendor/
 .env
+!.env.example

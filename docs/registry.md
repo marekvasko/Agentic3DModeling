@@ -87,15 +87,22 @@ job is skipped; fork PRs never publish.
 `registry_server/` is a small FastAPI app storing plain files (no database):
 `/data/models/<model>/<sha>/{meta.json, bundle.zip, files/…}`.
 
-```bash
-echo "REGISTRY_TOKEN=$(openssl rand -hex 32)" > .env   # git-ignored; same value as the GitHub secret
-docker compose up -d --build                           # Traefik picks it up via labels
-```
+Deployment is described step by step in the README (*Host your own registry*). Two
+compose files:
 
-`compose.yaml` attaches to the external `web` network of the host's Traefik and routes
-`models-3d-registry.spis-ai.com` (override with `REGISTRY_HOST`). Data lives in the
+| File | Use |
+|---|---|
+| `compose.yaml` | behind an existing Traefik: joins its Docker network (`TRAEFIK_NETWORK`) and routes `REGISTRY_HOST` via labels (`TRAEFIK_ENTRYPOINT`, `TRAEFIK_CERTRESOLVER`) |
+| `compose.standalone.yaml` | no proxy: HTTP on `127.0.0.1:${REGISTRY_PORT:-8000}`; put HTTPS in front (e.g. `tailscale funnel --bg 8000`) |
+
+Settings are read from `.env` (template: `.env.example`). Data lives in the
 `models-3d-registry_registry-data` Docker volume — back that up to keep history.
 To rotate the token: change `.env`, `docker compose up -d`, `gh secret set REGISTRY_TOKEN`.
+
+GitHub-hosted runners can only reach a **public** HTTPS URL. To keep the registry
+private to a tailnet instead of using Funnel, the publish job would have to join the
+tailnet first (e.g. `tailscale/github-action`) or run on a self-hosted runner; neither
+is set up here.
 
 Local development: `uv run uvicorn registry_server.app:create_app --factory --reload`
 with `REGISTRY_DATA=./.registry-data REGISTRY_TOKEN=dev`, after copying
