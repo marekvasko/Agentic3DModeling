@@ -246,7 +246,7 @@ def test_r8_latches_squeeze_the_seal(placed):
         assert _ivol(c, placed["tub"]) < EPS, "clip collides with the tub"
         # the only interference is the preload on the cover's outer face
         inter = _ivol(c, placed["cover"])
-        nominal = P.clip_preload * P.clip_w * (P.clip_reach - 1.0)
+        nominal = P.clip_preload * P.clip_w * (P.clip_reach - P.clip_lead)
         assert 0.5 * nominal < inter < 1.5 * nominal
     assert 0.2 <= P.clip_preload <= P.cord_squeeze
 

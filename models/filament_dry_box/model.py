@@ -83,6 +83,7 @@ class Params:
     snap_slot_w: float = 2.4     # slot that lets the two pin halves spring
     cover_clear: float = 0.5     # front snap head to the cover
     bracket_embed: float = 0.8   # front bearing bracket sunk into the wall
+    bracket_web: float = 2.0     # bracket thickness at its tip, under the shoulder
 
     # --- filament port: M6 heat-set insert + PC4-M6 push-fit (4 mm PTFE)
     port_r: float = 85.0         # port axis is tangent to this radius, at the top
@@ -107,6 +108,7 @@ class Params:
     clip_w: float = 7.0          # clip width (print height)
     clip_reach: float = 5.0      # upper jaw reaches this far onto the cover
     clip_play: float = 0.4       # clip to catch / wall
+    clip_lead: float = 1.0       # 45 deg lead-in on the upper jaw tip
 
     # --- silica gel cartridge (sits in the spool hub)
     cart_play: float = 1.0       # cartridge to bore, per side
@@ -117,6 +119,9 @@ class Params:
     cart_slot_margin: float = 4.0  # solid band at both ends and between the two tiers
     lid_plug_h: float = 4.0      # lid plug depth
     lid_fit: float = 0.1         # lid plug smaller than the body bore (diameter): press fit
+    lid_slots: int = 8           # radial vent slots in the lid
+    lid_slot_r0: float = 4.0     # lid slots start at this radius ...
+    lid_slot_inset: float = 6.0  # ... and stop this far inside the plug ring
     silica_density: float = 0.7  # g/cm3 bulk, for the capacity estimate
 
     petg_density: float = 1.27   # g/cm3, for the mass estimate
@@ -258,7 +263,7 @@ def bearing_bracket(p: Params) -> Part:
     bx, by = p.bearing_xy
     z_top = p.z_bearing_front - p.front_shoulder_h
     tip, root = -p.pin_shoulder_d / 2, dist + p.bracket_embed
-    web = 2.0   # corbel thickness at its tip, below the shoulder
+    web = p.bracket_web
     arm = _prism([(root, z_top), (tip, z_top), (tip, z_top - web),
                   (root, z_top - web - (root - tip))], p.pin_shoulder_d)
     pin = Pos(0, 0, z_top) * Rot(0, 0, 90) * snap_pin(p, p.front_shoulder_h)
@@ -324,7 +329,7 @@ def clip(p: Params) -> Part:
     g = p.clip_span - p.clip_preload
     ns = p.catch_proud + p.clip_play            # inner face of the spine
     tip = p.cover_off - p.wall - p.clip_reach   # upper jaw tip (negative = over the tub)
-    j, lead = p.clip_jaw_t, 1.0
+    j, lead = p.clip_jaw_t, p.clip_lead
     pts = [(p.clip_play, z0), (ns, z0), (ns, z0 + g), (tip, z0 + g), (tip - lead, z0 + g + lead),
            (tip - lead, z0 + g + j), (ns + p.clip_t, z0 + g + j), (ns + p.clip_t, z0 - j),
            (p.clip_play, z0 - j)]
@@ -350,9 +355,9 @@ def cartridge_lid(p: Params) -> Part:
     rp = r - t - p.lid_fit / 2
     lid = Pos(0, 0, t / 2) * Cylinder(r, t)
     lid += Pos(0, 0, t + p.lid_plug_h / 2) * (Cylinder(rp, p.lid_plug_h) - Cylinder(rp - t, p.lid_plug_h))
-    slot_len = rp - t - 6.0
-    for k in range(8):
-        lid -= Rot(0, 0, 45.0 * k) * Pos(4.0 + slot_len / 2, 0, t / 2) * Box(slot_len, p.cart_slot_w, 3 * t)
+    slot_len = rp - t - p.lid_slot_inset - p.lid_slot_r0
+    for k in range(p.lid_slots):
+        lid -= Rot(0, 0, 360.0 * k / p.lid_slots) * Pos(p.lid_slot_r0 + slot_len / 2, 0, t / 2) * Box(slot_len, p.cart_slot_w, 3 * t)
     return lid
 
 
