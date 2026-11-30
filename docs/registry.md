@@ -47,11 +47,13 @@ generate clients.
 Reads are public and CORS-enabled, so anything that can fetch a URL can consume the
 registry, e.g. `curl -LO https://models-3d-registry.spis-ai.com/files/room_sensor/latest/base.stl`.
 
-**Slicers.** Part rows have an *Open in OrcaSlicer* button (`orcaslicer://open?file=<url>`,
-needs OrcaSlicer installed and registered for that URL scheme; not yet tried against a
-real install). PrusaSlicer's own `prusaslicer://` handler is, as far as we know, limited
-to Printables downloads, so for PrusaSlicer download the STL/STEP (or pass the file to
-`prusa-slicer` on the command line, AGENTS.md §9).
+**Slicers.** Each part has *Open in* buttons for OrcaSlicer, Bambu Studio and Cura
+(`orcaslicer://`, `bambustudio://`, `cura://open?file=<url>`; the slicer must be
+installed and registered for its URL scheme — not yet tried against real installs).
+PrusaSlicer also has a handler (`prusaslicer://open?file=`), but its source
+(`src/slic3r/GUI/Downloader.cpp`) only accepts `https://` links on printables.com and
+thingiverse.com, so a link to this registry is refused. The *PrusaSlicer* button
+therefore copies a shell command (`curl … && prusa-slicer <file>`) instead.
 
 ## 3D viewer
 

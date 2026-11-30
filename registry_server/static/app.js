@@ -25,6 +25,11 @@ const ICONS = {
   play: '<polygon points="6 3 20 12 6 21 6 3"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
   chevron: '<path d="m6 9 6 6 6-6"/>',
+  copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.100 0-2-.900-2-2V4c0-1.100.900-2 2-2h10c1.100 0 2 .900 2 2"/>',
+  up: '<path d="m17 11-5-5-5 5"/><path d="m17 18-5-5-5 5"/>',
+  image: '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+  pen: '<path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.620-.620l.838-2.872a2 2 0 0 1 .506-.854z"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.540.540l3-3a5 5 0 0 0-7.070-7.070l-1.720 1.710"/><path d="M14 11a5 5 0 0 0-7.540-.540l-3 3a5 5 0 0 0 7.070 7.070l1.710-1.710"/>',
   braces: '<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.100.900 2 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.100.900-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/>',
   list: '<path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/>',
 };
@@ -94,6 +99,16 @@ async function showIndex() {
 }
 
 // ---- model page ----------------------------------------------------------------
+// Slicers whose URL handler accepts a download link from any host.
+const SLICER_LINKS = [["OrcaSlicer", "orcaslicer"], ["Bambu Studio", "bambustudio"], ["Cura", "cura"]];
+const copyButton = (label, text, title) => {
+  const b = h("button", { class: "btn", title, onclick: async () => {
+    await navigator.clipboard.writeText(text);
+    b.lastChild.textContent = "Copied";
+    setTimeout(() => { b.lastChild.textContent = label; }, 1500);
+  } }, icon("copy"), h("span", {}, label));
+  return b;
+};
 let setDrawer = () => {};
 
 async function showModel(model, ver) {
@@ -157,19 +172,41 @@ async function showModel(model, ver) {
   // The page itself never scrolls: the viewer fills the window, and everything else
   // lives in a drawer that slides up over it from a bar at the bottom edge and scrolls
   // inside.
-  const count = [parts.length && plural(parts.length, "part"), sketches.length && plural(sketches.length, "sketch", "sketches"),
-                 renders.length && plural(renders.length, "render")].filter(Boolean).join(" · ");
+  // The bar doubles as the drawer's navigation: one tab per section; a tab opens the
+  // drawer at its section, and the tab of the section being read is highlighted.
+  const sections = [
+    parts.length && ["parts", "box", "Parts", parts.length],
+    sketches.length && ["sketches", "pen", "Sketches", sketches.length],
+    renders.length && ["renders", "image", "Renders", renders.length],
+    ["links", "link", "Links", null],
+  ].filter(Boolean);
   const more = h("div", { class: "drawer-body" });
-  const moreBar = h("button", { class: "morebar", onclick: () => setDrawer(!drawer.classList.contains("open")) },
-    icon("list"), h("strong", {}, "Parts, downloads & renders"), h("span", { class: "muted" }, count), icon("chevron"));
+  const anchor = (id) => more.querySelector(`[data-sec="${id}"]`);
+  const navTabs = sections.map(([id, ic, label, n]) => h("button", { class: "sec", "data-to": id, title: label,
+      onclick: (e) => { e.stopPropagation(); setDrawer(true, id); } },
+    icon(ic), h("span", { class: "label" }, label), n != null && h("span", { class: "n" }, String(n))));
+  const mark = (id) => { for (const t of navTabs) t.setAttribute("aria-current", String(t.dataset.to === id)); };
+  const toggleLabel = h("span", { class: "label" });
+  const toggle = h("button", { class: "toggle" }, icon("up"), toggleLabel);
+  const moreBar = h("div", { class: "morebar", onclick: () => setDrawer(!drawer.classList.contains("open")) },
+    h("span", { class: "grip", "aria-hidden": "true" }), h("nav", { "aria-label": "Sections" }, navTabs), toggle);
   const drawer = h("section", { class: "drawer", "aria-label": "Parts, downloads and renders" }, moreBar, more);
   const scrim = h("div", { class: "scrim", onclick: () => setDrawer(false) });
-  setDrawer = (open) => {
+  setDrawer = (open, section) => {
     drawer.classList.toggle("open", open);
     scrim.classList.toggle("open", open);
-    moreBar.setAttribute("aria-expanded", String(open));
+    toggle.setAttribute("aria-expanded", String(open));
+    toggleLabel.textContent = open ? "Close" : "Open";
     more.inert = !open;
-    if (open) more.scrollTop = 0;
+    if (!open) return mark(null);
+    more.scrollTo({ top: section ? anchor(section).offsetTop - 12 : 0, behavior: section ? "smooth" : "instant" });
+    mark(section || sections[0][0]);
+  };
+  more.onscroll = () => {
+    if (!drawer.classList.contains("open")) return;
+    const atEnd = more.scrollTop + more.clientHeight >= more.scrollHeight - 4;
+    const seen = sections.filter(([id]) => anchor(id).offsetTop <= more.scrollTop + 60);
+    mark((atEnd ? sections.at(-1) : seen.at(-1) || sections[0])[0]);
   };
   document.body.classList.add("fixed");
 
@@ -179,7 +216,7 @@ async function showModel(model, ver) {
   setDrawer(!v.scenes.length);
   more.append(...clean([
     parts.length && [
-      h("h2", {}, "Printable parts"),
+      h("h2", { "data-sec": "parts" }, "Printable parts"),
       h("div", { class: "tablewrap" }, h("table", {},
         h("tr", {}, ["Part", "Size X × Y × Z (mm)", "Volume", "Download", "Open in"].map((t) => h("th", {}, t))),
         parts.map(([name, p]) => h("tr", {},
@@ -187,10 +224,16 @@ async function showModel(model, ver) {
           h("td", { class: "num" }, p.bbox_mm.join(" × ")),
           h("td", { class: "num" }, `${p.volume_cm3} cm³`),
           h("td", { class: "actions" }, dl(p.stl, "STL"), dl(p.step, "STEP")),
-          h("td", {}, has.has(p.stl) && h("a", { class: "btn", href: `orcaslicer://open?file=${encodeURIComponent(abs(p.stl))}` }, "OrcaSlicer"))))))],
+          h("td", { class: "actions" }, has.has(p.stl) && [
+            // PrusaSlicer's prusaslicer:// handler only downloads from printables.com and
+            // thingiverse.com, so for it we hand over a shell command instead of a link.
+            copyButton("PrusaSlicer", `curl -fLo ${model}-${name}.stl '${abs(p.stl)}' && prusa-slicer ${model}-${name}.stl`,
+              "Copy a shell command that downloads this part and opens it in PrusaSlicer"),
+            SLICER_LINKS.map(([label, scheme]) => h("a", { class: "btn", title: `Open in ${label} (must be installed)`,
+              href: `${scheme}://open?file=${encodeURIComponent(abs(p.stl))}` }, label))])))))],
 
     sketches.length && [
-      h("h2", {}, "2D sketches"),
+      h("h2", { "data-sec": "sketches" }, "2D sketches"),
       h("div", { class: "tablewrap" }, h("table", {},
         h("tr", {}, ["Sketch", "Size X × Y (mm)", "Area", "Download"].map((t) => h("th", {}, t))),
         sketches.map(([key, s]) => {
@@ -203,13 +246,13 @@ async function showModel(model, ver) {
         })))],
 
     renders.length && [
-      h("h2", {}, "Renders"),
+      h("h2", { "data-sec": "renders" }, "Renders"),
       h("div", { class: "gallery" }, renders.map((f) => h("a", { href: fileUrl(v, f.path) },
         h("img", { src: fileUrl(v, f.path), alt: f.path, loading: "lazy" }),
         h("span", {}, f.path.slice(8, -4).replace(model, "").replace(/^_/, "") || "contact sheet"))))],
 
-    h("details", {}, h("summary", {}, "Stable links for scripts and other tools"),
-      h("pre", {}, [
+    [h("h2", { "data-sec": "links" }, "Stable links for scripts and other tools"),
+      h("pre", { class: "links" }, [
         `# this exact version (immutable)`,
         `${location.origin}/files/${model}/${v.commit}.zip`,
         ...parts.map(([, p]) => abs(p.stl)),
@@ -220,7 +263,7 @@ async function showModel(model, ver) {
         ``,
         `# metadata (JSON)`,
         `${location.origin}/api/models/${model}/versions/${v.commit}`,
-      ].join("\n")))]));
+      ].join("\n"))]]));
 
   if (v.scenes.length) {
     const wanted = decodeURIComponent(location.hash.slice(1));
@@ -253,30 +296,24 @@ async function renderScene(box, url) {
 // The viewer is sized from the page, not put in a scroll box: the frame breaks out of
 // the text column to the full window width, the canvas takes that width and most of
 // the window height, and the tree / tools float over the canvas ("glass" mode).
-const FRAME_MARGIN = 16;   // px left/right of the frame
-const BOTTOM_RESERVE = 64; // px kept free below the frame for the closed drawer's bar
-const MIN_HEIGHT = 300;
+const MIN_HEIGHT = 200;
 const VIEWER_CHROME = 18;  // px the viewer adds around its canvas (margins + borders)
+const VIEWER_TOOLBAR = 60; // px the viewer adds above its canvas (toolbar); corrected by trim()
+// The frame's size is fixed by CSS (window width; height minus top bar and drawer bar), so it
+// is the same before, while and after a scene loads; the canvas is fitted into it.
 function viewerSize(box) {
-  const frame = box.closest(".viewer-frame");
-  const docWidth = document.documentElement.clientWidth;
-  frame.style.width = `${docWidth - 2 * FRAME_MARGIN}px`;
-  frame.style.marginLeft = "0px";
-  frame.style.marginLeft = `${FRAME_MARGIN - frame.getBoundingClientRect().left}px`;
   const cadWidth = Math.max(300, box.clientWidth - VIEWER_CHROME);
-  const height = Math.max(MIN_HEIGHT, window.innerHeight - 220);
+  const height = Math.max(MIN_HEIGHT, box.clientHeight - VIEWER_TOOLBAR);
   return { cadWidth, height, treeWidth: Math.min(260, Math.round(cadWidth * 0.45)) };
 }
 
-// If the viewer's own margins/borders differ from VIEWER_CHROME and it still sticks out
-// of the frame, shrink the canvas by exactly the overflow.
-// Likewise make the frame end BOTTOM_RESERVE above the window's bottom edge, whatever
-// height the viewer's toolbar and the tabs take.
+// Correct the estimates above against what the viewer actually rendered: shrink the
+// canvas by any horizontal overflow, and make the viewer exactly as tall as its box.
 function trim(box, size) {
-  const frame = box.closest(".viewer-frame");
+  const style = getComputedStyle(box);
+  const room = box.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
   const over = Math.max(0, box.scrollWidth - box.clientWidth);
-  const top = frame.getBoundingClientRect().top + window.scrollY;
-  const tooTall = top + frame.offsetHeight - (window.innerHeight - BOTTOM_RESERVE);
+  const tooTall = box.firstElementChild.offsetHeight - room;
   const height = Math.max(MIN_HEIGHT, Math.round(size.height - tooTall));
   if (over || height !== size.height) {
     viewer.resizeCadView(Math.max(200, size.cadWidth - over), size.treeWidth, height, true);
