@@ -60,12 +60,16 @@ class Params:
     back_t: float = 1.2          # back face of the tub
     cover_t: float = 1.2         # cover plate
     corner_r: float = 40.0       # inner radius of the two bottom corners
+    foot_h: float = 3.0          # two skids under the flat bottom: lift the cover edge off the table
+    foot_w: float = 6.0          # skid width
+    foot_inset: float = 8.0      # skid centre from the end of the flat bottom
 
     # --- seal: silicone cord in a groove of the cover, tub rim is the tongue
-    cord_d: float = 3.0          # silicone cord diameter
+    cord_d: float = 3.0          # silicone SPONGE (foam) cord diameter; solid cord is too stiff
+    cord_force: float = 0.15     # N per mm of cord at the design squeeze (sponge, ~50 kPa; A7)
     cord_squeeze: float = 0.6    # compression of the cord when closed (20 %)
     groove_depth: float = 4.0    # height of the two cover ribs
-    groove_play: float = 0.7     # tub rim to each rib (groove = wall + 2 x play)
+    groove_play: float = 0.9     # tub rim to each rib (groove = wall + 2 x play)
     rib_t: float = 1.2           # cover rib thickness
 
     # --- bearings: 608 (8 x 22 x 7), two per flange
@@ -81,6 +85,7 @@ class Params:
     snap_head_h: float = 1.2     # head above the bearing: 45 deg flare + lead-in
     snap_lead: float = 0.5       # head tip smaller than the pin, per side
     snap_slot_w: float = 2.4     # slot that lets the two pin halves spring
+    snap_flat_w: float = 5.0     # bead kept only on this width along the slot (so it can pass)
     cover_clear: float = 0.5     # front snap head to the cover
     bracket_embed: float = 0.8   # front bearing bracket sunk into the wall
     bracket_web: float = 2.0     # bracket thickness at its tip, under the shoulder
@@ -90,22 +95,23 @@ class Params:
     insert_hole_d: float = 8.0   # hole for an M6 heat-set insert (ruthex / CNC Kitchen)
     insert_len: float = 9.5      # insert length
     insert_extra: float = 1.0    # hole deeper than the insert
-    insert_floor: float = 1.5    # plastic kept between the insert hole and the cavity (along X)
+    insert_floor: float = 1.5    # plastic kept between the insert hole and the cavity (radial)
+    boss_overlap: float = 1.0    # boss starts this far inside the cavity outline (cut away)
     passage_d: float = 4.3       # through hole: 4 mm PTFE tube or bare filament
     boss_wall: float = 2.0       # plastic round the insert hole
 
     # --- latches: catch on the tub + spring clip over the cover edge
-    latch_top_angles: tuple = (30.0, 90.0, 150.0)   # on the round top (deg from +X)
+    latch_top_angles: tuple = (20.0, 65.0, 115.0, 160.0)  # on the round top (deg from +X)
     latch_corners: bool = True   # one more in the middle of each bottom corner
     catch_proud: float = 3.2     # catch stands out of the wall
     catch_t: float = 2.5         # catch thickness (Z) above its hook face
-    catch_w: float = 14.0        # catch width along the wall
-    catch_window: float = 8.0    # opening for the clip jaw (hook face is a bridge)
+    catch_w: float = 15.0        # catch width along the wall
+    catch_window: float = 9.0    # opening for the clip jaw (hook face is a bridge)
     clip_span: float = 16.0      # hook face of the catch to the cover's outer face
     clip_preload: float = 0.3    # clip jaws closer than clip_span: squeezes the seal
-    clip_t: float = 2.0          # clip spine thickness
+    clip_t: float = 3.0          # clip spine thickness
     clip_jaw_t: float = 2.5      # clip jaw thickness
-    clip_w: float = 7.0          # clip width (print height)
+    clip_w: float = 8.0          # clip width (print height)
     clip_reach: float = 5.0      # upper jaw reaches this far onto the cover
     clip_play: float = 0.4       # clip to catch / wall
     clip_lead: float = 1.0       # 45 deg lead-in on the upper jaw tip
@@ -125,6 +131,7 @@ class Params:
     silica_density: float = 0.7  # g/cm3 bulk, for the capacity estimate
 
     petg_density: float = 1.27   # g/cm3, for the mass estimate
+    petg_modulus: float = 2000.0  # MPa, for the clip force estimate
 
     # ---------------------------------------------------------------- derived
     @property
@@ -171,17 +178,30 @@ class Params:
 
     @property
     def port_x_end(self) -> float:      # outer end of the boss
-        y = self.port_r - self.insert_hole_d / 2
-        x_wall = math.sqrt(self.r_in**2 - y**2)   # last point of the hole inside the cavity
-        return x_wall + self.insert_floor + self.insert_extra + self.insert_len
+        return self.port_hole_x0 + self.insert_extra + self.insert_len
+
+    @property
+    def port_hole_x0(self) -> float:    # bottom of the insert hole
+        y = self.port_r - self.insert_hole_d / 2   # hole edge nearest the cavity
+        return math.sqrt((self.r_in + self.insert_floor) ** 2 - y**2)
 
     @property
     def port_x_start(self) -> float:
-        return math.sqrt(self.r_in**2 - (self.port_r + self.boss_h) ** 2) - 1.0
+        return math.sqrt(self.r_in**2 - (self.port_r + self.boss_h) ** 2) - self.boss_overlap
 
     @property
     def z_hook(self) -> float:          # hook face (underside) of the catches
         return self.z_cover + self.cover_t - self.clip_span
+
+    @property
+    def foot_len(self) -> float:        # skids stop below the cover's outer rib
+        return self.z_cover - self.groove_depth - 1.0
+
+    @property
+    def clip_force(self) -> float:      # N per clip at the preload (spine bending)
+        arm = self.catch_proud + self.clip_play + self.clip_t / 2
+        inertia = self.clip_w * self.clip_t**3 / 12
+        return self.clip_preload * self.petg_modulus * inertia / (arm**2 * self.clip_span)
 
     @property
     def cart_od(self) -> float:
@@ -242,6 +262,10 @@ def snap_pin(p: Params, shoulder_h: float) -> Part:
            (r, shoulder_h), (r, z1), (r + b, z1 + b), (r + b, z1 + 2 * b),
            (r - p.snap_lead, zt), (0, zt)]
     pin = revolve(Plane.XZ * Polygon(*pts, align=None), Axis.Z)
+    # bead only on the flanks: closing the slot cannot shrink it along the slot
+    hh = p.snap_head_h
+    ring_ = Cylinder(r + 2 * b, hh) - Cylinder(r, hh) - Box(p.snap_flat_w, p.bearing_id * 2, hh)
+    pin -= Pos(0, 0, z1 + hh / 2) * ring_
     slot_h = p.bearing_w + p.snap_head_h
     return pin - Pos(0, 0, zt - slot_h / 2) * Box(p.bearing_id * 2, p.snap_slot_w, slot_h)
 
@@ -299,9 +323,11 @@ def tub(p: Params) -> Part:
         shell += _on_wall(site, catch(p))
     shell += port_boss(p)
     shell -= cavity
+    for sx in (1, -1):
+        shell += Pos(sx * (p.r_in - p.corner_r - p.foot_inset), -(p.r_in + p.wall + p.foot_h / 2 - p.wall / 4),
+                     p.foot_len / 2) * Box(p.foot_w, p.foot_h + p.wall / 2, p.foot_len)
     # filament port
-    hole_x0 = p.port_x_end - p.insert_len - p.insert_extra
-    shell -= _x_cyl(p.insert_hole_d, hole_x0, p.port_x_end + 1, p.port_r, p.z_port)
+    shell -= _x_cyl(p.insert_hole_d, p.port_hole_x0, p.port_x_end + 1, p.port_r, p.z_port)
     shell -= _x_cyl(p.passage_d, p.port_x_start - 5, p.port_x_end, p.port_r, p.z_port)
     # bearings
     bx, by = p.bearing_xy
@@ -413,7 +439,7 @@ def placed(p: Params) -> dict[str, Part]:
 
 def _to_world(p: Params, parts: dict[str, Part], pull: dict[str, float] | None = None) -> dict[str, Part]:
     """Tub frame -> repo convention: Z up, flat bottom on Z = 0, opening at -Y."""
-    up = p.r_in + p.wall
+    up = p.r_in + p.wall + p.foot_h
     pull = pull or {}
     return {k: Pos(0, -next((d for pre, d in pull.items() if k.startswith(pre)), 0.0), up)
             * Rot(90, 0, 0) * v for k, v in parts.items()}
