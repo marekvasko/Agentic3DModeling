@@ -102,7 +102,7 @@ async function showIndex() {
 // Slicers whose URL handler accepts a download link from any host.
 const SLICER_LINKS = [["OrcaSlicer", "orcaslicer"], ["Bambu Studio", "bambustudio"], ["Cura", "cura"]];
 const copyButton = (label, text, title) => {
-  const b = h("button", { class: "btn", title, onclick: async () => {
+  const b = h("button", { class: "btn", title: `${title}\n\n${text}`, onclick: async () => {
     await navigator.clipboard.writeText(text);
     b.lastChild.textContent = "Copied";
     setTimeout(() => { b.lastChild.textContent = label; }, 1500);
@@ -228,7 +228,7 @@ async function showModel(model, ver) {
             // PrusaSlicer's prusaslicer:// handler only downloads from printables.com and
             // thingiverse.com, so for it we hand over a shell command instead of a link.
             copyButton("PrusaSlicer", `curl -fLo ${model}-${name}.stl '${abs(p.stl)}' && prusa-slicer ${model}-${name}.stl`,
-              "Copy a shell command that downloads this part and opens it in PrusaSlicer"),
+              "Copies this command (download the part, open it in PrusaSlicer):"),
             SLICER_LINKS.map(([label, scheme]) => h("a", { class: "btn", title: `Open in ${label} (must be installed)`,
               href: `${scheme}://open?file=${encodeURIComponent(abs(p.stl))}` }, label))])))))],
 
