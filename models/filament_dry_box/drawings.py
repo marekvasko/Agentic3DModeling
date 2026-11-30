@@ -1,4 +1,4 @@
-"""Section drawings of the dry box -> ``docs/sections.png``.
+"""Section drawings of the dry box -> ``docs/sections.png``, ``docs/cartridge.png``.
 
     uv run python -m models.filament_dry_box.drawings
 
@@ -25,7 +25,8 @@ from tools.sketch import _face_path, section_2d
 M = load_model("filament_dry_box")
 DOCS = Path(__file__).parent / "docs"
 COL = {"tub": "#8d99ae", "cover": "#e9a15b", "clip": "#5a9367", "roller": "#7fb7be",
-       "bearing": "#c9c9c9", "spool": "#d7a3a3", "cord": "#f2d0e0"}
+       "bearing": "#c9c9c9", "spool": "#d7a3a3", "cord": "#f2d0e0",
+       "cartridge": "#6d9dc5", "cartridge_lid": "#e9c46a"}
 
 
 def _radial_plane(x: float, y: float, ang: float) -> Plane:
@@ -37,7 +38,7 @@ def _radial_plane(x: float, y: float, ang: float) -> Plane:
 
 def _cut(ax, shapes: dict, plane: Plane) -> None:
     for name, shape in shapes.items():
-        col = COL[name.split("_")[0] if not name.startswith("ref_") else name.split("_")[1]]
+        col = COL.get(name) or COL[name.split("_")[0] if not name.startswith("ref_") else name.split("_")[1]]
         for f in section_2d(shape, plane).faces():
             ax.add_patch(PathPatch(_face_path(f), fc=col, ec="black", lw=0.5))
 
@@ -88,23 +89,27 @@ def draw_sections(p, out: Path) -> Path:
     _cord(ax, p)
     z0, zc = p.z_hook, p.z_cover + p.cover_t
     ns = p.catch_proud + p.clip_play
-    _frame(ax, (-14, 17), (z0 - 16, zc + 7), "A  latch: clip, catch, cover edge (cut at a latch)",
+    nc = -p.wall + p.notch_off
+    _frame(ax, (-16, 21), (z0 - 18, zc + 12), "A  latch: clip, catch, cover edge (cut at a latch)",
            "mm from the tub's outer wall  (inside of the box  <-  ->  outside)")
-    _note(ax, "tub wall", (-p.wall / 2, z0 - 10), (-13, z0 - 10))
-    _note(ax, "cover", (-8, p.z_cover + p.cover_t / 2), (-13, zc + 4))
-    _note(ax, "catch: ledge on two gussets,\nprinted with the tub", (p.catch_proud / 2, z0 + p.catch_t / 2), (-13.5, z0 + 8))
-    _note(ax, f"hook face rises {p.hook_rise} mm towards the\nwall: the jaw sits in an undercut\nand cannot slide off by itself",
-          (1.5, M.hook_z(p, 1.5)), (-13.5, z0 - 3.5))
-    _note(ax, "clip (separate part)\nspine = the spring", (ns + p.clip_t / 2, z0 + 9), (9.5, z0 + 9), ha="left")
-    _note(ax, f"upper jaw presses the cover\ndown: {p.clip_preload} mm preload,\nabout {p.clip_force:.0f} N per clip",
-          (0.5, zc + p.clip_jaw_t / 2), (3, zc + 5.5), ha="left")
-    _note(ax, "pull tab: pull outwards\nto release", (ns + p.clip_t / 2, z0 - p.clip_jaw_t - p.clip_tab / 2), (9.5, z0 - 12), ha="left")
-    _dim(ax, (ns + p.clip_t + 1.5, z0), (ns + p.clip_t + 1.5, zc), f"{p.clip_span:g}", off=(1.6, 5))
-    _dim(ax, (ns, z0 + 15), (ns + p.clip_t, z0 + 15), f"{p.clip_t:g}", off=(0, 1.2))
+    _note(ax, "tub wall", (-p.wall / 2, z0 - 12), (-15.5, z0 - 12))
+    _note(ax, "cover", (-9, p.z_cover + p.cover_t / 2), (-15.5, zc + 3.5))
+    _note(ax, "catch: ledge on two gussets,\nprinted with the tub", (p.catch_proud / 2, z0 + p.catch_t / 2), (-15.5, z0 + 8))
+    _note(ax, f"hook face rises {p.hook_rise} mm towards the\nwall: the lower jaw sits in an undercut",
+          (1.5, M.hook_z(p, 1.5)), (-15.5, z0 - 4.5))
+    _note(ax, f"nub ({p.nub_h} mm) clicks into a V-notch\nthat runs all round the cover's\nouter face, over the inner rib",
+          (nc, zc - p.nub_h / 2), (-15.5, zc + 9))
+    _note(ax, "wedge + rounded corner:\nthickest where the bending\nstress is highest", (ns + p.clip_t_top - 2.0, zc + p.clip_jaw_root - 2.0), (4, zc + 10), ha="left")
+    _note(ax, "spine = the spring,\ntapers downwards", (ns + p.clip_t / 2, z0 + 10), (12.5, z0 + 10), ha="left")
+    _note(ax, f"upper jaw presses the cover down:\n{p.clip_preload} mm preload, about {p.clip_force:.0f} N per clip",
+          (0.5, zc + 1.5), (-15.5, z0 + 16))
+    _note(ax, "pull tab: pull outwards\nto release", (ns + p.clip_t / 2, z0 - p.clip_jaw_low - p.clip_tab / 2), (11, z0 - 13), ha="left")
+    _dim(ax, (ns + p.clip_t_top + 1.5, z0), (ns + p.clip_t_top + 1.5, zc), f"{p.clip_span:g}", off=(1.6, 0))
+    _dim(ax, (ns, z0 + 2), (ns + p.clip_t, z0 + 2), f"{p.clip_t:g}", off=(0, 1.2))
+    _dim(ax, (ns, zc - 3), (ns + p.clip_t_top - 0.3, zc - 3), f"{p.clip_t_top:g}", off=(0, -1.2))
     _dim(ax, (0, z0 + p.catch_t + 1.0), (p.catch_proud, z0 + p.catch_t + 1.0), f"{p.catch_proud:g}", off=(-1.0, 1.2))
-    ax.text(-13.5, z0 - 14.5, "To fit: hook the lower jaw under the catch, then push the upper jaw\n"
-            "over the cover edge (45° lead-in). The jaws open by "
-            f"{p.clip_preload + p.hook_rise:g} mm.", fontsize=6.5)
+    ax.text(-15.5, z0 - 17, "To fit: hook the lower jaw under the catch, then push the upper jaw over the\n"
+            f"cover edge until the nub clicks into the notch (jaws open {p.clip_fit_opening:g} mm).", fontsize=6.5)
 
     # ---------------------------------------------------------------- B groove
     ax = axes[1]
@@ -159,8 +164,122 @@ def draw_sections(p, out: Path) -> Path:
     return out
 
 
+def draw_cartridge(p, out: Path) -> Path:
+    """Silica gel cartridge: where it lies, and how the lid's spin lock works."""
+    from matplotlib.patches import Polygon as MplPolygon
+    from matplotlib.patches import Rectangle
+
+    pl, ref = M.placed(p), M.reference(p)
+    zc = p.back_t
+    z_top = zc + p.cart_len
+    plane = _radial_plane(0, 0, 90)                     # through the spool axis and one lug
+    shapes = {"tub": pl["tub"], "cover": pl["cover"], "ref_spool": ref["ref_spool"],
+              "cartridge": pl["cartridge"], "cartridge_lid": pl["cartridge_lid"]}
+    r, ri = p.cart_od / 2, p.cart_od / 2 - p.cart_wall
+    fig, axes = plt.subplots(1, 4, figsize=(22, 8), dpi=150, gridspec_kw={"width_ratios": [1.15, 1.0, 1.0, 1.1]})
+
+    # ---------------------------------------------------------------- D in the hub
+    ax = axes[0]
+    _cut(ax, shapes, plane)
+    _frame(ax, (-58, 62), (-5, p.z_cover + p.cover_t + 9),
+           "D  cartridge in the spool hub (cut along the spool axis)", "mm from the spool axis  (down  <-  ->  up)")
+    zm = p.back_t + p.depth / 2
+    _note(ax, "cartridge body:\nperforated cup, filled\nthrough the open end", (-r + 0.5, zm - 8), (-18, zm - 12), ha="left")
+    _note(ax, "lid (spin lock, see E, F)", (5, z_top - 0.6), (-57, p.z_cover + 6))
+    _note(ax, "spool hub", (p.spool_bore / 2 + 6, zm), (38, zm + 6), ha="left")
+    _note(ax, "spool hub", (-p.spool_bore / 2 - 8, zm), (-56, zm + 6))
+    _note(ax, f"fixed to the back face, on the\nspool axis; the {p.spool_bore:g} mm hub\nturns round it without touching",
+          (-r, zm + 14), (-18, zm + 12), ha="left")
+    _note(ax, f"{p.cart_play:g} mm of air\nall round", (r + p.cart_play / 2, zm - 4), (-18, zm - 2), ha="left")
+    _note(ax, "mount ring on the back\nface (spin lock, see G)", (r + 1.0, zc + 2), (-18, zc + 11), ha="left")
+    _note(ax, "back face of the tub", (30, p.back_t / 2), (36, 12), ha="left")
+    _note(ax, "cover", (40, p.z_cover + p.cover_t / 2), (36, p.z_cover + 6), ha="left")
+    _dim(ax, (-r, zc + 22), (r, zc + 22), f"{p.cart_od:g}", off=(-6, 1.8))
+    _dim(ax, (8, zc), (8, z_top), f"{p.cart_len:g}", off=(2.5, 8))
+    ax.text(-57, -3.6, f"Holds about {M.silica_capacity_g(p):.0f} g of gel. Gap between lid and cover: "
+            f"{p.cart_end_play:g} mm.", fontsize=6.5)
+
+    # ---------------------------------------------------------------- E lug zoom
+    ax = axes[1]
+    _cut(ax, {"cartridge": pl["cartridge"], "cartridge_lid": pl["cartridge_lid"]}, plane)
+    zl1 = z_top - p.cart_wall - p.lug_top               # flat side of the lug (towards the rim)
+    zl0 = zl1 - p.lug_h
+    _frame(ax, (ri - 6.5, r + 3.5), (z_top - 9.5, z_top + 1.6),
+           "E  lid locked: cut through one of the 3 lugs", "mm from the cartridge axis")
+    _note(ax, "lid disc sits on\nthe body's rim", (ri - 3, z_top - p.cart_wall / 2), (ri - 6.2, z_top + 1.0))
+    _note(ax, "body wall", (ri + p.cart_wall / 2, z_top - 8), (r + 0.6, z_top - 8.6), ha="left")
+    _note(ax, f"lug on the body's inner wall\n({p.lug_r:g} mm proud, {p.lug_w:g} mm wide)",
+          (ri - p.lug_r / 2, (zl0 + zl1) / 2), (r + 0.4, zl1 + 0.1), ha="left")
+    _note(ax, "45° cone under the lug:\nprints without support and is\nthe face that holds the lid",
+          (ri - 0.45, zl0 - 0.55), (r + 0.4, zl0 - 2.2), ha="left")
+    _note(ax, "lid's plug ring: the roof of\nits J-slot sits behind the lug,\nso the lid cannot be pulled off",
+          (ri - 1.0, zl0 - 1.9), (ri - 6.2, zl0 - 4.6))
+    _note(ax, "slot floor", (ri - 1.2, zl1 + p.slot_play / 2), (ri - 6.2, zl1 - 0.6))
+    ax.text(ri - 6.2, z_top - 9.2, f"Axial play of the locked lid: {p.slot_play:g} mm.", fontsize=6.5)
+
+    # ---------------------------------------------------------------- G mount zoom
+    ax = axes[2]
+    _cut(ax, {"tub": pl["tub"], "cartridge": pl["cartridge"]}, plane)
+    _frame(ax, (ri - 6.5, r + 5.5), (-1.0, zc + 9.6),
+           "G  cartridge locked on the back face: cut through a foot lug", "mm from the spool axis")
+    _note(ax, "back face of the tub", (ri - 3, p.back_t / 2), (ri - 6.2, -0.6))
+    _note(ax, "cartridge floor", (ri - 3, zc + p.cart_wall / 2), (ri - 6.2, zc + 2.6))
+    _note(ax, "cartridge wall", (ri + p.cart_wall / 2, zc + 8), (ri - 6.2, zc + 8.6))
+    _note(ax, f"foot lug on the cartridge\n({p.lug_r:g} mm proud), cone on top", (r + p.lug_r / 2, zc + p.lug_h / 2), (ri - 6.2, zc + 5.2))
+    _note(ax, "mount ring, printed with\nthe tub: the roof of its\nJ-slot sits over the lug", (r + 1.3, zc + p.mount_h - 0.5), (r + 1.4, zc + 7.6), ha="left")
+    ax.text(ri - 6.2, zc + 9.1, "Same J-slot as the lid (F): lower the cartridge in, turn it clockwise until it clicks.", fontsize=6.5)
+
+    # ---------------------------------------------------------------- F unrolled slot
+    ax = axes[3]
+    lay = M.lid_slot_layout(p)
+    k = math.radians(1.0) * p.lid_r                     # mm of ring circumference per degree
+    half = p._deg(p.lug_w) / 2
+    x0, x1 = (lay["entry_lo"] - 8) * k, (lay["leg_hi"] + 8) * k
+    hgt = p.lid_plug_h
+    roof_edge = lay["z_roof"] + p.lug_r + p.lid_fit / 2   # roof height at the ring's outer face
+    ax.add_patch(Rectangle((x0, 0), x1 - x0, hgt, fc=COL["cartridge_lid"], ec="black", lw=0.6))
+    ax.add_patch(Rectangle((x0, -p.cart_wall), x1 - x0, p.cart_wall, fc=COL["cartridge_lid"], ec="black", lw=0.6))
+    slot = [(lay["entry_lo"] * k, hgt), (lay["entry_lo"] * k, lay["z_floor"]), (lay["det_lo"] * k, lay["z_floor"]),
+            (lay["det_lo"] * k, lay["z_floor"] + p.detent_h), (lay["det_hi"] * k, lay["z_floor"] + p.detent_h),
+            (lay["det_hi"] * k, lay["z_floor"]), (lay["leg_hi"] * k, lay["z_floor"]), (lay["leg_hi"] * k, roof_edge),
+            (lay["entry_hi"] * k, roof_edge), (lay["entry_hi"] * k, hgt)]
+    ax.add_patch(MplPolygon(slot, closed=True, fc="white", ec="black", lw=0.6))
+
+    def lug(centre_deg: float, z: float, **kw) -> None:
+        pts = [((centre_deg - half) * k, z), ((centre_deg + half) * k, z), ((centre_deg + half) * k, z + p.lug_h),
+               ((centre_deg - half) * k, z + p.lug_h)]
+        ax.add_patch(MplPolygon(pts, closed=True, **kw))
+
+    lug(0, p.lug_top, fc=COL["cartridge"], ec="black", lw=0.6)
+    lug(-p.lock_angle, p.lug_top, fill=False, ec=COL["cartridge"], ls="--", lw=1.0)
+    lug(-p.lock_angle, hgt + 1.2, fill=False, ec=COL["cartridge"], ls="--", lw=1.0)
+    ec = -p.lock_angle * k
+    ax.annotate("", xy=(ec, p.lug_top + p.lug_h + 0.3), xytext=(ec, hgt + 1.1),
+                arrowprops={"arrowstyle": "->", "lw": 1.0, "color": "#b00020"})
+    ax.annotate("", xy=(-half * k - 0.2, p.lug_top + p.lug_h / 2), xytext=(ec + half * k + 0.2, p.lug_top + p.lug_h / 2),
+                arrowprops={"arrowstyle": "->", "lw": 1.0, "color": "#b00020"})
+    ax.text(ec + 0.4, hgt + 3.4, "1  drop in", fontsize=7, color="#b00020", ha="center")
+    ax.text((ec + 0) / 2, p.lug_top + p.lug_h + 0.45, f"2  turn {p.lock_angle:.0f}°", fontsize=7, color="#b00020", ha="center")
+    _frame(ax, (x0, x1), (-p.cart_wall - 2.6, hgt + 4.4), "F  the J-slot (lid ring and mount ring), unrolled, lug shown moving",
+           "mm along the ring's circumference")
+    _note(ax, "lug, locked", (0.5, p.lug_top + 0.4), (x1 - 5.6, -2.0), ha="left")
+    _note(ax, f"detent bump ({p.detent_h:g} mm):\nthe lug clicks over it", ((lay["det_lo"] + lay["det_hi"]) / 2 * k, lay["z_floor"] + 0.2), (x0 + 0.3, -2.0))
+    _note(ax, "roof: holds the lid on", (lay["leg_hi"] * k - 3.0, roof_edge + 0.5), (x1 - 6.5, hgt + 2.6), ha="left")
+    _note(ax, "entry slot,\nopen to the edge", (lay["entry_lo"] * k + 0.6, hgt - 0.8), (x0 + 0.3, hgt + 2.6))
+    ax.text(x0 + 0.3, -p.cart_wall / 2, "lid disc", fontsize=6.5, va="center")
+    ax.text(x0 + 0.3, hgt - 0.45, "plug ring", fontsize=6.5, va="center")
+
+    fig.suptitle("filament_dry_box - silica gel cartridge (lid at the top)", fontsize=10)
+    fig.tight_layout()
+    DOCS.mkdir(exist_ok=True)
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
 def main() -> None:
     print(draw_sections(M.Params(), DOCS / "sections.png"))
+    print(draw_cartridge(M.Params(), DOCS / "cartridge.png"))
 
 
 if __name__ == "__main__":

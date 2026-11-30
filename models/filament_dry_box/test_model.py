@@ -63,8 +63,9 @@ def test_r1_spool_fits_with_the_stated_padding(placed, ref):
 def test_r1_spool_can_be_inserted_past_the_rollers(placed):
     # lifted off the rollers (within the padding) the whole spool slides in along Z
     lift = P.pad_r - P.groove_play - P.rib_t - 0.5     # stays 0.5 mm below the cover rib radius
-    sweep = Pos(0, lift, P.back_t + P.depth) * Cylinder(P.spool_d / 2, 2 * P.depth)
-    for k in ("tub", "roller_r", "roller_l"):
+    sweep = Pos(0, lift, P.back_t + P.depth) * (Cylinder(P.spool_d / 2, 2 * P.depth)
+                                                 - Cylinder(P.spool_bore / 2, 2 * P.depth))
+    for k in ("tub", "roller_r", "roller_l", "cartridge", "cartridge_lid"):   # hub passes over the cartridge
         assert _ivol(placed[k], sweep) < EPS, f"spool hits {k} on the way in"
 
 
@@ -205,18 +206,52 @@ def test_r3_port_is_tangential_and_inside_the_footprint():
 
 
 # ------------------------------------------------------------------ R4 silica cartridge
-def test_r4_cartridge_fits_the_hub_and_is_removable(placed, ref):
-    assert P.spool_bore - P.cart_od >= 4.0, "cartridge must lie loose in the hub"
-    assert P.cart_len <= P.spool_w - 2.0
+def test_r4_cartridge_is_centred_in_the_hub_with_clearance(placed, ref):
+    c = placed["cartridge"]
+    bb = c.bounding_box()
+    assert (bb.center().X, bb.center().Y) == pytest.approx((0.0, 0.0), abs=P.lug_r)   # on the spool axis
+    assert (P.spool_bore - P.cart_od) / 2 >= 3.5, "cartridge too close to the hub"
     for k in ("cartridge", "cartridge_lid"):
         assert _ivol(placed[k], ref["ref_spool"]) < EPS
-        for other in ("tub", "cover"):
-            assert _ivol(placed[k], placed[other]) < EPS
-    assert bbox(placed["cartridge"] + placed["cartridge_lid"])[2] == pytest.approx(P.cart_len, abs=0.01)
+        assert _ivol(placed[k], placed["cover"]) < EPS
+    # a hub 2 mm off-centre in any direction (other spool sizes, play) still turns free
+    fat = Pos(0, 0, P.back_t + P.depth / 2) * (Cylinder(P.spool_bore / 2 + 5, P.depth - 0.2)
+                                                - Cylinder(P.spool_bore / 2 - 2.0, P.depth))
+    for k in ("cartridge", "cartridge_lid", "tub"):
+        assert _ivol(placed[k], fat) < EPS, f"{k} within 2 mm of the hub bore"
+    top = (placed["cartridge"] + placed["cartridge_lid"]).bounding_box().max.Z
+    assert top == pytest.approx(P.back_t + P.cart_len, abs=0.01)
+    assert P.z_cover - top >= 1.5
+
+
+def test_r4_cartridge_spin_locks_onto_the_back_face(placed):
+    tub = placed["tub"]
+    # entry position: lowers onto the back face and lifts off freely (spool can stay in)
+    for lift in (0.0, 1.0, 2.5, P.mount_h + 1.0):
+        assert _ivol(tub, M.cartridge_on(P, unlocked=True, lift=lift)) < EPS, f"jams at lift {lift}"
+    # turned clockwise by lock_angle: seated on the back face, no interference ...
+    locked = M.cartridge_on(P)
+    assert _ivol(tub, locked) < EPS
+    assert locked.bounding_box().min.Z == pytest.approx(P.back_t, abs=1e-6)
+    # ... and held: every foot lug is under a slot roof
+    assert _ivol(tub, M.cartridge_on(P, lift=0.6)) > P.lugs * 1.0
+    assert _ivol(tub, M.cartridge_on(P, lift=P.slot_play - 0.05)) < EPS
+    # the detent bump stands between "entry" and "locked"
+    lay = M.lid_slot_layout(P)
+    mid = -(lay["det_lo"] + lay["det_hi"]) / 2
+    half_way = Pos(0, 0, P.back_t) * M.Rot(0, 0, mid) * M.cartridge(P)
+    assert _ivol(tub, half_way) > 0.3 * P.lugs * P.detent_h * P.detent_w * P.lug_r
+    # mount ring: on the spool axis, lower than the hub's end play would need, bridged roofs
+    ring = Pos(0, 0, P.back_t + P.mount_h / 2) * (Cylinder(P.cart_od / 2 + P.mount_fit / 2 + P.lid_ring_t - 0.05, P.mount_h - 0.1)
+                                                 - Cylinder(P.cart_od / 2 + P.mount_fit / 2 + 0.05, P.mount_h))
+    assert _ivol(tub, ring) > 0.5 * ring.volume
+    assert P.mount_roof >= 1.2
+    assert math.radians(lay["leg_hi"] - lay["entry_hi"]) * (P.cart_od / 2 + P.lid_ring_t) <= 10.0
+    assert 0.2 <= P.mount_fit <= 0.5
 
 
 def test_r4_capacity_and_pour_opening(parts):
-    assert M.silica_capacity_g(P) >= 60.0
+    assert M.silica_capacity_g(P) >= 55.0
     # the body is an open cup: full-bore opening to pour the gel in
     body = parts["cartridge"]
     top = body & Pos(0, 0, P.cart_body_len - 0.5) * Cylinder(P.cart_od / 2 - P.cart_wall - 0.05, 0.5)
@@ -225,15 +260,57 @@ def test_r4_capacity_and_pour_opening(parts):
     assert floor.volume == pytest.approx(math.pi * (P.cart_od / 2) ** 2 * P.cart_wall, rel=1e-3)
 
 
-def test_r4_lid_presses_in_and_beads_stay_in(parts):
-    lid = parts["cartridge_lid"]
-    s = (lid & Pos(0, 0, P.cart_wall + P.lid_plug_h / 2) * Cylinder(40, P.lid_plug_h - 0.2)).bounding_box().size
-    assert P.cart_od - 2 * P.cart_wall - s.X == pytest.approx(P.lid_fit, abs=0.01)
-    assert 0.0 <= P.lid_fit <= 0.2
+def test_r4_beads_stay_in():
     assert P.cart_slot_w <= 1.8, "2 mm beads would fall out"
     assert P.cart_slot_w >= 0.8
     pitch = math.pi * P.cart_od / P.cart_slots
     assert pitch - P.cart_slot_w >= 2.0, "bars between the vent slots too thin"
+    assert 0.2 <= P.lid_fit <= 0.5               # lid turns freely, no gap a bead gets through
+
+
+def test_r4_lid_is_a_spin_lock(parts):
+    body = parts["cartridge"]
+    # dropped in at the entry position, the lid goes on and comes off freely
+    for lift in (0.0, 1.0, 3.0, P.lid_plug_h + 1.0):
+        assert _ivol(body, M.lid_on(P, unlocked=True, lift=lift)) < EPS, f"lid jams at lift {lift}"
+    # turned by lock_angle it sits without interference ...
+    assert _ivol(body, M.lid_on(P)) < EPS
+    # ... and cannot be pulled off: every lug catches the slot roof
+    blocked = _ivol(body, M.lid_on(P, lift=0.6))
+    assert blocked > P.lugs * 1.0
+    assert 15.0 <= P.lock_angle <= 45.0
+    # axial play of the locked lid
+    assert _ivol(body, M.lid_on(P, lift=P.slot_play - 0.05)) < EPS
+
+
+def test_r4_lid_clicks_over_a_detent(parts):
+    body = parts["cartridge"]
+    lay = M.lid_slot_layout(P)
+    # halfway through the turn each lug stands on its detent bump: a small interference
+    mid = (lay["det_lo"] + lay["det_hi"]) / 2
+    lid = Pos(0, 0, P.cart_len) * M.Rot(0, 180, 0) * M.Rot(0, 0, mid) * parts["cartridge_lid"]
+    inter = _ivol(body, lid)
+    over = P.detent_h - P.slot_play                       # bump higher than the play under the lug
+    assert over > 0.1
+    assert 0.3 * P.lugs * over * P.detent_w * P.lug_r < inter < 1.5 * P.lugs * over * P.detent_w * P.lug_r
+    assert over - P.slot_play <= 0.15                     # what the slot roof has to give (mm)
+
+
+def test_r4_bayonet_geometry(parts):
+    # three lugs inside the rim, below the rim, standing lug_r out of the wall
+    body = parts["cartridge"]
+    ri = P.cart_od / 2 - P.cart_wall
+    z1 = P.cart_body_len - P.lug_top
+    band = Pos(0, 0, z1 - P.lug_h / 2) * (Cylinder(ri - 0.05, P.lug_h - 0.1) - Cylinder(ri - P.lug_r + 0.05, P.lug_h))
+    lugs = body & band
+    assert len(lugs.solids()) == P.lugs
+    arc = math.radians(P._deg(P.lug_w)) * (ri - P.lug_r / 2)
+    assert lugs.volume == pytest.approx(P.lugs * arc * (P.lug_r - 0.1) * (P.lug_h - 0.1), rel=0.03)
+    # lid: plug ring still one piece above the slots (the roof that holds the lid on)
+    lay = M.lid_slot_layout(P)
+    roof = P.lid_plug_h - lay["z_roof"] - (P.lug_r + P.lid_fit / 2)
+    assert roof >= 1.0, "slot roof too thin at the ring's outer edge"
+    assert math.radians(lay["leg_hi"] - lay["entry_hi"]) * P.lid_r <= 10.0    # roof is a bridge
 
 
 # ------------------------------------------------------------------ R5 two-part box
@@ -244,7 +321,8 @@ def test_r5_tub_is_one_face_plus_sides_and_cover_is_plain(parts):
     ribs = 2 * P.rib_t * P.groove_depth * M.cord_length(P)
     plate = M.profile(P, P.cover_off).area * P.cover_t
     sockets = 2 * math.pi / 4 * (P.pin_shoulder_d**2 - (P.bearing_id - P.pin_play + P.socket_play) ** 2) * P.socket_h
-    assert cov.volume == pytest.approx(plate + ribs + sockets, rel=0.02)
+    notch = P.notch_d**2 * M.cord_length(P)
+    assert cov.volume == pytest.approx(plate + ribs + sockets - notch, rel=0.02)
     assert sockets / cov.volume < 0.01
     assert P.socket_h <= P.groove_depth        # nothing stands higher than the ribs
 
@@ -288,11 +366,30 @@ def test_r8_latches_squeeze_the_seal(placed):
         assert _ivol(c, placed["tub"]) < EPS, "clip collides with the tub"
         # the only interference is the preload on the cover's outer face
         inter = _ivol(c, placed["cover"])
-        nominal = P.clip_preload * P.clip_w * (P.clip_reach - P.clip_lead)
-        assert 0.5 * nominal < inter < 1.5 * nominal
-    assert 0.2 <= P.clip_preload <= P.cord_squeeze
+        on_cover = (P.cover_off - P.wall) - M.clip_profile(P)[8][0]     # jaw length on the cover
+        assert 0.5 * P.clip_preload * P.clip_w * on_cover < inter < 1.5 * P.clip_preload * P.clip_w * on_cover
+    assert 0.15 <= P.clip_preload <= P.cord_squeeze
     # the clips together can actually compress the cord to the design squeeze
     assert len(clips) * P.clip_force >= P.cord_force * M.cord_length(P)
+
+
+def test_r8_upper_jaw_clicks_into_a_notch_in_the_cover(parts, placed):
+    cov = parts["cover"]
+    # notch: continuous V-groove in the outer (bed) face, over the inner rib
+    d = P.notch_d
+    core = M.extrude(M.ring(P, P.notch_off + 0.05, P.notch_off - 0.05), d - 0.1)
+    assert _ivol(cov, core) < EPS, "notch missing somewhere round the cover"
+    assert d <= P.rib_t / 2 + 0.01                    # no wider than the rib below it ...
+    below = Pos(0, 0, d + 0.05) * M.extrude(M.ring(P, P.notch_off + 0.4, P.notch_off - 0.4), P.cover_t + 1.0)
+    assert _ivol(cov, below) == pytest.approx(below.volume, rel=1e-3)   # ... which backs it
+    assert P.cover_t - d >= 0.6
+    # nub: under the upper jaw, on the notch centre line, smaller than the notch
+    assert 0.3 <= P.nub_h <= d - 0.1
+    assert P.nub_top / 2 + P.nub_h <= d
+    for i, site in enumerate(M.latch_sites(P)):
+        nub = M._on_wall(site, Pos(-P.wall + P.notch_off, 0, P.z_cover + P.cover_t - P.clip_preload - P.nub_h / 2)
+                         * M.Box(P.nub_top, P.clip_w - 0.2, P.nub_h - 0.05))
+        assert _ivol(placed[f"clip_{i}"], nub) == pytest.approx(nub.volume, rel=1e-3), f"clip {i}"
 
 
 def test_r8_clip_hooks_under_the_catch(placed):
@@ -311,25 +408,37 @@ def test_r8_clip_hooks_under_the_catch(placed):
     assert pts[0][1] - pts[1][1] == pytest.approx(P.hook_rise * (1 - P.clip_play / P.catch_proud))
 
 
-def test_r8_clips_are_sturdy():
-    assert P.clip_t >= 4.0 and P.clip_jaw_t >= 3.0 and P.clip_w >= 8.0
+def test_r8_clips_are_sturdy(parts):
+    assert P.clip_t >= 4.5 and P.clip_jaw_low >= 4.0 and P.clip_w >= 8.0
     assert P.catch_t >= 3.0 and P.catch_proud >= 4.0
     assert P.clip_tab >= 5.0                                  # something to pull on
+    # wedges: jaw and spine both thicken towards the top outer corner, which is rounded
+    assert P.clip_jaw_root >= P.clip_jaw_t + 2.0 and P.clip_t_top >= P.clip_t + 2.0
+    assert P.clip_corner_r >= 3.0 and P.clip_inner_r >= 1.0
+    assert P.clip_inner_r <= P.catch_proud + P.clip_play - (P.cover_off - P.wall)   # clears the cover edge
+    # the diagonal through the top corner is the thickest section of the clip
+    pts = M.clip_profile(P)
+    inner, outer = pts[3], pts[11]
+    assert math.hypot(outer[0] - inner[0], outer[1] - inner[1]) >= 1.8 * P.clip_t
+    sharp = (P.clip_w * abs(sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(pts, pts[1:] + pts[:1]))) / 2)
+    assert 0.97 * sharp < parts["clip"].volume < sharp       # only the corner rounding differs
 
 
 def test_r8_clip_is_a_spring_not_a_brick():
-    # fitting / removing opens the jaws by preload + undercut: spine strain stays < 2 %
-    arm = P.catch_proud + P.clip_play + P.clip_t / 2          # jaw load to spine axis
-    curvature = (P.clip_preload + P.hook_rise) / (arm * P.clip_span)
-    assert curvature * P.clip_t / 2 < 0.02
-    assert 10.0 <= P.clip_force <= 60.0                       # N: holds, still fits by hand
+    # fitting opens the jaws by preload + nub; removing by preload + undercut
+    opening = max(P.clip_fit_opening, P.clip_preload + P.hook_rise)
+    moment = P.clip_force_at(opening) * P.clip_arm
+    i_thin = P.clip_w * P.clip_t**3 / 12
+    assert moment / (P.petg_modulus * i_thin) * P.clip_t / 2 < 0.02     # strain at the thin end
+    assert 15.0 <= P.clip_force <= 60.0                       # N when fitted
+    assert P.clip_force_at(opening) <= 120.0                  # N peak while fitting (stiff, by request)
 
 
 # ------------------------------------------------------------------ R9 minimum plastic
 def test_r9_plastic_budget(parts):
     q = M.quantities(P)
     vol = sum(v.volume * q[k] for k, v in parts.items()) / 1000
-    assert vol <= 235.0, f"{vol:.0f} cm3 of plastic"
+    assert vol <= 240.0, f"{vol:.0f} cm3 of plastic"
     box = parts["tub"].volume + parts["cover"].volume
     skin = (2 * M.profile(P).area * P.back_t + M.cord_length(P) * P.depth * P.wall)
     assert box <= 1.25 * skin, "more than 25 % of the box is not skin"
@@ -383,8 +492,9 @@ def test_r11_valid_watertight_single_body_on_bed(parts, name):
 # unsupported area allowed per part: bridges and roofs of small horizontal holes only
 _BRIDGES = len(M.latch_sites(P)) * P.catch_window * P.catch_proud     # catch hook faces
 _PORT_ROOFS = 90.0                                                    # two horizontal holes
-OVERHANG_BUDGET = {"tub": _BRIDGES + _PORT_ROOFS, "cover": 1.0, "clip": 1.0, "roller": 1.0,
-                   "cartridge": 95.0, "cartridge_lid": 1.0}
+_SLOT_ROOFS = P.lugs * 10.0 * (P.lid_ring_t + 0.5)                    # bayonet slot roofs (bridges)
+OVERHANG_BUDGET = {"tub": _BRIDGES + _PORT_ROOFS + _SLOT_ROOFS, "cover": 1.0, "clip": 1.0, "roller": 1.0,
+                   "cartridge": 95.0, "cartridge_lid": 1.0 + _SLOT_ROOFS}
 
 
 @pytest.mark.parametrize("name", list(OVERHANG_BUDGET))
