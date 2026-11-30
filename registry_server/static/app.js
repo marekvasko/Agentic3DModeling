@@ -76,8 +76,8 @@ async function showModel(model, ver) {
       [short(o.commit), o.tag, o.pr ? `PR #${o.pr}` : o.ref, day(o.uploaded_at), o.commit === list.latest && "latest", o.message]
         .filter(Boolean).join(" · ").slice(0, 110))));
 
-  const parts = Object.entries(v.manifest).filter(([k]) => !k.startsWith("sketch:"));
-  const sketches = Object.entries(v.manifest).filter(([k]) => k.startsWith("sketch:"));
+  const parts = Object.entries(v.parts);
+  const sketches = Object.entries(v.sketches);
   const has = new Set(v.files.map((f) => f.path));
   const sizes = Object.fromEntries(v.files.map((f) => [f.path, f.size]));
   const renders = v.files.filter((f) => f.path.startsWith("renders/") && f.path.endsWith(".png"));
@@ -86,13 +86,13 @@ async function showModel(model, ver) {
     h("a", { class: "btn", href: fileUrl(v, path, true), title: size(sizes[path]) }, label);
 
   const viewerBox = h("div", { class: "viewer" });
-  const tabs = h("div", { class: "tabs" });
+  const tabs = h("div", { class: "tabs", role: "tablist", "aria-label": "3D scene" });
   const showScene = (name) => {
-    for (const b of tabs.children) b.setAttribute("aria-pressed", b.dataset.scene === name);
+    for (const b of tabs.children) b.setAttribute("aria-selected", b.dataset.scene === name);
     history.replaceState(null, "", `#${name}`);
     renderScene(viewerBox, fileUrl(v, `viewer/${name}.json`));
   };
-  tabs.append(...v.scenes.map((s) => h("button", { "data-scene": s, onclick: () => showScene(s) }, s)));
+  tabs.append(...v.scenes.map((s) => h("button", { role: "tab", "data-scene": s, onclick: () => showScene(s) }, s)));
 
   show(
     h("h1", {}, model),
@@ -106,7 +106,7 @@ async function showModel(model, ver) {
       h("a", { class: "btn primary", href: `/files/${model}/${v.commit}.zip` }, "Download all (.zip)"),
       v.message && h("div", { class: "msg" }, v.message)),
 
-    v.scenes.length ? [tabs, viewerBox] : h("p", { class: "muted" }, "This version has no 3D viewer data."),
+    v.scenes.length ? h("div", { class: "viewer-frame" }, tabs, viewerBox) : h("p", { class: "muted" }, "This version has no 3D viewer data."),
 
     parts.length && [
       h("h2", {}, "Printable parts"),
@@ -126,7 +126,7 @@ async function showModel(model, ver) {
         sketches.map(([key, s]) => {
           const png = s.svg.replace(/\.svg$/, ".png");
           return h("tr", {},
-            h("td", {}, has.has(png) ? h("a", { href: fileUrl(v, png) }, key.slice(7)) : key.slice(7)),
+            h("td", {}, has.has(png) ? h("a", { href: fileUrl(v, png) }, key) : key),
             h("td", { class: "num" }, s.bbox_mm.join(" × ")),
             h("td", { class: "num" }, `${s.area_cm2} cm²`),
             h("td", { class: "actions" }, dl(s.dxf, "DXF"), dl(s.svg, "SVG"), dl(png, "PNG")));
@@ -180,27 +180,57 @@ async function renderScene(box, url) {
   }
 }
 
+// The viewer is sized from the page, not put in a scroll box: the frame breaks out of
+// the text column to the full window width, the canvas takes that width and most of
+// the window height, and the tree / tools float over the canvas ("glass" mode).
+const FRAME_MARGIN = 16;   // px left/right of the frame
+const VIEWER_CHROME = 18;  // px the viewer adds around its canvas (margins + borders)
+function viewerSize(box) {
+  const frame = box.closest(".viewer-frame");
+  const docWidth = document.documentElement.clientWidth;
+  frame.style.width = `${docWidth - 2 * FRAME_MARGIN}px`;
+  frame.style.marginLeft = "0px";
+  frame.style.marginLeft = `${FRAME_MARGIN - frame.getBoundingClientRect().left}px`;
+  const cadWidth = Math.max(300, box.clientWidth - VIEWER_CHROME);
+  const height = Math.max(380, window.innerHeight - 150);
+  return { cadWidth, height, treeWidth: Math.min(260, Math.round(cadWidth * 0.45)) };
+}
+
+// If the viewer's own margins/borders differ from VIEWER_CHROME and it still sticks out
+// of the frame, shrink the canvas by exactly the overflow.
+function trim(box, size) {
+  const over = box.scrollWidth - box.clientWidth;
+  if (over > 0 && size.cadWidth - over >= 200) {
+    viewer.resizeCadView(size.cadWidth - over, size.treeWidth, size.height, true);
+  }
+}
+
 function draw(box, tcv) {
   const make = currentShapes;
   disposeViewer();
   currentShapes = make;
   const mount = h("div");
   box.replaceChildren(mount);
-  const width = Math.max(320, Math.floor(box.clientWidth));
-  const height = Math.max(360, Math.min(680, Math.round(window.innerHeight * 0.62)));
-  display = new tcv.Display(mount, {
-    cadWidth: width, height, treeWidth: Math.min(240, Math.round(width * 0.4)),
-    theme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light", glass: true, tools: true, pinning: false,
-  });
-  viewer = new tcv.Viewer(display, { target: [0, 0, 0], up: "Z" }, () => {});
+  const dark = matchMedia("(prefers-color-scheme: dark)");
+  const options = {
+    ...viewerSize(box), theme: dark.matches ? "dark" : "light", glass: true, tools: true,
+    pinning: false, up: "Z", axes: false, grid: [false, false, false], ortho: true, collapse: 1,
+  };
+  display = new tcv.Display(mount, options);
+  viewer = new tcv.Viewer(display, options, () => {});
   viewer.render(make(),
     { ambientIntensity: 1.0, directIntensity: 1.1, metalness: 0.3, roughness: 0.65,
       edgeColor: 0x707070, defaultOpacity: 0.5, normalLen: 0 },
-    { up: "Z", axes: false, grid: [false, false, false], ortho: true, collapse: 1 });
-  window.onresize = () => {
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => { if (currentShapes && box.isConnected) draw(box, tcv); }, 250);
+    options);
+  const fit = () => {
+    if (!viewer || !box.isConnected) return;
+    const size = viewerSize(box);
+    viewer.resizeCadView(size.cadWidth, size.treeWidth, size.height, true);
+    trim(box, size);
   };
+  trim(box, options);
+  window.onresize = () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(fit, 100); };
+  dark.onchange = () => viewer?.setTheme(dark.matches ? "dark" : "light");
 }
 
 // ---- router --------------------------------------------------------------------

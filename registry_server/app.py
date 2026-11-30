@@ -25,7 +25,6 @@ else newest upload).
 from __future__ import annotations
 
 import hmac
-import json
 import os
 import re
 import shutil
@@ -34,11 +33,32 @@ import tempfile
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
+from pydantic import TypeAdapter, ValidationError
+
+from registry_server.schemas import (
+    CommitSha,
+    DeleteResult,
+    Error,
+    FileEntry,
+    Health,
+    ModelEntry,
+    ModelList,
+    ModelName,
+    ModelVersions,
+    PartInfo,
+    PublishInfo,
+    SketchInfo,
+    UploadResult,
+    Version,
+    VersionRef,
+)
 
 STATIC = Path(__file__).parent / "static"
 MODEL_RE = re.compile(r"[a-z0-9][a-z0-9_]{0,63}")
@@ -46,8 +66,13 @@ SHA_RE = re.compile(r"[0-9a-f]{40}")
 MAX_UPLOAD = int(os.environ.get("REGISTRY_MAX_UPLOAD_MB", "300")) * 1024 * 1024
 MAX_UNPACKED = 4 * MAX_UPLOAD
 MAX_FILES = 2000
-META_FIELDS = ("ref", "pr", "tag", "message", "repo", "run_url", "committed_at")
 NOT_IN_BUNDLE = ("viewer/",)
+SKETCH_PREFIX = "sketch:"   # manifest.json keys of 2D sketches (tools/build.py)
+MANIFEST = TypeAdapter(dict[str, PartInfo | SketchInfo])
+NOT_FOUND = {404: {"model": Error}}
+WRITE_ERRORS = {401: {"model": Error, "description": "missing or wrong token"},
+                503: {"model": Error, "description": "uploads disabled (no token configured)"}}
+bearer = HTTPBearer(auto_error=False, description="the registry upload token")
 
 
 def create_app(data_dir: Path | None = None, token: str | None = None,
@@ -59,7 +84,7 @@ def create_app(data_dir: Path | None = None, token: str | None = None,
     models_dir.mkdir(parents=True, exist_ok=True)
 
     app = FastAPI(title="3D model registry", docs_url="/api/docs", redoc_url=None,
-                  openapi_url="/api/openapi.json")
+                  openapi_url="/api/openapi.json", description=__doc__)
     app.add_middleware(GZipMiddleware, minimum_size=2048)
 
     @app.middleware("http")
@@ -71,106 +96,109 @@ def create_app(data_dir: Path | None = None, token: str | None = None,
         return resp
 
     # ---- storage helpers -------------------------------------------------------
-    def check_model(model: str) -> Path:
-        if not MODEL_RE.fullmatch(model):
-            raise HTTPException(404, "no such model")
-        return models_dir / model
-
-    def versions(model: str) -> list[dict]:
-        d = check_model(model)
+    def versions(model: str) -> list[Version]:
+        d = models_dir / model
         out = []
-        if d.is_dir():
+        if MODEL_RE.fullmatch(model) and d.is_dir():
             for v in d.iterdir():
                 meta = v / "meta.json"
                 if SHA_RE.fullmatch(v.name) and meta.is_file():
-                    out.append(json.loads(meta.read_text()))
-        return sorted(out, key=lambda m: m["uploaded_at"], reverse=True)
+                    out.append(Version.model_validate_json(meta.read_text()))
+        return sorted(out, key=lambda m: m.uploaded_at, reverse=True)
 
-    def resolve(model: str, ver: str) -> dict:
+    def resolve(model: str, ver: str) -> Version:
         vs = versions(model)
         if not vs:
             raise HTTPException(404, "no such model")
         if ver == "latest":
-            return next((v for v in vs if v.get("ref") == default_branch), vs[0])
-        hit = [v for v in vs if v.get("tag") == ver]
+            return next((v for v in vs if v.ref == default_branch), vs[0])
+        hit = [v for v in vs if v.tag == ver]
         if not hit and re.fullmatch(r"[0-9a-f]{7,40}", ver):
-            hit = [v for v in vs if v["commit"].startswith(ver)]
+            hit = [v for v in vs if v.commit.startswith(ver)]
         if len(hit) != 1:
             raise HTTPException(404, "no such version" if not hit else "ambiguous version")
         return hit[0]
 
-    def summary(v: dict) -> dict:
-        s = {k: v.get(k) for k in ("model", "commit", "uploaded_at", "thumbnail", *META_FIELDS)}
-        s["parts"] = sorted(k for k in v.get("manifest", {}) if not k.startswith("sketch:"))
-        s["sketches"] = sorted(k[7:] for k in v.get("manifest", {}) if k.startswith("sketch:"))
-        return s
-
-    def require_token(request: Request) -> None:
+    def require_token(
+        cred: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+    ) -> None:
         if not token:
             raise HTTPException(503, "uploads are disabled: REGISTRY_TOKEN is not set")
-        given = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+        given = cred.credentials if cred else ""
         if not hmac.compare_digest(given.encode(), token.encode()):
             raise HTTPException(401, "invalid token", {"WWW-Authenticate": "Bearer"})
 
     # ---- read API --------------------------------------------------------------
-    @app.get("/api/models")
-    def list_models(commit: str | None = None):
+    @app.get("/api/models", tags=["models"])
+    def list_models(
+        commit: Annotated[str | None, Query(
+            pattern=r"^[0-9a-f]{7,40}$",
+            description="only models published at this commit (sha or prefix)")] = None,
+    ) -> ModelList:
+        """All models, each with its newest version."""
         out = []
         for d in sorted(models_dir.iterdir()):
-            vs = versions(d.name) if MODEL_RE.fullmatch(d.name) else []
+            vs = versions(d.name)
             if commit:
-                vs_shown = [v for v in vs if v["commit"].startswith(commit)]
+                shown = [v for v in vs if v.commit.startswith(commit)]
             else:
-                vs_shown = [v for v in vs if v.get("ref") == default_branch] or vs
-            if vs_shown:
-                out.append({"name": d.name, "versions": len(vs), "latest": summary(vs_shown[0])})
-        return {"models": out, "default_branch": default_branch}
+                shown = [v for v in vs if v.ref == default_branch] or vs
+            if shown:
+                out.append(ModelEntry(name=d.name, versions=len(vs), latest=shown[0].summary()))
+        return ModelList(models=out, default_branch=default_branch)
 
-    @app.get("/api/models/{model}")
-    def list_versions(model: str):
+    @app.get("/api/models/{model}", tags=["models"], responses=NOT_FOUND)
+    def list_versions(model: ModelName) -> ModelVersions:
+        """All versions of a model, newest first."""
         vs = versions(model)
         if not vs:
             raise HTTPException(404, "no such model")
-        return {"name": model, "latest": resolve(model, "latest")["commit"],
-                "versions": [summary(v) for v in vs]}
+        return ModelVersions(name=model, latest=resolve(model, "latest").commit,
+                             versions=[v.summary() for v in vs])
 
-    @app.get("/api/models/{model}/versions/{ver}")
-    def get_version(model: str, ver: str):
+    @app.get("/api/models/{model}/versions/{ver}", tags=["models"], responses=NOT_FOUND)
+    def get_version(model: ModelName, ver: VersionRef) -> Version:
+        """One version: where it came from, its parts, sketches and files."""
         return resolve(model, ver)
 
-    @app.get("/files/{model}/{ver}.zip")
-    def get_bundle(model: str, ver: str):
+    @app.get("/files/{model}/{ver}.zip", tags=["files"], response_class=FileResponse,
+             responses={**NOT_FOUND, 200: {"content": {"application/zip": {}}}})
+    def get_bundle(model: ModelName, ver: VersionRef) -> FileResponse:
+        """Everything printable / cuttable of a version as one zip."""
         v = resolve(model, ver)
-        return FileResponse(models_dir / model / v["commit"] / "bundle.zip",
+        return FileResponse(models_dir / model / v.commit / "bundle.zip",
                             media_type="application/zip",
-                            filename=f"{model}-{v['commit'][:10]}.zip")
+                            filename=f"{model}-{v.commit[:10]}.zip")
 
-    @app.get("/files/{model}/{ver}/{path:path}")
-    def get_file(model: str, ver: str, path: str, download: bool = False):
+    @app.get("/files/{model}/{ver}/{path:path}", tags=["files"], response_class=FileResponse,
+             responses=NOT_FOUND)
+    def get_file(
+        model: ModelName, ver: VersionRef, path: str,
+        download: Annotated[bool, Query(description="send as attachment")] = False,
+    ) -> FileResponse:
+        """One file of a version (STL, STEP, DXF, SVG, PNG, viewer JSON)."""
         v = resolve(model, ver)
-        root = (models_dir / model / v["commit"] / "files").resolve()
+        root = (models_dir / model / v.commit / "files").resolve()
         f = (root / path).resolve()
         if not f.is_relative_to(root) or not f.is_file():
             raise HTTPException(404, "no such file")
-        immutable = ver == v["commit"]
+        immutable = ver == v.commit
         return FileResponse(
             f, filename=f"{model}-{f.name}" if download else None,
             headers={"Cache-Control": "public, max-age=31536000, immutable" if immutable
                      else "no-cache"})
 
     # ---- write API -------------------------------------------------------------
-    @app.put("/api/models/{model}/versions/{commit}")
-    async def upload(model: str, commit: str, request: Request):
-        require_token(request)
-        if not MODEL_RE.fullmatch(model):
-            raise HTTPException(422, "model name must be snake_case [a-z0-9_]")
-        if not SHA_RE.fullmatch(commit):
-            raise HTTPException(422, "version must be a full 40-char git commit sha")
-        meta = {"model": model, "commit": commit}
-        for k in META_FIELDS:
-            val = request.query_params.get(k)
-            meta[k] = val[:500] if val else None
-
+    @app.put(
+        "/api/models/{model}/versions/{commit}", tags=["publish"],
+        dependencies=[Depends(require_token)],
+        responses={**WRITE_ERRORS, 413: {"model": Error}},
+        openapi_extra={"requestBody": {"required": True, "content": {"application/gzip": {
+            "schema": {"type": "string", "format": "binary"}}},
+            "description": "tar.gz: exports at the root, renders under `renders/`"}})
+    async def upload(model: ModelName, commit: CommitSha,
+                     info: Annotated[PublishInfo, Query()], request: Request) -> UploadResult:
+        """Publish (or replace) the version of a model built from a commit."""
         mdir = models_dir / model
         mdir.mkdir(parents=True, exist_ok=True)
         tmp = Path(tempfile.mkdtemp(prefix=".upload-", dir=mdir))
@@ -191,20 +219,23 @@ def create_app(data_dir: Path | None = None, token: str | None = None,
             archive.unlink()
 
             listing = sorted(
-                ({"path": p.relative_to(files).as_posix(), "size": p.stat().st_size}
-                 for p in files.rglob("*") if p.is_file()), key=lambda e: e["path"])
+                (FileEntry(path=p.relative_to(files).as_posix(), size=p.stat().st_size)
+                 for p in files.rglob("*") if p.is_file()), key=lambda e: e.path)
             if not listing:
                 raise HTTPException(422, "archive contains no files")
-            manifest = {}
+            manifest: dict[str, PartInfo | SketchInfo] = {}
             if (files / "manifest.json").is_file():
                 try:
-                    manifest = json.loads((files / "manifest.json").read_text())
-                except ValueError as e:
+                    manifest = MANIFEST.validate_json((files / "manifest.json").read_bytes())
+                except ValidationError as e:
                     raise HTTPException(422, f"bad manifest.json: {e}") from e
-            paths = {e["path"] for e in listing}
-            meta.update(
-                uploaded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                manifest=manifest,
+            paths = {e.path for e in listing}
+            version = Version(
+                **info.model_dump(), model=model, commit=commit,
+                uploaded_at=datetime.now(timezone.utc).replace(microsecond=0),
+                parts={k: v for k, v in manifest.items() if isinstance(v, PartInfo)},
+                sketches={k.removeprefix(SKETCH_PREFIX): v for k, v in manifest.items()
+                          if isinstance(v, SketchInfo)},
                 files=listing,
                 scenes=sorted((p[7:-5] for p in paths
                                if p.startswith("viewer/") and p.endswith(".json")),
@@ -215,9 +246,9 @@ def create_app(data_dir: Path | None = None, token: str | None = None,
             with zipfile.ZipFile(tmp / "bundle.zip", "w", zipfile.ZIP_DEFLATED,
                                  strict_timestamps=False) as z:
                 for e in listing:
-                    if not e["path"].startswith(NOT_IN_BUNDLE):
-                        z.write(files / e["path"], f"{model}/{e['path']}")
-            (tmp / "meta.json").write_text(json.dumps(meta, indent=1))
+                    if not e.path.startswith(NOT_IN_BUNDLE):
+                        z.write(files / e.path, f"{model}/{e.path}")
+            (tmp / "meta.json").write_text(version.model_dump_json(indent=1))
 
             # Re-publishing a commit (CI re-run) replaces the previous upload.
             final = mdir / commit
@@ -230,28 +261,31 @@ def create_app(data_dir: Path | None = None, token: str | None = None,
                 tmp.rename(final)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
-        return {"model": model, "commit": commit, "files": len(listing),
-                "url": f"/m/{model}/{commit}"}
+            if not any(mdir.iterdir()):
+                mdir.rmdir()
+        return UploadResult(model=model, commit=commit, files=len(listing),
+                            url=f"/m/{model}/{commit}")
 
-    @app.delete("/api/models/{model}/versions/{commit}")
-    def delete(model: str, commit: str, request: Request):
-        require_token(request)
-        d = check_model(model) / commit
-        if not SHA_RE.fullmatch(commit) or not d.is_dir():
+    @app.delete("/api/models/{model}/versions/{commit}", tags=["publish"],
+                dependencies=[Depends(require_token)], responses={**WRITE_ERRORS, **NOT_FOUND})
+    def delete(model: ModelName, commit: CommitSha) -> DeleteResult:
+        """Remove one version (and the model, when it was its last version)."""
+        d = models_dir / model / commit
+        if not d.is_dir():
             raise HTTPException(404, "no such version")
         shutil.rmtree(d)
-        if not any(check_model(model).iterdir()):
-            check_model(model).rmdir()
-        return {"deleted": f"{model}@{commit}"}
+        if not any(d.parent.iterdir()):
+            d.parent.rmdir()
+        return DeleteResult(deleted=f"{model}@{commit}")
 
     # ---- frontend --------------------------------------------------------------
-    @app.get("/healthz")
-    def healthz():
-        return {"ok": True}
+    @app.get("/healthz", tags=["service"])
+    def healthz() -> Health:
+        return Health(ok=True)
 
-    @app.get("/")
-    @app.get("/m/{rest:path}")
-    def index(rest: str = ""):
+    @app.get("/", include_in_schema=False)
+    @app.get("/m/{rest:path}", include_in_schema=False)
+    def index(rest: str = "") -> FileResponse:
         return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")

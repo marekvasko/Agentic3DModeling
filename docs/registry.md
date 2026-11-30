@@ -38,7 +38,11 @@ of that head into the base, as for the CI tests).
 | `/files/<model>/<ver>/renders/<model>_iso.png` | renders |
 | `/files/<model>/<ver>.zip` | everything above in one zip |
 | `/api/models`, `/api/models/<model>`, `/api/models/<model>/versions/<ver>` | JSON metadata |
-| `/api/docs` | OpenAPI UI |
+| `/api/docs`, `/api/openapi.json` | OpenAPI UI / schema |
+
+The API is typed: every request parameter and JSON response is a Pydantic model
+(`registry_server/schemas.py`), so the OpenAPI schema is complete and can be used to
+generate clients.
 
 Reads are public and CORS-enabled, so anything that can fetch a URL can consume the
 registry, e.g. `curl -LO https://models-3d-registry.spis-ai.com/files/room_sensor/latest/base.stl`.

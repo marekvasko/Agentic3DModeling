@@ -86,6 +86,10 @@ def test_upload_then_browse_and_download(client):
     assert v["ref"] == "main" and v["message"] == "demo: first" and v["repo"] == "me/repo"
     assert v["scenes"] == ["assembly", "bracket"]  # assembly first
     assert {"path": "bracket.stl", "size": 7} in v["files"]
+    assert v["parts"] == {"bracket": {"stl": "bracket.stl", "step": "bracket.step",
+                                      "bbox_mm": [1.0, 2.0, 3.0], "volume_cm3": 1.0}}
+    assert v["sketches"]["drill"]["dxf"] == "sketches/drill.dxf"
+    assert v["pr"] is None and v["uploaded_at"].endswith("Z")
 
     f = client.get(f"/files/demo/{SHA_A}/bracket.stl")
     assert f.content == b"solid a" and "immutable" in f.headers["cache-control"]
@@ -183,3 +187,26 @@ def test_publish_packs_exports_and_renders(tmp_path, client):
     r = client.put(f"/api/models/demo/versions/{SHA_A}", headers=AUTH, content=payload)
     assert r.status_code == 200
     assert client.get(f"/files/demo/{SHA_A}/renders/demo_iso.png").status_code == 200
+
+
+def test_api_is_typed(client):
+    """Inputs are validated and every JSON endpoint declares its response model."""
+    assert put(client, pr="not-a-number").status_code == 422
+    assert put(client, bogus="x").status_code == 422           # unknown query parameter
+    bad = model_files() | {"manifest.json": b'{"bracket": {"stl": 1}}'}
+    assert put(client, files=bad).status_code == 422
+    assert client.get("/api/models").json()["models"] == []    # nothing half-stored
+    assert client.get("/api/models", params={"commit": "xyz"}).status_code == 422
+    assert put(client, pr="7").status_code == 200
+    assert client.get(f"/api/models/demo/versions/{SHA_A}").json()["pr"] == 7
+
+    spec = client.get("/api/openapi.json").json()
+    for path, ops in spec["paths"].items():
+        for method, op in ops.items():
+            if path.startswith("/api/") or path == "/healthz":
+                schema = op["responses"]["200"]["content"]["application/json"]["schema"]
+                assert "$ref" in schema, f"{method} {path} has no response model"
+    upload = spec["paths"]["/api/models/{model}/versions/{commit}"]["put"]
+    assert {p["name"] for p in upload["parameters"]} >= {"model", "commit", "ref", "pr", "tag"}
+    assert "application/gzip" in upload["requestBody"]["content"]
+    assert upload["security"]
