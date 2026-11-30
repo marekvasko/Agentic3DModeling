@@ -190,3 +190,6 @@ body.fixed .viewer { flex: 1; min-height: 0; overflow: hidden; }
   .morebar .sec { padding: 0 8px; }
   .morebar .sec .label { display: none; }
 }
+.top .btn { font-size: 14px; padding: 5px 12px; }
+.top .btn.api { background: var(--chip); font-weight: 600; }
+.top .btn.api .icon { color: var(--accent); }
