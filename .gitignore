@@ -8,3 +8,5 @@ renders/
 !docs/renders/
 *.gcode
 *.3mf
+registry_server/static/vendor/
+.env

@@ -33,7 +33,9 @@ models/<model_name>/          # snake_case, one directory per model (= one issue
     REQUIREMENTS.md           # requirements table, assumptions, open questions
     references/               # user-provided photos, DXF/SVG drawings, notes (optional)
     README.md                 # print settings, assembly/BOM, hardware (optional but encouraged)
-tools/                        # shared build/render/check helpers
+tools/                        # shared build/render/check helpers (+ publish.py, viewer.py)
+registry_server/              # hosted model registry: API + web viewer (docs/registry.md)
+compose.yaml                  # deploys the registry behind Traefik
 exports/  renders/            # generated, git-ignored; CI publishes them as artifacts
 ```
 
@@ -165,6 +167,7 @@ uv run pytest models/<name> -x            # one model
 uv run python -m tools.render <name>      # renders -> renders/<name>/
 uv run python -m tools.build [<name>...]  # STL+STEP+sketches(DXF/SVG/PNG)+manifest -> exports/<name>/
 uv run python -m tools.sketch show <f.dxf|f.svg>  # import a reference drawing, render PNG
+uv run python -m tools.publish [<name>...]  # upload exports to the registry (REGISTRY_URL, REGISTRY_TOKEN)
 uv run ruff check .
 ```
 
@@ -181,8 +184,12 @@ CI builds **only what changed** (`tools/changed.py`), to keep runs and artifacts
 | Manual run (`workflow_dispatch`, input `models`) | chosen models | chosen models (`all` = every model) |
 
 Each run uploads a single artifact `exports-<sha>` (exports + renders, kept 14 days).
-Users download printable files from the PR's Actions run or from a Release — never
-commit STL/STEP to git. To release: `git tag v0.X.0 && git push origin v0.X.0`.
+A second job (`publish`) then uploads every exported model to the **model registry**
+(<https://models-3d-registry.spis-ai.com>, `docs/registry.md`) as one version tagged by
+the commit sha, and records it as a GitHub deployment (`model-registry` environment), so
+the PR / commit gets a *View deployment* link to the 3D view and downloads.
+Users download printable files from the registry, the PR's Actions run or a Release —
+never commit STL/STEP to git. To release: `git tag v0.X.0 && git push origin v0.X.0`.
 
 ## 9. Printer integration (how to go from export to print)
 

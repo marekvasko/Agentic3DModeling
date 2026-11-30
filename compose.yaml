@@ -1,0 +1,33 @@
+# Model registry (registry_server/) behind the host's Traefik.
+#   echo "REGISTRY_TOKEN=$(openssl rand -hex 32)" > .env    # upload secret, git-ignored
+#   docker compose up -d --build
+name: models-3d-registry
+services:
+  registry:
+    build:
+      context: .
+      dockerfile: registry_server/Dockerfile
+    expose:
+      - "8000"
+    environment:
+      REGISTRY_TOKEN: ${REGISTRY_TOKEN:?set REGISTRY_TOKEN in .env}
+      REGISTRY_DEFAULT_BRANCH: ${REGISTRY_DEFAULT_BRANCH:-main}
+    volumes:
+      - registry-data:/data
+    restart: unless-stopped
+    networks:
+      - web
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: web
+      traefik.http.routers.models-3d-registry.rule: "Host(`${REGISTRY_HOST:-models-3d-registry.spis-ai.com}`)"
+      traefik.http.routers.models-3d-registry.entrypoints: websecure
+      traefik.http.routers.models-3d-registry.tls: "true"
+      traefik.http.routers.models-3d-registry.tls.certresolver: tlschallenge
+      traefik.http.routers.models-3d-registry.service: models-3d-registry
+      traefik.http.services.models-3d-registry.loadbalancer.server.port: "8000"
+volumes:
+  registry-data:
+networks:
+  web:
+    external: true

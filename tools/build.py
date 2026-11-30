@@ -6,6 +6,7 @@ Usage:
     uv run python -m tools.build --no-render
 
 Output: exports/<model>/<part>.stl|.step, exports/<model>/sketches/<name>.svg|.dxf|.png,
+        exports/<model>/viewer/<scene>.json (web viewer scenes, see tools/viewer.py),
         renders/<model>/*.png
 """
 from __future__ import annotations
@@ -37,6 +38,10 @@ def export_model(name: str, out: Path) -> dict:
             "volume_cm3": round(shape.volume / 1000, 2),
         }
         print(f"  {name}/{part}: bbox {manifest[part]['bbox_mm']} mm, {manifest[part]['volume_cm3']} cm3")
+    if parts:
+        from tools.viewer import export_viewer
+
+        export_viewer(mod, parts, d / "viewer")
     sketches_fn = getattr(mod, "sketches", None)
     if sketches_fn is not None:
         from tools.sketch import export_sketch
