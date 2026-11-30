@@ -1,0 +1,5 @@
+*
+!registry_server/
+registry_server/static/vendor/
+**/__pycache__/
+registry_server/test_*.py
