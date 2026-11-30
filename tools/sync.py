@@ -12,6 +12,9 @@ Usage (standard library only, so CI needs no ``uv sync``):
 ``<model>...`` are the models the commit affects; each gets a new version in the
 registry. Without names (or with ``--changed``) the registry decides: every model whose
 sources differ from its newest version on that branch. The commit must be pushed.
+
+``--history`` instead fills the registry from the repository alone: one version for
+every commit, on every branch, that changes a model (and for every tag).
 """
 from __future__ import annotations
 
@@ -42,20 +45,20 @@ def _origin() -> str | None:
     return url.removesuffix(".git") if url else None
 
 
-def sync(url: str, token: str, event: dict) -> dict:
+def sync(url: str, token: str, event: dict, endpoint: str = "sync") -> dict:
     """POST the event; returns the registry's answer (models, unchanged, url)."""
     req = urllib.request.Request(
-        f"{url}/api/sync", data=json.dumps(event).encode(), method="POST",
+        f"{url}/api/{endpoint}", data=json.dumps(event).encode(), method="POST",
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json",
                  "User-Agent": "agentic-3d-modeling-sync"})
     try:
         with urllib.request.urlopen(req, timeout=300) as resp:
             return json.load(resp)
     except urllib.error.HTTPError as e:
-        raise SystemExit(f"sync of {event['commit'][:10]} failed: HTTP {e.code} "
+        raise SystemExit(f"{endpoint} of {event.get('commit', 'history')[:10]} failed: HTTP {e.code} "
                          f"{e.read().decode(errors='replace')[:500]}") from e
     except (urllib.error.URLError, TimeoutError) as e:
-        raise SystemExit(f"sync of {event['commit'][:10]} failed: cannot reach {url}: {e}") from e
+        raise SystemExit(f"{endpoint} failed: cannot reach {url}: {e}") from e
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -68,6 +71,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--pr", help="pull request number")
     ap.add_argument("--tag", help="release tag, usable as version alias in URLs")
     ap.add_argument("--run-url", help="CI run that tested the commit")
+    ap.add_argument("--history", action="store_true",
+                    help="import every version found in the repository's history instead")
     ap.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT"))
     ap.add_argument("--summary", default=os.environ.get("GITHUB_STEP_SUMMARY"))
     a = ap.parse_args(argv)
@@ -75,6 +80,11 @@ def main(argv: list[str] | None = None) -> None:
     url, token = a.url.rstrip("/"), os.environ.get("REGISTRY_TOKEN", "")
     if not url or not token:
         raise SystemExit("REGISTRY_URL (or --url) and REGISTRY_TOKEN must be set")
+    if a.history:
+        r = sync(url, token, {"repo": a.repo or _origin()}, "import")
+        print(f"[import] {r['commits']} commits, {r['added']} new versions, "
+              f"models: {', '.join(r['models'])}")
+        return
     commit = a.commit or _git("rev-parse", "HEAD")
     if not commit or len(commit) != 40:
         raise SystemExit("--commit must be a full 40-character sha")

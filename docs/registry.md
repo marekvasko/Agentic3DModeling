@@ -89,6 +89,25 @@ STL/STEP, so `tools/build.py` also writes `exports/<model>/viewer/<scene>.json` 
 scene per printable part (as it lies on the bed) and `assembly` when the model has
 `assembly()` (`ref_*` geometry translucent). Viewer data is not part of the zip.
 
+## Importing the history
+
+The registry can fill itself from the repository alone, without CI:
+
+```bash
+REGISTRY_URL=… REGISTRY_TOKEN=… python -m tools.sync --history    # POST /api/import
+```
+
+It fetches every branch and tag and registers a version for every commit that changes a
+model: the first-parent history of `main` (a merged PR counts as its merge commit), then
+the commits other branches have on top of `main`, and for every tag a version of every
+model (as a release build in CI does). Versions that already exist are left alone, so it
+is safe to repeat. As everywhere, nothing is built until it is opened — and commits from
+before a model could be built with `python -m tools.build` will show *Build failed*.
+
+A registry that starts **empty with `REGISTRY_REPO` set** does this by itself at
+start-up (`REGISTRY_IMPORT=0` turns that off). Imported versions carry no PR number or
+CI-run link; those come only with CI's sync events.
+
 ## The sync event
 
 ```bash
@@ -120,7 +139,7 @@ cache). No database; everything is under the `/data` volume:
 
 | Path | What | Lose it and … |
 |---|---|---|
-| `/data/models/<model>/<sha>/meta.json` | the versions: commit, branch, PR, tag, cache key | the version list is gone (sync again: Actions → CI → `models: all`) |
+| `/data/models/<model>/<sha>/meta.json` | the versions: commit, branch, PR, tag, cache key | the version list is gone (import it again: `python -m tools.sync --history`) |
 | `/data/repo.git` | bare git repository, one pinned ref (`refs/snapshots/<sha>`) per synced commit | commits are fetched again when needed |
 | `/data/cache/builds/v1/<key>/` | a build: `files/`, `bundle.zip`, `build.json` (status + log) | versions are rebuilt on next view |
 | `/data/cache/venvs/<hash>/`, `/data/cache/uv/` | one Python environment per `uv.lock`, uv's download cache | recreated by the next build |
@@ -158,6 +177,7 @@ Settings (`.env`, template `.env.example`):
 | `REGISTRY_GIT_TOKEN` | — | read token, for a private repository |
 | `REGISTRY_DEFAULT_BRANCH` | `main` | branch that defines `latest` |
 | `REGISTRY_PREBUILD` | off | `1`: build at sync time instead of on first view |
+| `REGISTRY_IMPORT` | `1` | `0`: do not import the history when starting empty |
 | `REGISTRY_BUILD_WORKERS` / `REGISTRY_BUILD_TIMEOUT` | `1` / `1800` s | parallel builds / limit per build step |
 
 Deployment is described step by step in the README (*Host your own registry*). Two

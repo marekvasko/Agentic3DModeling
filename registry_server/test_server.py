@@ -91,6 +91,11 @@ class FakeBuilder:
         return "exported"
 
 
+@pytest.fixture(autouse=True)
+def no_import_at_startup(monkeypatch):
+    monkeypatch.setenv("REGISTRY_IMPORT", "0")
+
+
 @pytest.fixture
 def up(tmp_path):
     return Upstream(tmp_path / "upstream")
@@ -391,6 +396,50 @@ def test_versions_uploaded_to_the_old_registry_are_built_from_source(data, up, b
     rec = client.get("/api/models/demo/versions/latest").json()
     assert rec["repo"] == "https://github.com/me/repo" and rec["synced_at"].startswith("2026-11-30")
     assert stl(client, "latest").content == b"demo v1"     # fetched from the tracked repo
+
+
+def test_import_registers_every_version_in_the_history(client, up, builder, data):
+    a = up.first
+    b = up.commit("demo: v2", {"models/demo/model.py": "demo v2"}, date="2026-02-01T10:00:00Z")
+    up.commit("docs only", {"README.md": "x"}, date="2026-02-02T10:00:00Z")
+    up.git("tag", "v1.0.0")
+    tagged = up.git("rev-parse", "HEAD")
+    up.git("checkout", "-q", "-b", "model/other-change")
+    c = up.commit("other: v2", {"models/other/model.py": "other v2"}, date="2026-03-01T10:00:00Z")
+    up.git("checkout", "-q", "main")
+    sync(client, up, b, models=["demo"], pr=3)      # known already: left as it is
+
+    r = client.post("/api/import", json={}, headers=AUTH)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"commits": 3, "added": 5, "models": ["demo", "other"]}
+    assert builder.calls == []
+    demo = client.get("/api/models/demo").json()
+    assert [(v["commit"], v["ref"], v["tag"]) for v in demo["versions"]] == [
+        (tagged, None, "v1.0.0"), (b, "main", None), (a, "main", None)]
+    assert demo["latest"] == b and demo["versions"][1]["pr"] == 3
+    assert demo["versions"][2]["message"] == "first"
+    other = client.get("/api/models/other").json()
+    assert [(v["commit"], v["ref"]) for v in other["versions"]] == [
+        (c, "model/other-change"), (tagged, None), (a, "main")]
+    assert other["latest"] == a
+    assert stl(client, a).content == b"demo v1" and stl(client, "v1.0.0").content == b"demo v2"
+    assert len(builder.calls) == 2
+
+    assert client.post("/api/import", json={}, headers=AUTH).json()["added"] == 0
+    assert client.post("/api/import", json={}).status_code == 401
+    assert client.post("/api/import", json={"repo": "https://x.example/o/r"},
+                       headers=AUTH).status_code == 409
+
+
+def test_new_registry_imports_its_repository_at_startup(data, up, builder):
+    c = TestClient(create_app(data, token=TOKEN, repo_url=str(up.path), builder=builder,
+                              auto_import=True))
+    for _ in range(100):
+        if len(c.get("/api/models").json()["models"]) == 2:
+            break
+        time.sleep(0.05)
+    assert [m["name"] for m in c.get("/api/models").json()["models"]] == ["demo", "other"]
+    assert stl(c, "latest").content == b"demo v1"
 
 
 def test_prebuild_builds_at_sync(data, up, builder):

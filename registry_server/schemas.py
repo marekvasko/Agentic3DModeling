@@ -76,6 +76,19 @@ class SyncResult(BaseModel):
     url: str = Field(description="path of the page showing the result")
 
 
+class ImportRequest(BaseModel):
+    """Register every version the repository's history holds."""
+    model_config = ConfigDict(extra="forbid")
+
+    repo: Text | None = Field(None, description="clone URL; default: the tracked repository")
+
+
+class ImportResult(BaseModel):
+    commits: int = Field(description="commits that change a model, over all branches")
+    added: int = Field(description="versions that were not in the registry before")
+    models: list[str] = Field(description="models that have versions now")
+
+
 class VersionRecord(BaseModel):
     """What the registry stores for a version (``meta.json``): where to get the sources."""
     model_config = ConfigDict(extra="ignore")

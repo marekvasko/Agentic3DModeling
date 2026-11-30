@@ -101,8 +101,10 @@ gh variable set REGISTRY_URL --body "https://<your registry URL>"
 grep '^REGISTRY_TOKEN=' .env | cut -d= -f2 | gh secret set REGISTRY_TOKEN
 ```
 
-**3. Fill it.** Actions → CI → *Run workflow* → `models: all`. From then on every PR and
-every push to `main` that changes a model gives that model a new version.
+**3. Fill it.** With `REGISTRY_REPO` set, a new registry imports every model version
+from the repository's git history when it starts (or on demand:
+`python -m tools.sync --history`). From then on every PR and every push to `main` that
+changes a model gives that model a new version.
 
 To try it without CI: `REGISTRY_URL=… REGISTRY_TOKEN=… python -m tools.sync example_bracket`
 (the current commit must be pushed).
@@ -111,7 +113,7 @@ Good to know: downloads are public for anyone who has the URL; the token lets it
 make the registry build (= run) code from your repository, so treat it like CI access.
 The machine needs outbound internet (git host, PyPI) and about 2 GB of disk for the
 build toolchain. All data lives in the Docker volume `models-3d-registry_registry-data`;
-only the version list in it is not reproducible from git. Update with `git pull` and the
+all of it can be recreated from git. Update with `git pull` and the
 same `docker compose … up -d --build` command you started it with. API, URL scheme and
 internals: [docs/registry.md](docs/registry.md).
 

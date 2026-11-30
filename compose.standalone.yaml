@@ -15,6 +15,7 @@ services:
       REGISTRY_REPO: ${REGISTRY_REPO:-}
       REGISTRY_GIT_TOKEN: ${REGISTRY_GIT_TOKEN:-}
       REGISTRY_PREBUILD: ${REGISTRY_PREBUILD:-}
+      REGISTRY_IMPORT: ${REGISTRY_IMPORT:-1}
     volumes:
       - registry-data:/data
     restart: unless-stopped

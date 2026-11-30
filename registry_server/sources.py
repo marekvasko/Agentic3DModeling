@@ -122,6 +122,50 @@ class Repo:
             # a ref of its own, so no gc ever drops a snapshot whose branch is gone
             self._git("update-ref", f"refs/snapshots/{commit}", commit)
 
+    def fetch_all(self, url: str | None = None) -> None:
+        """Fetch the whole repository: every branch (as ``origin/<name>``) and every tag."""
+        with self._lock:
+            url = url or self.url()
+            if not url:
+                raise GitError("no repository yet: set REGISTRY_REPO or sync once")
+            if not (self.path / "HEAD").is_file():
+                self.path.mkdir(parents=True, exist_ok=True)
+                self._git("init", "--bare", "--quiet")
+                self._git("remote", "add", "origin", url)
+            self._git(*self._auth, "fetch", "--quiet", "--force", "--tags", "origin",
+                      "+refs/heads/*:refs/remotes/origin/*")
+
+    def branches(self) -> list[str]:
+        out = self._git("for-each-ref", "--format=%(refname)", "refs/remotes/origin/")
+        return [r.removeprefix("refs/remotes/origin/") for r in out.splitlines()]
+
+    def tags(self) -> dict[str, str]:
+        """``{tag name: commit sha}``."""
+        out = self._git("for-each-ref", "--format=%(refname:short) %(objecttype) %(objectname) "
+                                        "%(*objectname)", "refs/tags/")
+        tags = {}
+        for line in out.splitlines():
+            name, kind, sha, *peeled = line.split()
+            if kind == "commit" or peeled:      # lightweight / annotated tag of a commit
+                tags[name] = peeled[0] if peeled else sha
+        return tags
+
+    def history(self, revs: str) -> list[tuple[str, datetime, str, set[str]]]:
+        """Commits of ``revs`` (a ref or ``a..b``) that touch ``models/``, oldest first:
+        (sha, commit date, subject, names of the model directories they change).
+
+        Follows first parents only, so a merged branch counts as the one merge commit.
+        """
+        out = self._git("log", "--first-parent", "-m", "--reverse", "--name-only",
+                        "--format=%x01%H%x00%cI%x00%s", revs, "--", "models/")
+        commits = []
+        for block in out.split("\x01")[1:]:
+            head, *paths = block.strip("\n").split("\n")
+            sha, date, subject = head.split("\x00", 2)
+            touched = {p.split("/")[1] for p in paths if p.count("/") >= 2}
+            commits.append((sha, datetime.fromisoformat(date), subject[:300], touched))
+        return commits
+
     def commit_info(self, commit: str) -> tuple[str, datetime]:
         """(subject, commit date)."""
         date, _, subject = self._git("show", "-s", "--format=%cI%n%s", commit).partition("\n")

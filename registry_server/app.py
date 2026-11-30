@@ -13,6 +13,7 @@ downloads from it, and are kept in a file-system cache from then on.
 HTTP API (JSON); reads are public, writes need ``Authorization: Bearer $REGISTRY_TOKEN``:
 
     POST   /api/sync                                  the deploy event (see SyncRequest)
+    POST   /api/import                                every version in the git history
     GET    /api/models[?commit=<sha>]                 models with their newest version
     GET    /api/models/<model>                        all versions, newest first
     GET    /api/models/<model>/versions/<ver>         one version; starts its build
@@ -48,6 +49,8 @@ from registry_server.schemas import (
     DeleteResult,
     Error,
     Health,
+    ImportRequest,
+    ImportResult,
     ModelEntry,
     ModelList,
     ModelName,
@@ -84,7 +87,8 @@ bearer = HTTPBearer(auto_error=False, description="the registry token")
 
 def create_app(data_dir: Path | None = None, token: str | None = None,
                default_branch: str | None = None, repo_url: str | None = None,
-               builder: Builder | None = None, prebuild: bool | None = None) -> FastAPI:
+               builder: Builder | None = None, prebuild: bool | None = None,
+               auto_import: bool | None = None) -> FastAPI:
     env = os.environ.get
     data = Path(data_dir or env("REGISTRY_DATA", "/data"))
     token = token if token is not None else env("REGISTRY_TOKEN", "")
@@ -92,6 +96,8 @@ def create_app(data_dir: Path | None = None, token: str | None = None,
     # The one repository this registry tracks. Unset: the first sync decides.
     repo_url = repo_url or env("REGISTRY_REPO", "")
     prebuild = prebuild if prebuild is not None else env("REGISTRY_PREBUILD", "") == "1"
+    if auto_import is None:
+        auto_import = env("REGISTRY_IMPORT", "1") != "0"
     models_dir, cache = data / "models", data / "cache"
     models_dir.mkdir(parents=True, exist_ok=True)
     for stale in models_dir.glob("*/.*-*"):      # leftovers of the upload-based registry
@@ -176,6 +182,32 @@ def create_app(data_dir: Path | None = None, token: str | None = None,
             raise HTTPException(500, f"the build of {rec.model}@{rec.commit[:10]} failed; "
                                      f"see /m/{rec.model}/{rec.commit} for the log")
         return builds.dir(rec)
+
+    def register(name: str, commit: str, *, tree: str, message: str, committed_at: datetime,
+                 repo: str | None, ref: str | None, pr: int | None = None,
+                 tag: str | None = None, run_url: str | None = None) -> VersionRecord:
+        """Write (or replace) the record of a version."""
+        mdir = models_dir / name
+        with locks.setdefault(name, threading.Lock()):
+            previous = read_meta(mdir / commit / "meta.json")
+            rec = VersionRecord(
+                model=name, commit=commit, repo=repo, ref=ref, pr=pr,
+                # A re-run of a branch build must not drop the release tag of the commit.
+                tag=tag or (previous.tag if previous else None),
+                message=message, committed_at=committed_at, run_url=run_url,
+                synced_at=datetime.now(timezone.utc), tree=tree,
+                build_key=builds.repo.build_key(commit, name))
+            # A tag names exactly one version: a moved tag leaves its old commit.
+            if rec.tag:
+                for other in records(name):
+                    if other.tag == rec.tag and other.commit != commit:
+                        (mdir / other.commit / "meta.json").write_text(
+                            other.model_copy(update={"tag": None}).model_dump_json(indent=1))
+            (mdir / commit).mkdir(parents=True, exist_ok=True)
+            tmp = mdir / commit / ".meta.json.tmp"
+            tmp.write_text(rec.model_dump_json(indent=1))
+            tmp.replace(mdir / commit / "meta.json")
+        return rec
 
     def require_token(
         cred: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
@@ -289,32 +321,80 @@ def create_app(data_dir: Path | None = None, token: str | None = None,
                     affected.append(name)
 
         for name in affected:
-            mdir = models_dir / name
-            with locks.setdefault(name, threading.Lock()):
-                previous = read_meta(mdir / req.commit / "meta.json")
-                rec = VersionRecord(
-                    model=name, commit=req.commit, repo=req.repo, ref=req.branch, pr=req.pr,
-                    # A re-run of a branch build must not drop the release tag of the commit.
-                    tag=req.tag or (previous.tag if previous else None),
-                    message=message, committed_at=committed_at, run_url=req.run_url,
-                    synced_at=datetime.now(timezone.utc), tree=trees[name],
-                    build_key=repo.build_key(req.commit, name))
-                # A tag names exactly one version: a moved tag leaves its old commit.
-                if rec.tag:
-                    for other in records(name):
-                        if other.tag == rec.tag and other.commit != req.commit:
-                            (mdir / other.commit / "meta.json").write_text(
-                                other.model_copy(update={"tag": None}).model_dump_json(indent=1))
-                (mdir / req.commit).mkdir(parents=True, exist_ok=True)
-                tmp = mdir / req.commit / ".meta.json.tmp"
-                tmp.write_text(rec.model_dump_json(indent=1))
-                tmp.replace(mdir / req.commit / "meta.json")
+            rec = register(name, req.commit, repo=req.repo, ref=req.branch, pr=req.pr,
+                           tag=req.tag, run_url=req.run_url, message=message,
+                           committed_at=committed_at, tree=trees[name])
             builds.forget_failure(rec)      # CI asked again: give a failed build another go
             if prebuild:
                 builds.ensure(rec)
         url = f"/m/{affected[0]}/{req.commit}" if len(affected) == 1 else f"/?commit={req.commit}"
         return SyncResult(commit=req.commit, models=affected, url=url if affected else "/",
                           unchanged=sorted(set(trees) - set(affected)))
+
+    def import_history(url: str | None = None) -> ImportResult:
+        """Register a version for every commit, on any branch, that changes a model."""
+        repo.fetch_all(url)
+        url = url or repo.url()
+        branches = repo.branches()
+        if default_branch not in branches:
+            raise GitError(f"the repository has no branch {default_branch!r}")
+        commits = added = 0
+        # the default branch first: a commit that is on it belongs to it
+        ranges = [(default_branch, f"origin/{default_branch}")] + [
+            (b, f"origin/{default_branch}..origin/{b}")
+            for b in branches if b not in (default_branch, "HEAD")]
+        for branch, revs in ranges:
+            for sha, date, subject, touched in repo.history(revs):
+                commits += 1
+                trees = repo.models(sha)
+                for name in sorted(touched & set(trees)):
+                    if read_meta(models_dir / name / sha / "meta.json") is None:
+                        register(name, sha, repo=url, ref=branch, message=subject,
+                                 committed_at=date, tree=trees[name])
+                        added += 1
+        # a release tag names a version of every model, as a release build in CI does
+        for tag, sha in repo.tags().items():
+            trees = repo.models(sha)
+            message, date = repo.commit_info(sha)
+            for name in trees:
+                old = read_meta(models_dir / name / sha / "meta.json")
+                if old is None or old.tag != tag:
+                    added += old is None
+                    register(name, sha, repo=url, ref=old.ref if old else None,
+                             pr=old.pr if old else None, run_url=old.run_url if old else None,
+                             tag=tag, message=message, committed_at=date, tree=trees[name])
+        return ImportResult(commits=commits, added=added, models=sorted(
+            d.name for d in models_dir.iterdir() if records(d.name)))
+
+    @app.post("/api/import", tags=["sync"], dependencies=[Depends(require_token)],
+              responses={**WRITE_ERRORS, 409: {"model": Error}})
+    def import_all(req: ImportRequest) -> ImportResult:
+        """Fill the registry from the repository alone: one version for every commit, on
+        every branch, that changes a model, and one of every model for every tag.
+
+        Versions that exist are kept as they are. Nothing is built (see `/api/sync`).
+        """
+        tracked = repo.url()
+        if tracked and req.repo and not same_repo(tracked, req.repo):
+            raise HTTPException(409, f"this registry tracks {tracked}")
+        if not tracked and not (req.repo or "").startswith("https://"):
+            raise HTTPException(422, "repo must be an https:// clone URL")
+        try:
+            return import_history(req.repo)
+        except GitError as e:
+            raise HTTPException(422, f"cannot import {req.repo or tracked}: {e}") from e
+
+    if auto_import and repo_url and not any(models_dir.iterdir()):
+        # A new registry that knows its repository fills itself from the history.
+        def first_import() -> None:
+            try:
+                r = import_history()
+                print(f"[registry] imported {r.added} versions of {len(r.models)} models "
+                      f"from {repo_url}", flush=True)
+            except Exception as e:  # noqa: BLE001 - the registry still serves without it
+                print(f"[registry] could not import {repo_url}: {e} "
+                      "(retry: POST /api/import)", flush=True)
+        threading.Thread(target=first_import, name="import", daemon=True).start()
 
     @app.delete("/api/models/{model}/versions/{commit}", tags=["sync"],
                 dependencies=[Depends(require_token)], responses={**WRITE_ERRORS, **NOT_FOUND})

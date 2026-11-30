@@ -168,6 +168,7 @@ uv run python -m tools.render <name>      # renders -> renders/<name>/
 uv run python -m tools.build [<name>...]  # STL+STEP+sketches(DXF/SVG/PNG)+manifest -> exports/<name>/
 uv run python -m tools.sketch show <f.dxf|f.svg>  # import a reference drawing, render PNG
 python -m tools.sync [<name>...]          # tell the registry to snapshot HEAD (REGISTRY_URL, REGISTRY_TOKEN)
+python -m tools.sync --history            # import every version from the git history into the registry
 uv run ruff check .
 ```
 
