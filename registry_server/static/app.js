@@ -94,6 +94,8 @@ async function showIndex() {
 }
 
 // ---- model page ----------------------------------------------------------------
+let setDrawer = () => {};
+
 async function showModel(model, ver) {
   const [list, v] = await Promise.all([api(`/api/models/${model}`), api(`/api/models/${model}/versions/${ver || "latest"}`)]);
   const isLatest = v.commit === list.latest;
@@ -118,7 +120,7 @@ async function showModel(model, ver) {
     picker.setAttribute("aria-expanded", open);
   };
   document.onclick = (e) => { if (!menu.contains(e.target)) toggleMenu(false); };
-  document.onkeydown = (e) => { if (e.key === "Escape") toggleMenu(false); };
+  document.onkeydown = (e) => { if (e.key === "Escape") { toggleMenu(false); setDrawer(false); } };
   const link = (href, ic, label, title) => h("a", { class: "barlink", href, title }, icon(ic), label);
   setBar(
     [h("span", { class: "sep" }, "/"), h("a", { class: "model", href: `/m/${model}` }, icon("box"), model),
@@ -147,25 +149,34 @@ async function showModel(model, ver) {
   const showScene = (name) => {
     for (const b of tabs.children) b.setAttribute("aria-selected", b.dataset.scene === name);
     history.replaceState(null, "", `#${name}`);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    setDrawer(false);
     renderScene(viewerBox, fileUrl(v, `viewer/${name}.json`));
   };
   tabs.append(...v.scenes.map((s) => h("button", { role: "tab", "data-scene": s, onclick: () => showScene(s) }, s)));
 
-  // Everything below the viewer sits behind a bar that stays visible at the bottom of
-  // the window (the viewer leaves room for it), so it is always one click away.
+  // The page itself never scrolls: the viewer fills the window, and everything else
+  // lives in a drawer that slides up over it from a bar at the bottom edge and scrolls
+  // inside.
   const count = [parts.length && plural(parts.length, "part"), sketches.length && plural(sketches.length, "sketch", "sketches"),
                  renders.length && plural(renders.length, "render")].filter(Boolean).join(" · ");
-  const more = h("section", { class: "more", hidden: v.scenes.length > 0 });
-  const moreBar = h("button", { class: "morebar", "aria-expanded": String(!more.hidden), onclick: () => {
-      more.hidden = !more.hidden;
-      moreBar.setAttribute("aria-expanded", String(!more.hidden));
-      (more.hidden ? document.documentElement : moreBar).scrollIntoView({ behavior: "smooth", block: "start" });
-    } }, icon("list"), h("strong", {}, "Parts, downloads & renders"), h("span", { class: "muted" }, count), icon("chevron"));
+  const more = h("div", { class: "drawer-body" });
+  const moreBar = h("button", { class: "morebar", onclick: () => setDrawer(!drawer.classList.contains("open")) },
+    icon("list"), h("strong", {}, "Parts, downloads & renders"), h("span", { class: "muted" }, count), icon("chevron"));
+  const drawer = h("section", { class: "drawer", "aria-label": "Parts, downloads and renders" }, moreBar, more);
+  const scrim = h("div", { class: "scrim", onclick: () => setDrawer(false) });
+  setDrawer = (open) => {
+    drawer.classList.toggle("open", open);
+    scrim.classList.toggle("open", open);
+    moreBar.setAttribute("aria-expanded", String(open));
+    more.inert = !open;
+    if (open) more.scrollTop = 0;
+  };
+  document.body.classList.add("fixed");
 
   show(
     v.scenes.length ? h("div", { class: "viewer-frame" }, tabs, viewerBox) : h("p", { class: "muted" }, "This version has no 3D viewer data."),
-    moreBar, more);
+    scrim, drawer);
+  setDrawer(!v.scenes.length);
   more.append(...clean([
     parts.length && [
       h("h2", {}, "Printable parts"),
@@ -243,7 +254,7 @@ async function renderScene(box, url) {
 // the text column to the full window width, the canvas takes that width and most of
 // the window height, and the tree / tools float over the canvas ("glass" mode).
 const FRAME_MARGIN = 16;   // px left/right of the frame
-const BOTTOM_RESERVE = 72; // px kept free below the frame for the "Parts, downloads" bar
+const BOTTOM_RESERVE = 64; // px kept free below the frame for the closed drawer's bar
 const MIN_HEIGHT = 300;
 const VIEWER_CHROME = 18;  // px the viewer adds around its canvas (margins + borders)
 function viewerSize(box) {
@@ -305,6 +316,8 @@ async function route() {
   sceneToken++;
   disposeViewer();
   window.onresize = document.onclick = document.onkeydown = null;
+  document.body.classList.remove("fixed");
+  setDrawer = () => {};
   const m = location.pathname.match(/^\/m\/([a-z0-9_]+)(?:\/([^/]+))?\/?$/);
   try {
     await (m ? showModel(m[1], m[2]) : showIndex());

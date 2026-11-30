@@ -127,17 +127,38 @@ details { margin-top: 24px; }
 details summary { cursor: pointer; color: var(--muted); }
 details pre { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; overflow-x: auto; font-size: 13px; }
 
-/* Bar under the viewer that opens the tables / renders. */
-.morebar {
-  display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 12px; padding: 11px 14px;
-  font: inherit; color: var(--text); text-align: left; cursor: pointer; scroll-margin-top: 64px;
-  background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+/* Model page: fixed to the window, no page scroll. The drawer is anchored to the
+   bottom edge; closed, only its bar shows; open, it slides up over the viewer and its
+   body scrolls. */
+body.fixed { height: 100dvh; overflow: hidden; }
+body.fixed main { padding-bottom: 0; }
+.drawer {
+  --bar: 52px;
+  position: fixed; z-index: 1500; bottom: 0; left: 50%; width: min(1280px, calc(100vw - 32px));
+  height: min(80dvh, calc(100dvh - 76px)); display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0;
+  box-shadow: 0 -8px 28px rgba(0, 0, 0, .18);
+  transform: translate(-50%, calc(100% - var(--bar))); transition: transform .22s ease;
 }
-.morebar:hover { border-color: var(--accent); }
+.drawer.open { transform: translate(-50%, 0); }
+.morebar {
+  flex: none; display: flex; align-items: center; gap: 10px; width: 100%; height: var(--bar); padding: 0 16px;
+  font: inherit; color: var(--text); text-align: left; cursor: pointer; background: none; border: 0;
+  border-radius: 12px 12px 0 0;
+}
+.morebar:hover { background: var(--chip); }
 .morebar .muted { flex: 1; }
-.morebar .icon:last-child { transition: transform .15s; }
-.morebar[aria-expanded="true"] .icon:last-child { transform: rotate(180deg); }
-.more h2:first-child { margin-top: 20px; }
+.morebar .icon:last-child { transition: transform .2s; transform: rotate(180deg); }
+.drawer.open .morebar .icon:last-child { transform: none; }
+.drawer.open .morebar { border-bottom: 1px solid var(--line); }
+.drawer-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 24px; }
+.drawer-body h2:first-child { margin-top: 20px; }
+.scrim {
+  position: fixed; inset: 0; z-index: 1400; background: rgba(0, 0, 0, .35);
+  opacity: 0; pointer-events: none; transition: opacity .22s;
+}
+.scrim.open { opacity: 1; pointer-events: auto; }
+@media (prefers-reduced-motion: reduce) { .drawer, .scrim { transition: none; } }
 [hidden] { display: none !important; }
 @media (max-width: 600px) {
   .top .brand { display: none; }
