@@ -2,7 +2,7 @@
 FROM python:3.12-slim
 
 # three-cad-viewer (MIT): the web viewer bundle, vendored at build time so the
-# registry serves everything itself (no CDN at runtime).
+# registry pages need no CDN at runtime (only the /api/docs Swagger page loads one).
 ARG THREE_CAD_VIEWER=5.2.1
 ADD https://cdn.jsdelivr.net/npm/three-cad-viewer@${THREE_CAD_VIEWER}/dist/three-cad-viewer.esm.min.js \
     https://cdn.jsdelivr.net/npm/three-cad-viewer@${THREE_CAD_VIEWER}/dist/three-cad-viewer.css \

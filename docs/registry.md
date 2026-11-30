@@ -19,10 +19,10 @@ A version can be addressed as:
 
 | `<ver>` | Meaning |
 |---|---|
-| `0123abc…` (full sha) | exactly that build; immutable, cached forever |
+| `0123abc…` (full sha) | the build of that commit (a CI re-run replaces it; clients revalidate by ETag) |
 | `0123abc` (≥ 7 chars) | unique sha prefix |
-| `v0.3.0` | the build published for that release tag |
-| `latest` | newest build from `main`; newest build of anything if `main` has none |
+| `v0.3.0` | the build published for that release tag (a moved tag moves; tag builds do not count as `main`) |
+| `latest` | build of the newest `main` commit (by commit date); newest commit of anything if `main` has none |
 
 PR versions are tagged with the PR's **head** commit (the build itself is GitHub's merge
 of that head into the base, as for the CI tests).

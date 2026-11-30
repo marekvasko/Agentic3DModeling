@@ -39,6 +39,8 @@ def scene(objs: dict, first_color: int = 0) -> dict:
 
 def export_viewer(mod, parts: dict, out: Path) -> dict[str, str]:
     """Write the viewer scenes of one model; returns ``{scene name: relative path}``."""
+    if ASSEMBLY in parts:
+        raise ValueError(f"a part cannot be named {ASSEMBLY!r}: that scene name is reserved")
     out.mkdir(parents=True, exist_ok=True)
     scenes: dict[str, dict] = {}
     assembly_fn = getattr(mod, "assembly", None)

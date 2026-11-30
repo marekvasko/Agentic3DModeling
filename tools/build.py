@@ -38,7 +38,7 @@ def export_model(name: str, out: Path) -> dict:
             "volume_cm3": round(shape.volume / 1000, 2),
         }
         print(f"  {name}/{part}: bbox {manifest[part]['bbox_mm']} mm, {manifest[part]['volume_cm3']} cm3")
-    if parts:
+    if parts or hasattr(mod, "assembly"):   # sketch-only models may still have an assembly
         from tools.viewer import export_viewer
 
         export_viewer(mod, parts, d / "viewer")

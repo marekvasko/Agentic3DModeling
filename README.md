@@ -25,7 +25,7 @@ uv run python -m tools.build          # -> exports/<model>/*.stl|*.step, renders
 Browse and download everything CI has built at the **model registry**:
 <https://models-3d-registry.spis-ai.com> — 3D view, STL / STEP / DXF / SVG per part, a
 zip per version, and a version switcher (one version per model per commit).
-`…/files/<model>/latest/<part>.stl` always points at the newest build from `main`.
+`…/files/<model>/latest/<part>.stl` always points at the build of the newest `main` commit.
 
 [![Model page: 3D viewer with scene tabs](docs/registry-viewer.png)](https://models-3d-registry.spis-ai.com)
 
@@ -102,7 +102,8 @@ To try it without CI: `uv run python -m tools.build example_bracket`, then
 
 Good to know: downloads are public for anyone who has the URL, uploads need the token;
 all data lives in the Docker volume `models-3d-registry_registry-data` (back it up);
-update with `git pull && docker compose up -d --build`. API, URL scheme and internals:
+update with `git pull` and the same `docker compose … up -d --build` command you started it
+with. API, URL scheme and internals:
 [docs/registry.md](docs/registry.md).
 
 ## Requesting a model

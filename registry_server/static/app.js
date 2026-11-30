@@ -55,7 +55,10 @@ const h = (tag, attrs = {}, ...kids) => {
 };
 const api = async (path) => {
   const r = await fetch(path);
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`);
+  if (!r.ok) {
+    const detail = (await r.json().catch(() => ({}))).detail;   // string, or a list for 422
+    throw new Error(typeof detail === "string" ? detail : `HTTP ${r.status}`);
+  }
   return r.json();
 };
 const short = (sha) => sha.slice(0, 10);
@@ -72,9 +75,10 @@ const refChips = (v, isLatest) => [
 const plural = (n, word, many = word + "s") => `${n} ${n === 1 ? word : many}`;
 
 // ---- index -------------------------------------------------------------------
-async function showIndex() {
+async function showIndex(token) {
   const commit = new URLSearchParams(location.search).get("commit");
   const { models } = await api("/api/models" + (commit ? `?commit=${encodeURIComponent(commit)}` : ""));
+  if (stale(token)) return;
   setBar();
   document.title = "3D model registry";
   show(
@@ -111,8 +115,9 @@ const copyButton = (label, text, title) => {
 };
 let setDrawer = () => {};
 
-async function showModel(model, ver) {
+async function showModel(token, model, ver) {
   const [list, v] = await Promise.all([api(`/api/models/${model}`), api(`/api/models/${model}/versions/${ver || "latest"}`)]);
+  if (stale(token)) return;
   const isLatest = v.commit === list.latest;
   document.title = `${model} @ ${short(v.commit)} — 3D model registry`;
 
@@ -227,7 +232,7 @@ async function showModel(model, ver) {
           h("td", { class: "actions" }, has.has(p.stl) && [
             // PrusaSlicer's prusaslicer:// handler only downloads from printables.com and
             // thingiverse.com, so for it we hand over a shell command instead of a link.
-            copyButton("PrusaSlicer", `curl -fLo ${model}-${name}.stl '${abs(p.stl)}' && prusa-slicer ${model}-${name}.stl`,
+            copyButton("PrusaSlicer", `curl -fLo '${model}-${name}.stl' '${abs(p.stl)}' && prusa-slicer '${model}-${name}.stl'`,
               "Copies this command (download the part, open it in PrusaSlicer):"),
             SLICER_LINKS.map(([label, scheme]) => h("a", { class: "btn", title: `Open in ${label} (must be installed)`,
               href: `${scheme}://open?file=${encodeURIComponent(abs(p.stl))}` }, label))])))))],
@@ -270,7 +275,8 @@ async function showModel(model, ver) {
     for (const tr of table.querySelectorAll("tr")) [...tr.children].forEach((td, i) => td.setAttribute("data-label", titles[i]));
   }
   if (v.scenes.length) {
-    const wanted = decodeURIComponent(location.hash.slice(1));
+    let wanted = "";
+    try { wanted = decodeURIComponent(location.hash.slice(1)); } catch { /* malformed hash */ }
     showScene(v.scenes.includes(wanted) ? wanted : v.scenes[0]);
   }
 }
@@ -355,7 +361,10 @@ function draw(box, tcv) {
 }
 
 // ---- router --------------------------------------------------------------------
+let routeToken = 0;   // a slow page load must not paint over a newer navigation
+const stale = (token) => token !== routeToken;
 async function route() {
+  const token = ++routeToken;
   sceneToken++;
   disposeViewer();
   window.onresize = document.onclick = document.onkeydown = null;
@@ -363,8 +372,10 @@ async function route() {
   setDrawer = () => {};
   const m = location.pathname.match(/^\/m\/([a-z0-9_]+)(?:\/([^/]+))?\/?$/);
   try {
-    await (m ? showModel(m[1], m[2]) : showIndex());
+    await (m ? showModel(token, m[1], m[2]) : showIndex(token));
   } catch (e) {
+    if (stale(token)) return;
+    setBar();
     show(h("h1", {}, "Not found"), h("p", { class: "muted" }, e.message),
       h("p", {}, h("a", { href: "/" }, "All models")));
   }

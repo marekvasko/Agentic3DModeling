@@ -61,6 +61,8 @@ def publish(url: str, token: str, model: str, commit: str, payload: bytes, meta:
     except urllib.error.HTTPError as e:
         raise SystemExit(f"publish {model}@{commit[:10]} failed: HTTP {e.code} "
                          f"{e.read().decode(errors='replace')[:300]}") from e
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise SystemExit(f"publish {model}@{commit[:10]} failed: cannot reach {url}: {e}") from e
 
 
 def main() -> None:
@@ -87,9 +89,10 @@ def main() -> None:
     if not commit or len(commit) != 40:
         raise SystemExit("--commit must be a full 40-character sha")
     meta = {
-        "ref": a.ref or _git("rev-parse", "--abbrev-ref", "HEAD"),
+        # --ref "" means "no branch" (tag builds); only fall back to git when not given
+        "ref": a.ref if a.ref is not None else _git("rev-parse", "--abbrev-ref", "HEAD"),
         "pr": a.pr, "tag": a.tag, "repo": a.repo, "run_url": a.run_url,
-        "message": a.message or _git("log", "-1", "--format=%s", commit),
+        "message": (a.message or _git("log", "-1", "--format=%s", commit) or "")[:300],
         "committed_at": _git("log", "-1", "--format=%cI", commit),
     }
     models = a.models or sorted(p.name for p in a.exports.iterdir() if p.is_dir())

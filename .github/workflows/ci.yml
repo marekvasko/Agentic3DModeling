@@ -128,7 +128,9 @@ jobs:
           REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
           MODELS: ${{ needs.build.outputs.models }}
           COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-          REF: ${{ github.head_ref || (github.ref_type == 'branch' && github.ref_name) || 'main' }}
+          # branch the commit was built from; empty for a tag build, which is not
+          # necessarily on main and must not become "latest"
+          REF: ${{ github.head_ref || (github.ref_type == 'branch' && github.ref_name) || '' }}
           PR: ${{ github.event.pull_request.number }}
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

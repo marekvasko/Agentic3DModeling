@@ -47,10 +47,13 @@ class PublishInfo(BaseModel):
 
     ref: Text | None = Field(None, description="branch the commit was built from")
     pr: int | None = Field(None, ge=1, description="pull request number")
-    tag: Text | None = Field(None, description="release tag; usable as version alias")
+    tag: Text | None = Field(None, pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.+-]*$",
+                             description="release tag; usable as version alias")
     message: Text | None = Field(None, description="commit subject")
-    repo: Text | None = Field(None, description="GitHub `owner/name`")
-    run_url: Text | None = Field(None, description="CI run that built it")
+    repo: Text | None = Field(None, pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+                              description="GitHub `owner/name`")
+    run_url: Text | None = Field(None, pattern=r"^https://[^\s\"'<>]+$",
+                                 description="CI run that built it (https only)")
     committed_at: datetime | None = None
 
 
