@@ -17,7 +17,7 @@ sources below. Dimensioned drawings generated from the model are in `docs/`.
 | `gy_bme280` — purple "BME/BMP280" 4-pin breakout | silk "BME/BMP280", VIN GND SCL SDA (photo 03) | **no drawing exists**; scaled from the user's close-up `09_bme280_closeup_on_breadboard.jpg` against the 2.54 mm breadboard pitch: 10.5 × 13.0, hole and sensor side by side 2.7 mm from the far edge; sensor can from the [Bosch datasheet](https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bme280-ds002.pdf) | ± 0.3 mm (photo scaling; consistent with seller listings of ≈ 13 × 10.5) |
 | `lipo_104050` — GEB 104050, 3.7 V 2500 mAh | print on the cell (photo 07); cutting mat shows ≈ 40 × 52 mm | [GEB datasheet](https://www.laskakit.cz/user/related_files/geb_104050_3-7v_2500mah_-_datasheet.pdf): pack ≤ 10.0 × 40.5 × 52.5, ≤ 10.8 thick after cycle life | datasheet maxima |
 | `perfboard_40x60` — 4 × 6 cm double-sided perfboard | user: "some sort of prototyping board" (not in the photos) | [Adafruit 4785](https://www.adafruit.com/product/4785): 14 × 20 holes, 4 × Ø2 holes | grid count: vendor. Grid assumed centred (3.49 / 5.87 mm margins); clones vary ± 0.3 |
-| `fpc_antenna` — Seeed FPC antenna "V1.2" on the XIAO's U.FL | photos 01, 08 | scaled from the user's photo with a ruler (08): 42 × 20 mm, coax soldered ≈ 4 mm off-centre | ± 1 mm; feed blob height (2.0) and pigtail length (100) estimated |
+| `fpc_antenna` — Seeed FPC antenna "V1.2" on the XIAO's U.FL | photos 01, 08 | scaled from the user's photo with a ruler (08): 42 × 20 mm, coax soldered ≈ 4 mm off-centre | ± 1 mm; pigtail 70 mm (user measured); feed blob height (2.0) estimated |
 | `jst_ph_s2b` — JST PH 2-pin side-entry board header (S2B-PH-K-S) | user: the battery lead ends in a JST-PH 2.0 mm plug and needs its mate on the board (#17); GEB datasheet lists JST-PH-2P | [JST PH series datasheet](https://cdn.sparkfun.com/assets/0/e/f/7/2/ePH.pdf): 5.9 × 7.6 × 4.8 mm, 2.0 mm pitch | body: datasheet. Pin position in the body and the mated plug's outline: estimated |
 
 Also visible in the photos: two resistors on the breadboard (presumably the battery
@@ -56,4 +56,5 @@ Bed-fit / watertight / min-wall rules do not apply: nothing is printed.
       modelled stock; check its edge-to-first-hole distance (3.49 assumed) before cutting.
 - [x] BME280 breakout size: answered by photo 09 (10.5 × 13, ± 0.3).
 - [x] FPC antenna size: answered by photo 08 (42 × 20, ± 1).
-- [ ] FPC antenna: height of the solder blob at the feed and pigtail length.
+- [x] FPC antenna pigtail length: 70 mm (user).
+- [ ] FPC antenna: height of the solder blob at the feed (2.0 assumed).

@@ -53,8 +53,8 @@ show which holes take which module. Hole columns/rows are numbered as on the sto
 7. **Board + BME280 together:** lower the board onto the carrier rails (USB-C into its
    slot) while sliding the BME280 breakout, sensor facing the vented end wall, into the
    bay rails with its pins in the partition slot. Lead the coax from the blob a few mm
-   towards the sensor end, up onto the board under the display's corner, out into the
-   strip and along it to the U.FL socket.
+   towards the sensor end, up onto the board, and along the strip to the U.FL socket
+   (about 55 of its 70 mm; lay the spare loop in the strip).
 8. **Plug in the battery:** lay the two leads under the radar's corner into the strip
    and slide the plug into the header from the right.
 9. **Cover:** press on until both sides click. To open, twist a screwdriver in the notch

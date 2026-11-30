@@ -352,7 +352,7 @@ class FpcAntenna:
     feed_l: float = 5.5        # ... (Y)
     feed_h: float = 2.0        # ... above the FPC
     cable_d: float = 1.13      # coax diameter
-    cable_l: float = 100.0     # pigtail length (estimate)
+    cable_l: float = 70.0      # pigtail length, solder joint to U.FL plug (user measured)
 
 
 @dataclass(frozen=True)

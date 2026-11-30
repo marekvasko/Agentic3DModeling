@@ -308,35 +308,38 @@ def test_r5_antenna_sits_flat_on_the_side_wall(printed, comps):
     assert (L.x_hi - a.t) - max(L.radar.x1, L.display.x1) >= 0.4
 
 
-def test_r5_coax_is_short_and_has_a_route(printed, comps):
-    """Feed -> down beside the board edge in the carrier notch -> onto the board under
-    the display's corner -> out into the connector strip -> along it -> up to the U.FL
-    at the XIAO's lower edge."""
+def test_r5_coax_reaches_and_has_a_route(printed, comps):
+    """The antenna's feed is level with the connector strip. Route: from the blob a few
+    mm towards the sensor end beside the board edge (carrier notch) -> up onto the board
+    in the strip -> along the strip -> up to the U.FL at the XIAO's lower edge."""
     a = CP.antenna
     d = a.cable_d
     fy, fz = M.antenna_feed(P, L)
-    nx0, ny0, _, _ = M.feed_notch(P, L)
+    nx0, _, _, _ = M.feed_notch(P, L)
     s0, s1 = M.connector_strip(P, L)
+    assert s0 + 1.0 <= fy - a.feed_l / 2 and fy <= s1          # blob beside the strip
     zt = L.z_b1 + 0.2                                  # just above the board
     x_up = L.xiao.x + 4                                # beside the U.FL, clear of the plug
+    ys = s0 + 0.3                                      # the coax hugs the display side
     probes = {
-        "beside the board edge": _box(nx0 + 0.1, L.x_hi - a.t - 0.2, ny0 + 0.5,
+        "beside the board edge": _box(nx0 + 0.1, L.x_hi - a.t - 0.2, ys,
                                       fy - a.feed_l / 2, fz - d / 2, fz + d / 2),
-        "up onto the board": _box(nx0 + 0.1, nx0 + 0.1 + d, ny0 + 0.5, ny0 + 5, fz - d / 2,
-                                  zt + d),
-        "under the display corner": _box(L.display.x1 - 8, nx0 + 0.1 + d, s0 - 6, s0, zt,
-                                         zt + d),
-        "along the strip": _box(x_up, L.display.x1 - 8, s0 + 0.3, s0 + 0.3 + d, zt, zt + d),
-        # (the battery leads use the strip from 2 mm above its lower edge: see R11)
-        "up to the U.FL": _box(x_up, x_up + d, s0 + 0.3, s1 - 0.3, zt, L.z_fi - 0.3),
+        "up onto the board": _box(nx0 + 0.1, nx0 + 0.1 + d, ys, ys + d + 1, fz - d / 2, zt + d),
+        "along the strip": _box(x_up, nx0 + 0.1 + d, ys, ys + d, zt, zt + d),
+        "up to the U.FL": _box(x_up, x_up + d, ys, s1 - 0.3, zt, L.z_fi - 0.3),
     }
     solids = {**printed, **{k: v for k, v in comps.items() if k != "antenna"}}
     for where, probe in probes.items():
         for n, part in solids.items():
             assert _ivol(part, probe) < EPS, f"coax blocked {where} by {n}"
-    run = (fy - ny0) + (L.x_hi - x_up) + 6 + (L.z_fi - zt) + (x_up - L.xiao.x) + 3
-    assert run <= 65, f"coax run about {run:.0f} mm"
-    assert run <= 0.8 * a.cable_l
+    # length along those probes, plus the last bit over the XIAO's edge to the socket
+    ufl_y = L.xiao.y0 + L.xiao.c.ufl_from_ant_edge
+    run = ((fy - ys) + (zt - fz + d) + (L.x_hi - a.t - x_up) + (ufl_y - ys)
+           + (L.z_mod + L.xiao.c.t + 2.5 - zt) + (x_up - L.xiao.x))
+    slack = a.cable_l - run
+    assert slack >= 8, f"coax run {run:.0f} mm, pigtail {a.cable_l:.0f} mm"
+    # ... and the spare length can be stowed in the strip
+    assert slack <= 2 * (L.x_hi - x_up)
 
 
 def test_r5_bme280_is_held_and_slides_in_from_the_front(printed, comps):
