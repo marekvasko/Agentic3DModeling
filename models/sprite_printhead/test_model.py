@@ -109,3 +109,23 @@ def test_r8_all_dimensions_are_frozen_dataclass_fields():
     wider = dataclasses.replace(P, heatsink=dataclasses.replace(P.heatsink, x0=-20.0))
     assert wider.inlet_x == -20.0
     assert _bbox(M.bodies(wider)["heatsink"])[0] == pytest.approx(-20.0)
+
+
+@needs_step
+def test_r10_right_plate_and_its_screws(step):
+    """The bracket plate on the right covers the gearbox down to the heatsink top; the
+    screws used for mounting pass through it."""
+    asm = step["PCB_fan_shroud_print_head_gantry_bracket_ASM"]
+    b = P.right_plate
+    inside = Pos(b.x1 - 0.5, 8.0, 44.0) * BBox(0.4, 6, 4)
+    assert (asm & inside).volume > 0.95 * inside.volume, "no plate where the model says"
+    beyond = Pos(b.x1 + 0.5, 8.0, 44.0) * BBox(0.4, 6, 4)
+    assert (asm & beyond) is None or (asm & beyond).volume < 1e-3, "plate is thicker than modelled"
+    below = Pos(b.x1 - 0.5, -3.0, b.z0 - 1.0) * BBox(0.4, 16, 1.6)
+    assert (asm & below) is None or (asm & below).volume < 1e-3, "plate reaches below the heatsink top"
+    assert b.z0 == P.heatsink.z1
+    my, mz = P.right_mid_screw     # the plate has an opening where the photo shows a screw
+    hole = Pos(b.x1 - 0.5, my, mz) * BBox(0.4, 2, 2)
+    assert (asm & hole) is None or (asm & hole).volume < 1e-3
+    for y, z in P.right_top_screws + P.right_low_screws:
+        assert b.y0 < y < b.y1 and b.z0 < z < b.z1

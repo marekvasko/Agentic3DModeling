@@ -119,6 +119,7 @@ class Params:
         Hole("x", 2.5, -11.5, 39.0, -18.5, 23.5, "Extruer_gearbox_mainframe", "gearbox through bolt"),
         Hole("x", 2.5, 2.0, 39.0, -18.5, 23.5, "Extruer_gearbox_cover", "gearbox through bolt"),
         Hole("x", 2.5, 0.0, 57.0, -18.5, 23.5, "Extruer_gearbox_cover", "gearbox through bolt"),
+        Hole("x", 2.5, -11.5, 57.0, 20.0, 23.5, "Extruer_gearbox_mainframe", "right-side screw"),
     )
     heatsink_screws: tuple[Hole, ...] = (
         Hole("y", 3.0, -13.0, 27.5, -13.75, -11.88, "Extruder_throat_heatsink", "heatsink front hole"),
@@ -126,6 +127,14 @@ class Params:
     )
     blower_hole_pitch: float = 24.0     # 3010 fan: two holes on the diagonal of a 24 mm square
     blower_holes: tuple[tuple[float, float], ...] = ((-20.0, 39.0), (4.0, 63.0))   # (Y, Z)
+
+    # --- right side: the carriage bracket's plate lies on the gearbox, screws through it ---
+    right_plate: Box = Box(23.5, 26.92, -22.5, 17.0, 36.0, 60.5)   # bracket plate; heatsink end is below it
+    right_top_screws: tuple[tuple[float, float], ...] = ((-11.5, 57.0), (0.0, 57.0))    # (Y, Z), STEP
+    right_low_screws: tuple[tuple[float, float], ...] = ((-11.5, 39.0), (2.0, 39.0))    # (Y, Z), STEP
+    right_mid_screw: tuple[float, float] = (-6.0, 50.0)   # (Y, Z) opening in the STEP plate; photo agrees +-1.5
+    screw_head_d: float = 5.5           # socket head, M3 assumed (photo), mm
+    screw_head_h: float = 3.0           # head height above the plate, mm
 
     # --- STEP file -> printer frame ---------------------------------------------------
     step_nozzle_tip: tuple[float, float, float] = (2.5, -43.0, 42.0)   # tip in STEP coordinates
