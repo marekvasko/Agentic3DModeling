@@ -509,7 +509,13 @@ def test_r8_clips_are_sturdy(parts):
     inner, outer = pts[3], pts[11]
     assert math.hypot(outer[0] - inner[0], outer[1] - inner[1]) >= 1.8 * P.clip_t
     sharp = (P.clip_w * abs(sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(pts, pts[1:] + pts[:1]))) / 2)
-    assert 0.97 * sharp < parts["clip"].volume < sharp       # only the corner rounding differs
+    assert parts["clip"].volume == pytest.approx(sharp, rel=0.03)   # only the corner radii differ
+    # fillet under the lower jaw (its root, next to the pull tab): material in the corner
+    assert 2.0 <= P.clip_low_r <= min(P.clip_tab, P.catch_proud) - 0.5
+    cx, cz = pts[15]
+    d = P.clip_low_r * 0.2                                  # a point inside the fillet
+    probe = Pos(cx - d, 0, cz - d) * M.Box(0.2, P.clip_w - 0.5, 0.2)
+    assert _ivol(M.clip(P), probe) == pytest.approx(probe.volume, rel=1e-3)
 
 
 def test_r8_clip_is_a_spring_not_a_brick():

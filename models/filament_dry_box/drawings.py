@@ -93,7 +93,7 @@ def draw_sections(p, out: Path) -> Path:
     nc = -p.wall + p.notch_off
     _frame(ax, (-16, 21), (z0 - 18, zc + 12), "A  latch: clip, catch, cover edge (cut at a latch)",
            "mm from the tub's outer wall  (inside of the box  <-  ->  outside)")
-    _note(ax, "tub wall", (-p.wall / 2, z0 - 14.5), (-15.5, z0 - 14.5))
+    _note(ax, "tub wall", (-p.wall / 2, z0 + 20), (-15.5, z0 + 20))
     _note(ax, "cover", (-9, p.z_cover + p.cover_t / 2), (-15.5, zc + 3.5))
     from matplotlib.patches import Polygon as MplPolygon
 
@@ -112,6 +112,7 @@ def draw_sections(p, out: Path) -> Path:
     _note(ax, "spine = the spring,\ntapers downwards", (ns + p.clip_t / 2, z0 + 10), (12.5, z0 + 10), ha="left")
     _note(ax, f"upper jaw presses the cover down:\n{p.clip_preload} mm preload, about {p.clip_force:.0f} N per clip",
           (0.5, zc + 1.5), (-15.5, z0 + 16))
+    _note(ax, "fillet at the root of\nthe lower jaw", (ns - 0.7, z0 - p.clip_jaw_low - 0.7), (-15.5, z0 - 14.2))
     _note(ax, "pull tab: pull outwards\nto release", (ns + p.clip_t / 2, z0 - p.clip_jaw_low - p.clip_tab / 2), (11, z0 - 14), ha="left")
     _dim(ax, (ns + p.clip_t_top + 1.5, z0), (ns + p.clip_t_top + 1.5, zc), f"{p.clip_span:g}", off=(1.6, 0))
     _dim(ax, (ns, z0 + 2), (ns + p.clip_t, z0 + 2), f"{p.clip_t:g}", off=(0, 1.2))

@@ -125,6 +125,7 @@ class Params:
     clip_jaw_low: float = 4.5    # lower jaw thickness
     clip_corner_r: float = 4.0   # rounded outer top corner
     clip_inner_r: float = 1.5    # fillet in the inner top corner (where the stress peaks)
+    clip_low_r: float = 2.5      # fillet under the lower jaw, into the pull tab (jaw root)
     clip_w: float = 9.0          # clip width (print height)
     clip_play: float = 0.4       # clip to catch / wall
     clip_lead: float = 1.0       # 45 deg lead-in on the upper jaw tip
@@ -479,7 +480,8 @@ def roller(p: Params) -> Part:
 def clip_profile(p: Params) -> list[tuple[float, float]]:
     """Clip in the wall frame (n, z), as fitted but unstressed: the lower jaw lies in the
     undercut of the catch, the upper jaw sits ``clip_preload`` into the cover and its nub
-    in the cover's notch. Sharp corners; ``clip()`` rounds the two top corners.
+    in the cover's notch. Sharp corners; ``clip()`` rounds the two top corners and fills
+    the corner under the lower jaw.
 
     Upper jaw and spine both thicken towards the top outer corner (two wedges)."""
     z0, pr = p.z_hook, p.catch_proud
@@ -501,7 +503,7 @@ def clip_profile(p: Params) -> list[tuple[float, float]]:
 def clip(p: Params) -> Part:
     pts = clip_profile(p)
     sk = Sketch() + Polygon(*pts, align=None)
-    for (x, y), r in ((pts[3], p.clip_inner_r), (pts[11], p.clip_corner_r)):
+    for (x, y), r in ((pts[3], p.clip_inner_r), (pts[11], p.clip_corner_r), (pts[15], p.clip_low_r)):
         v = [v for v in sk.vertices() if abs(v.X - x) < 1e-6 and abs(v.Y - y) < 1e-6]
         sk = fillet(v, r)
     return extrude(Plane.XZ * sk, amount=p.clip_w / 2, both=True)
