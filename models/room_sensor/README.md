@@ -1,6 +1,6 @@
 # room_sensor
 
-Compact free-standing / tape-mounted case (46.8 × 66.6 × 25.7 mm) for a battery room sensor: XIAO ESP32-C3,
+Compact free-standing / tape-mounted case (46.8 × 69.1 × 25.7 mm) for a battery room sensor: XIAO ESP32-C3,
 HLK-LD2410S presence radar, GMT130 1.3" display, BME280, LiPo 104050, on a cut 40 mm
 perfboard. Requirements, assumptions and open questions: [REQUIREMENTS.md](REQUIREMENTS.md).
 
@@ -28,16 +28,14 @@ show which holes take which module. Hole columns/rows are numbered as on the sto
 ![layout](docs/layout.png)
 
 ## Assembly
-1. **Cut the board.** Snap the perfboard through hole row 0 at one end and saw it 2.5 mm
-   beyond the last hole row at the other (19 full rows remain, 50.8 mm).
+1. **Cut the board.** Saw the perfboard 2.5 mm beyond the first and beyond the last hole
+   row (all 20 rows remain, 53.3 mm; the corner mounting holes go).
 2. **Solder the battery header first** (JST-PH side entry, S2B-PH): in the two red holes
    of the empty strip, mouth pointing right. Its pins are 2.0 mm apart, the holes 2.54:
-   bend them to fit, keeping the body centred between where the XIAO and the display
-   will sit. Then the modules, pins in the red holes: XIAO top left (USB-C towards the
-   snapped edge), radar top right (antenna side up), display below the strip, lying on
+   bend each a quarter of a millimetre outwards to fit. Then the modules, pins in the red holes: XIAO top left (USB-C towards the
+   nearer board end), radar top right (antenna side up), display below the strip, lying on
    its side with the pins on the left (GND at the bottom, BLK at the top: rotate the
-   image 90° in firmware). The header has only 0.1 mm to XIAO and display: seat them
-   against it. Wire everything on the back, including header → XIAO BAT+ / BAT−.
+   image 90° in firmware). Wire everything on the back, including header → XIAO BAT+ / BAT−.
    **Flush-cut every pin to ≤ 1.5 mm** behind the board.
 3. **BME280 leads.** Solder four ≈ 40 mm wires from the board to the BME280 header pin
    tips.

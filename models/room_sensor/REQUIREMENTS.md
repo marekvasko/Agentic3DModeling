@@ -25,15 +25,15 @@ outside" so the other parts' heat does not affect it; battery on the back; no op
 ## Design summary (defaults)
 | Item | Value |
 |---|---|
-| Envelope | **46.8 × 66.6 × 25.7 mm** (W × H × depth). The battery alone is 40.5 × 52.5 × 10.8. Length is now set by the module stack (XIAO 21 + connector strip 6.1 + display 27.8), no longer by the battery |
+| Envelope | **46.8 × 69.1 × 25.7 mm** (W × H × depth). The battery alone is 40.5 × 52.5 × 10.8. Length is set by the module stack (XIAO 21 + connector strip 8.7 + display 27.8), no longer by the battery |
 | Depth budget | back 1.2 + battery 10.8 (+0.2) + carrier 1.0 + solder joints 2.2 + board 1.6 + header spacers 2.54 + XIAO with USB-C 4.46 (+0.5) + cover 1.2 |
-| Layout (seen from above, USB end = "top") | top row: XIAO (USB-C through the top wall) and radar side by side; then a 6.1 mm **connector strip** (two empty hole rows, #17) with the battery's JST-PH header at its left end; then the display, landscape, pins on the left; at the far end the sensor bay. See `docs/layout.png` |
-| Perfboard | 40 × 60 board cut to 40 × 50.8 mm: snapped through hole row 0 at the top, sawn 2.54 mm below the last hole row at the bottom; rows 1–19 used. 26 header pins land on its holes, plus the 2 splayed pins of the battery header (`board_layout` sketch = soldering map) |
+| Layout (seen from above, USB end = "top") | top row: XIAO (USB-C through the top wall) and radar side by side; then an 8.7 mm **connector strip** (three empty hole rows, #17) with the battery's JST-PH header at its left end; then the display, landscape, pins on the left; at the far end the sensor bay. See `docs/layout.png` |
+| Perfboard | 40 × 60 board cut to 40 × 53.3 mm: sawn 2.54 mm outside the first and the last hole row, so all 20 rows are used. 26 header pins land on its holes, plus the 2 pins of the battery header (`board_layout` sketch = soldering map) |
 | Parts | `base` (back tray), `carrier` (plate between battery and board), `cover` (front). No screws: the cover snaps on (two beaded lips, 0.35 mm engagement) and is located by two plain tabs |
 | Sensor bay | 43 × 6.5 × 23 mm chamber at the end opposite the USB-C, behind a 1.2 mm partition. It holds only the BME280 breakout, edge-on in two rails, sensor can facing the end wall. Vented on four faces (#17): 10 slots in the **end wall right in front of the sensor** (250 mm²), a 4.5 × 15.8 mm slot in each side wall, 11 slots through the back (print side), 8 slots in the cover. The header pins reach through a slot in the partition for the 4 wires; nothing else passes through the partition |
 | Antenna | (#17) the 42 × 20 mm FPC antenna is stuck flat on the inside of the **right-hand side wall**, at the USB / XIAO end, from just above the pocket floor to just under the cover's snap lip. The carrier ledge on that wall is cut back to a post at each end. Its solder blob sits above the battery in a notch of the carrier rail; the coax runs ≈ 50–65 mm: down the notch, onto the board under the display corner, under the radar, up between radar and XIAO |
 | Radar | behind a 1.0 mm zone of the cover, 4.0 mm air gap, nothing else in front |
-| Battery connection | (#17) JST-PH 2-pin side-entry header (S2B-PH) on the board in the connector strip, mouth to the right. The battery leads come up through the carrier's top right corner notch from a 2.6 mm lead space behind the battery's lead end, run under the radar's corner into the strip, and the plug slides into the header sideways — with everything assembled except the cover |
+| Battery connection | (#17) JST-PH 2-pin side-entry header (S2B-PH) on the board in the connector strip, mouth to the right. The battery leads come up through the carrier's top right corner notch from a 5 mm lead space behind the battery's lead end, run under the radar's corner into the strip, and the plug slides into the header sideways — with everything assembled except the cover |
 | Mount | flat 47 × 64 mm back for two strips of 19 mm foam tape (keep the sensor end free), or lying on a long side. Standing on the sensor-bay end blocks the end-wall vents |
 
 ![layout](docs/layout.png)
@@ -43,8 +43,8 @@ outside" so the other parts' heat does not affect it; battery on the back; no op
 | ID | Requirement | Verified by |
 |----|-------------|-------------|
 | R1 | Holds every component (XIAO, radar, display, BME280, battery, perfboard, antenna) with no collision between any printed part and any component, between printed parts, or between components; all inside the outline; ≥ 0.4–0.5 mm margin where a fit depends on an estimated dimension | `test_r1_*` |
-| R2 | Prototyping-board layout: every header pin of XIAO / radar / display sits on a hole of the cut board, no hole used twice; the battery header's two 2.0 mm-pitch pins reach two free holes with ≤ 0.75 mm of bending; soldering map exported as `board_layout` (DXF/SVG/PNG) | `test_r2_*` |
-| R3 | Compact / tight: width ≤ battery + 6 mm, height ≤ battery + bay + 5 mm + the two strip rows; cavity length = module stack; the strip is the connector's width + 0.15–0.3 mm; depth = sum of the stack + ≤ 0.8 mm; cavity no bigger than battery pocket + ledges; only the 0.5 mm fit clearance beside board / modules; main cavity ≥ 60 % filled (bounding boxes) | `test_r3_*` |
+| R2 | Prototyping-board layout: every header pin of XIAO / radar / display sits on a hole of the cut board, no hole used twice; the battery header's two 2.0 mm-pitch pins reach two free holes with ≤ 0.3 mm of bending; soldering map exported as `board_layout` (DXF/SVG/PNG) | `test_r2_*` |
+| R3 | Compact / tight: width ≤ battery + 6 mm, height ≤ battery + bay + 5 mm + the three strip rows; cavity length = module stack; the strip is the connector's width + 2–3 mm; depth = sum of the stack + ≤ 0.8 mm; cavity no bigger than battery pocket + ledges; only the 0.5 mm fit clearance beside board / modules; main cavity ≥ 60 % filled (bounding boxes) | `test_r3_*` |
 | R4 | Flat, one-sided, battery on the back: all modules on the front of the board; battery behind it in a pocket sized for the datasheet maximum + swelling (≤ 10.8 mm); a plate between pouch and every solder joint; the plate rests on tray ledges, not on the battery; the display's free edge is supported | `test_r4_*` |
 | R5 | Sensor outside the warm zone: BME280 in its own bay below all other parts, ≥ 35 mm from the XIAO; partition ≥ 96.5 % closed; vented through the end wall in front of the sensor (≥ 200 mm², a slot within 2 mm of the can), both sides (≥ 100 mm²), the back (≥ 65 mm², ≥ 2 slots at the can) and the cover (≥ 50 mm²); breakout held by rail lips, a rib behind it and the cover finger, none on the solder joints or the sensor can; slides in from the front. Antenna: flat closed wall behind it, nothing of tray or carrier on the film, blob in its notch, ≥ 0.4 mm to every module edge; coax route probed and ≤ 80 % of the pigtail length | `test_r5_*` |
 | R6 | Display: window = active area (23.4 × 23.4) + 0.5 mm per side, centred on it, flared 45° to the front; nothing covers pixels; a ring from the cover lands on the LCD glass (blocks stray light, stops the display lifting) | `test_r6_*` |
@@ -62,8 +62,8 @@ outside" so the other parts' heat does not affect it; battery on the back; no op
   radar both face out of the front. Since #17 the sensor bay's end wall is vented, so do
   not stand it on that end: lay it on a long side (sensor bay to the left or right) or
   tape it. With the bay at the right, the antenna wall is on top.
-- **A2 Perfboard is cut** (user: fine) to 40 × 50.8 mm, 14 × 19 holes, from a stock
-  40 × 60 board: snapped through hole row 0, sawn 2.54 mm below row 19. A narrower or shorter board would
+- **A2 Perfboard is cut** (user: fine) to 40 × 53.3 mm from a stock 40 × 60 board: sawn
+  2.54 mm outside the first and the last hole row; all 14 × 20 holes remain. A narrower or shorter board would
   **not** shrink the case: width (battery 40.5 + play + two 1 mm carrier ledges = 43.0)
   and length (battery 52.5 + play) are set by the battery; the modules need 43.2 × 50.4.
 - **A3 Headers stay** on the modules (user, for handling and soldering); pins are flush-cut to ≤ 1.5 mm
@@ -98,12 +98,10 @@ outside" so the other parts' heat does not affect it; battery on the back; no op
   user's other suggestion) would be worse: the whole film against the pouch.
 - **A17 Coax length.** The route needs ≈ 50–65 mm. The pigtail length is not measured
   (`FpcAntenna.cable_l` = 100 is a guess; the user says it is short).
-- **A16 Connector strip is tight by choice** (user, #17: +2.5 mm of case length rather
-  than +5). The 5.9 mm wide header has ≈ 0.1 mm to the XIAO's lower edge and to the
-  display's upper edge, and they overlap in height (header 4.8 mm tall, module boards
-  start 2.5 mm above the perfboard). A module soldered 0.2 mm off blocks it; solder the
-  header first and seat XIAO and display against it. One of its two pins has to be bent
-  0.7 mm to reach its hole. `display_row` + 1 gives 2.5 mm more.
+- **A16 Connector strip** (user, #17): three empty hole rows, 8.7 mm. The 5.9 mm header
+  sits on rows 8 / 9 with 0.5 mm to the XIAO's lower edge and 2.2 mm to the display;
+  each pin is bent 0.27 mm (2.0 mm pitch into 2.54 mm holes). The case is 5.2 mm longer
+  than the battery alone would need; that length is the battery leads' space.
 - **A18 JST-PH details**: body 5.9 × 7.6 × 4.8 mm from the JST datasheet; the pin
   position in the body and the mated plug's outline (3 mm out of the mouth, 7 mm of
   travel to insert) are estimates.
@@ -126,4 +124,4 @@ outside" so the other parts' heat does not affect it; battery on the back; no op
 - [x] Radar gap: stays flat, 4.0 mm (A4).
 - [x] Vents in front of the sensor, antenna moved to the side wall (#17).
 - [x] Battery: original corner notch kept, no opening into the sensor bay; JST-PH header
-      on the board in a strip above the display, case +2.5 mm (#17).
+      on the board in a strip above the display; three hole rows, case +5.2 mm (#17).

@@ -100,14 +100,13 @@ def test_r2_every_header_pin_sits_on_a_hole_of_the_snapped_board():
 
 
 def test_r2_battery_header_pins_reach_two_free_holes():
-    """JST-PH pins are 2.0 mm apart, the holes 2.54, and the header has to sit centred in
-    the strip: one pin is bent 0.2 mm, the other 0.7 mm."""
+    """JST-PH pins are 2.0 mm apart, the holes 2.54: each pin is bent 0.27 mm."""
     holes, pins = M.jst_holes(P, L), sorted(M.jst_pins(P, L), key=lambda q: -q[1])
     used = {(round(x, 2), round(y, 2)) for m in (L.xiao, L.radar, L.display) for x, y in m.pins()}
     for (hx, hy), (px, py) in zip(holes, pins):
         assert (round(hx, 2), round(hy, 2)) not in used
         assert L.by0 < hy < L.by1
-        assert math.hypot(hx - px, hy - py) <= 0.75
+        assert math.hypot(hx - px, hy - py) <= 0.3
 
 
 def test_r2_board_layout_sketch_is_the_soldering_map():
@@ -121,9 +120,9 @@ def test_r2_board_layout_sketch_is_the_soldering_map():
 def test_r3_envelope_is_battery_plus_walls():
     bat = CP.battery
     assert L.width <= bat.w_max + 6.5            # <= 47.0: battery + ledges + walls
-    # battery + sensor bay + 3 walls + the connector strip's two extra hole rows
-    assert L.height <= bat.l_max + P.bay_h + 5.0 + 2 * CP.board.pitch
-    assert (L.width, L.height, L.depth) == pytest.approx((46.8, 66.55, 25.7), abs=0.05)
+    # battery + sensor bay + 3 walls + the connector strip's three extra hole rows
+    assert L.height <= bat.l_max + P.bay_h + 5.0 + 3 * CP.board.pitch
+    assert (L.width, L.height, L.depth) == pytest.approx((46.8, 69.1, 25.7), abs=0.05)
 
 
 def test_r3_no_dead_layer_in_the_stack():
@@ -133,10 +132,10 @@ def test_r3_no_dead_layer_in_the_stack():
     assert L.depth - stack <= 0.8               # only the two clearances
     # the cavity is no larger than the battery / the modules need
     assert (L.x_hi - L.x_lo) <= bat.w_max + P.pocket_fit + 2 * P.step_w + 0.6 + 1e-6
-    # length: exactly the module stack; the gap in it is exactly the connector's width
+    # length: exactly the module stack; the gap in it is the connector strip (3 hole rows)
     assert (L.ym1 - L.ym0) - (L.xiao.y1 - L.display.y0) <= P.usb_gap + P.fit + 1e-6
     s0, s1 = M.connector_strip(P, L)
-    assert 0.15 <= (s1 - s0) - CP.battery_header.w <= 0.3
+    assert 2.0 <= (s1 - s0) - CP.battery_header.w <= 3.0
     assert L.radar.y0 - L.xiao.y1 < 0 and L.radar.y0 - s0 >= 5.0     # strip runs on, >= 5 mm
     bx0 = L.board_x - CP.board.w / 2
     span = max(L.xiao.x1, L.radar.x1, L.display.x1) - min(L.xiao.x0, L.radar.x0, L.display.x0,
@@ -610,9 +609,9 @@ def test_r11_battery_plug_goes_in_after_assembly(printed, comps):
     for n in ("base", "carrier", "cover"):                   # and it fits under the cover
         assert _ivol(printed[n], comps["battery_header"]) < EPS
     assert L.z_b1 + j.h <= L.z_fi - 1.0
-    # clearance to its neighbours is what the user accepted (#17): about 0.1 mm a side
+    # clearance to XIAO and display (user, #17: one more hole row than the tight version)
     hb = comps["battery_header"].bounding_box()
-    assert min(hb.min.Y - s0, s1 - hb.max.Y) >= 0.08
+    assert min(hb.min.Y - s0, s1 - hb.max.Y) >= 0.5
 
 
 # -------------------------------------------------------------------- R12 hygiene

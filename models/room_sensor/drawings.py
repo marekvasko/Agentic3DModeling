@@ -125,8 +125,8 @@ def draw_layout(p, out: Path) -> Path:
     ax.grid(True, lw=0.3, alpha=0.4)
     ax.tick_params(labelsize=6)
     ax.set_title(f"room_sensor - front view layout (mm), depth {L.depth:.1f}\n"
-                 f"red holes = solder the header pins here; board cut through row "
-                 f"r{p.snap_top_row} and {pb.pitch:g} mm below row r{pb.rows - 1}", fontsize=8)
+                 f"red holes = solder the header pins here; board cut {pb.pitch:g} mm outside "
+                 f"hole rows r{p.snap_top_row + 1} and r{p.snap_bottom_row - 1}", fontsize=8)
     fig.savefig(out, bbox_inches="tight")
     plt.close(fig)
     return out

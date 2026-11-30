@@ -71,16 +71,16 @@ class Params:
 
     # --- perfboard layout (hole indices of the stock board; col 0 = left, row 0 = top)
     xiao_col: int = 0            # column of the XIAO's left pin row (right row = +6)
-    xiao_row: int = 1            # row of the XIAO's pins nearest the USB end
+    xiao_row: int = 0            # row of the XIAO's pins nearest the USB end
     radar_col: int = 8           # column of the radar's OT2 pin (leftmost from the front)
-    radar_row: int = 1           # row of the radar's 5 pins
+    radar_row: int = 0           # row of the radar's 5 pins
     display_col: int = 0         # column of the display's 7 pins (display lies landscape)
-    display_row: int = 13        # row of the display's top pin (rows 9-12: connector strip)
-    snap_top_row: int = 0        # board is snapped through this row ...
-    snap_bottom_row: int = 20    # ... and here: one pitch below the last hole row (19),
-                                 # a saw cut through the stock board's end margin
+    display_row: int = 13        # row of the display's top pin (rows 8-12: connector strip)
+    snap_top_row: int = -1       # board is cut one pitch above the first hole row (0) ...
+    snap_bottom_row: int = 20    # ... and one pitch below the last hole row (19): two saw
+                                 # cuts through the stock board's end margins, all 20 rows used
     jst_col: int = 0             # column of the battery header's pins
-    jst_row: int = 9             # its two pins go in this row and the next (splayed)
+    jst_row: int = 8             # its two pins go in this row and the next (splayed)
 
     # --- battery pocket
     pocket_fit: float = 0.5      # total play of the battery in X and in Y
@@ -126,6 +126,7 @@ class Params:
     antenna_fit: float = 0.5     # play of the FPC antenna along the wall (Y), per end
     antenna_gap: float = 0.1     # cavity widened by antenna thickness + this
     antenna_lead_gap: float = 0.5    # antenna ends this far below the battery-lead notch
+    antenna_ledge_top: float = 3.0   # ... and leaves this much ledge beside the battery's end
     antenna_under_lip: float = 0.3   # antenna's front edge below the cover's snap lip
     antenna_carrier_clear: float = 0.4   # carrier edge to the antenna film
     feed_clear: float = 0.6      # clearance round the antenna's solder blob
@@ -238,7 +239,7 @@ class Layout:
     bme_y: float         # BME280 PCB header-side face Y
     bme_pin_zc: float    # Z of the BME280 pin row
     jst_x: float         # battery header: X of its pins ...
-    jst_y: float         # ... and Y of their midpoint (centre of the connector strip)
+    jst_y: float         # ... and Y of their midpoint (midway between its two hole rows)
 
     @property
     def ox0(self) -> float:
@@ -314,7 +315,7 @@ def layout(p: Params = Params()) -> Layout:
         bme_y=y_bay1 - bm.header.spacer_h,
         bme_pin_zc=bme_pin_zc,
         jst_x=hx(p.jst_col) + sx,
-        jst_y=((xiao_c[1] - xi.l / 2) + (disp_c[1] + di.w / 2)) / 2 + sy,
+        jst_y=(hy(p.jst_row) + hy(p.jst_row + 1)) / 2 + sy,
         _wall=p.wall,
     )
 
@@ -358,7 +359,8 @@ def antenna_zone(p: Params, L: Layout) -> tuple[float, float, float, float]:
     far towards the USB end as the carrier ledge there allows. The carrier ledge on this
     wall is cut back to a post at each end to make the wall flat."""
     a = p.parts.antenna
-    y1 = L.ym1 - p.lead_notch_l - p.antenna_lead_gap      # clear of the battery leads
+    y1 = min(L.ym1 - p.lead_notch_l - p.antenna_lead_gap,  # clear of the battery leads
+             L.py1 - p.antenna_ledge_top)                 # battery held at both ends
     z1 = L.z_fi - p.lip_h - p.antenna_under_lip
     return y1 - a.l - 2 * p.antenna_fit, y1, z1 - a.w - p.antenna_fit, z1
 
@@ -407,7 +409,7 @@ def jst_holes(p: Params, L: Layout) -> list[tuple[float, float]]:
 
 
 def jst_pins(p: Params, L: Layout) -> list[tuple[float, float]]:
-    """Where the header's pins actually are (2.0 mm apart, centred in the strip)."""
+    """Where the header's pins actually are (2.0 mm apart, centred on its two holes)."""
     j = p.parts.battery_header
     return [(L.jst_x, L.jst_y - x) for x, _ in j.pins()]
 
