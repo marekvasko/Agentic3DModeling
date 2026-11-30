@@ -13,6 +13,9 @@
 body.registry {
   margin: 0; background: var(--bg); color: var(--text);
   font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* three-cad-viewer.css styles <body> for a full-page viewer (no scrolling, no text
+     selection); undo that for the rest of the site. */
+  overflow: visible; -webkit-user-select: text; user-select: text;
 }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
