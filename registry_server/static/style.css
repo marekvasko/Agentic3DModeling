@@ -55,12 +55,17 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monosp
 .menu-row .msg { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 900px) {
   .top { display: flex; flex-wrap: wrap; }
-  .bar-left { flex: 1 1 auto; flex-wrap: wrap; }
+  .bar-left { flex: 1 1 0; flex-wrap: wrap; }
   #crumbs { flex-wrap: wrap; }
   .bar-right { flex: 0 0 auto; margin-left: auto; }
   .bar-center { order: 3; flex: 1 1 100%; justify-content: flex-start; }
-  .menu-row { grid-template-columns: auto auto; }
-  .menu-row .msg { grid-column: 1 / -1; }
+  /* version menu: as wide as the screen instead of hanging off the picker */
+  .pickwrap { position: static; }
+  .menu { left: 16px; right: 16px; top: calc(100% + 6px); width: auto; max-width: none; }
+  .menu-row { grid-template-columns: auto 1fr auto; white-space: normal; }
+  .menu-row .msg { grid-column: 1 / -1; white-space: nowrap; }
+  .menu-row .muted { white-space: nowrap; }
+  .menu-row .chips { flex-wrap: wrap; }
 }
 main { max-width: 1280px; margin: 0 auto; padding: 16px 16px 64px; }
 h1 { font-size: 24px; margin: 0 0 4px; overflow-wrap: anywhere; }
@@ -150,7 +155,7 @@ body.fixed .viewer { flex: 1; min-height: 0; overflow: hidden; }
 .drawer {
   --bar: 40px;
   position: fixed; z-index: 1500; bottom: 0; left: 16px; right: 16px;
-  height: min(80dvh, calc(100dvh - 76px)); display: flex; flex-direction: column;
+  height: min(80dvh, calc(100dvh - var(--top, 52px) - 24px)); display: flex; flex-direction: column;
   background: var(--panel); border: 1px solid var(--line); border-bottom: 0; border-radius: 10px 10px 0 0;
   box-shadow: 0 -8px 28px rgba(0, 0, 0, .18);
   transform: translateY(calc(100% - var(--bar))); transition: transform .22s ease;
@@ -193,11 +198,42 @@ body.fixed .viewer { flex: 1; min-height: 0; overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .drawer, .scrim { transition: none; } }
 [hidden] { display: none !important; }
 @media (max-width: 600px) {
-  .top .brand { display: none; }
-  .top #crumbs > .sep:first-child { display: none; }
+  .bar-left:has(#crumbs:not(:empty)) .brand { display: none; }   /* model page: room for the model name */
+  .top #crumbs > .sep { display: none; }
+  #crumbs { flex-wrap: nowrap; }
+  .picker { padding: 4px 6px; }
   .morebar .sec { padding: 0 8px; }
   .morebar .sec .label { display: none; }
 }
 .top .btn { font-size: 14px; padding: 5px 12px; }
 .top .btn.api { background: var(--chip); font-weight: 600; }
 .top .btn.api .icon { color: var(--accent); }
+@media (max-width: 600px) {
+  .top { padding: 6px 12px; gap: 6px 8px; }
+  .top .btn .label { display: none; }           /* icon-only Download / API */
+  .top .btn { padding: 7px 9px; }
+  .bar-center { font-size: 13px; gap: 4px 10px; }
+  main { padding: 10px 8px 64px; }
+  .drawer { left: 8px; right: 8px; }
+}
+@media (max-width: 820px) {
+  /* tables become one card per row: label on the left, value on the right */
+  .tablewrap { border: 0; background: none; overflow: visible; }
+  .tablewrap table, .tablewrap tbody, .tablewrap tr, .tablewrap td { display: block; }
+  .tablewrap tr:first-child { display: none; }
+  .tablewrap tr { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 10px; padding: 4px 12px; }
+  .tablewrap td { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 0; white-space: normal; border-bottom: 1px solid var(--line); }
+  .tablewrap td:last-child { border-bottom: 0; }
+  .tablewrap td::before { content: attr(data-label); flex: 0 0 5.5em; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .tablewrap td:first-child { font-weight: 600; }
+  .tablewrap td:empty { display: none; }
+  td.actions > * { margin-right: 0; }
+  .gallery { grid-template-columns: repeat(2, 1fr); }
+}
+/* Short and narrow (a phone held sideways): drop the meta row so the viewer keeps
+   some height; the same information is in the version menu. */
+@media (max-height: 500px) and (max-width: 900px) {
+  .bar-center { display: none; }
+  .top { min-height: 0; padding-top: 5px; padding-bottom: 5px; }
+  main { padding-top: 8px; }
+}

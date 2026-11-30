@@ -148,7 +148,7 @@ async function showModel(model, ver) {
      gh && link(`${gh}/tree/${v.commit}/models/${model}`, "code", "source"),
      v.run_url && link(v.run_url, "play", "CI run")],
     h("a", { class: "btn primary", href: `/files/${model}/${v.commit}.zip`, title: "Everything in one zip" },
-      icon("download"), "Download all"));
+      icon("download"), h("span", { class: "label" }, "Download all")));
 
   const parts = Object.entries(v.parts);
   const sketches = Object.entries(v.sketches);
@@ -265,6 +265,10 @@ async function showModel(model, ver) {
         `${location.origin}/api/models/${model}/versions/${v.commit}`,
       ].join("\n"))]]));
 
+  for (const table of more.querySelectorAll("table")) {
+    const titles = [...table.querySelectorAll("th")].map((th) => th.textContent);
+    for (const tr of table.querySelectorAll("tr")) [...tr.children].forEach((td, i) => td.setAttribute("data-label", titles[i]));
+  }
   if (v.scenes.length) {
     const wanted = decodeURIComponent(location.hash.slice(1));
     showScene(v.scenes.includes(wanted) ? wanted : v.scenes[0]);
@@ -296,7 +300,7 @@ async function renderScene(box, url) {
 // The viewer is sized from the page, not put in a scroll box: the frame breaks out of
 // the text column to the full window width, the canvas takes that width and most of
 // the window height, and the tree / tools float over the canvas ("glass" mode).
-const MIN_HEIGHT = 200;
+const MIN_HEIGHT = 120;
 const VIEWER_CHROME = 18;  // px the viewer adds around its canvas (margins + borders)
 const VIEWER_TOOLBAR = 60; // px the viewer adds above its canvas (toolbar); corrected by trim()
 // The frame's size is fixed by CSS (window width; height minus top bar and drawer bar), so it
@@ -344,6 +348,8 @@ function draw(box, tcv) {
     trim(box, size);
   };
   trim(box, options);
+  // On a phone-sized canvas the floating tree would sit on top of the model.
+  if (options.cadWidth < 700 || options.height < 420) viewer.showToolsPanel(false);
   window.onresize = () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(fit, 100); };
   dark.onchange = () => viewer?.setTheme(dark.matches ? "dark" : "light");
 }
@@ -374,5 +380,7 @@ document.addEventListener("click", (e) => {
   e.preventDefault();
   go(a.getAttribute("href"));
 });
+const topBar = document.querySelector(".top");
+new ResizeObserver(() => document.documentElement.style.setProperty("--top", `${topBar.offsetHeight}px`)).observe(topBar);
 window.addEventListener("popstate", route);
 route();
