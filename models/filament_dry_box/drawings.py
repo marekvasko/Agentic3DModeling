@@ -1,4 +1,5 @@
-"""Section drawings of the dry box -> ``docs/sections.png``, ``docs/cartridge.png``.
+"""Section drawings and renders of the dry box -> ``docs/sections.png``,
+``docs/cartridge.png``, ``docs/cartridge_renders.png``.
 
     uv run python -m models.filament_dry_box.drawings
 
@@ -280,9 +281,70 @@ def draw_cartridge(p, out: Path) -> Path:
     return out
 
 
+def _render(ax, shapes: dict, elev: float, azim: float, title: str, tol: float = 0.02) -> None:
+    """Shaded 3D view of ``{colour key: shape}`` (same shading as tools.render)."""
+    import numpy as np
+    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+
+    from tools.mesh import to_trimesh
+    from tools.render import _shade
+
+    meshes = {k: to_trimesh(v, tol, 0.08) for k, v in shapes.items()}
+    tris = np.vstack([m.vertices[m.faces] for m in meshes.values()])
+    cols = np.vstack([_shade(m, COL.get(k) or COL[k.split("_")[0]]) for k, m in meshes.items()])
+    pc = Poly3DCollection(tris, linewidths=0)
+    pc.set_facecolor(np.hstack([cols, np.ones((len(cols), 1))]))
+    ax.add_collection3d(pc)
+    allv = tris.reshape(-1, 3)
+    lo, hi = allv.min(0), allv.max(0)
+    ctr, span = (lo + hi) / 2, (hi - lo).max() / 2 * 0.8
+    for i, setlim in enumerate((ax.set_xlim, ax.set_ylim, ax.set_zlim)):
+        setlim(ctr[i] - span, ctr[i] + span)
+    ax.set_box_aspect((1, 1, 1))
+    ax.view_init(elev, azim)
+    ax.set_proj_type("ortho")
+    ax.set_axis_off()
+    ax.set_title(title, fontsize=9)
+
+
+def draw_renders(p, out: Path) -> Path:
+    """Renders of the cartridge, its lid and the mount ring on the tub's back face."""
+    from build123d import Box, Pos, Rot
+
+    b = M.build(p)
+    pl = M.placed(p)
+    tub = pl["tub"]
+    cart, lid = b["cartridge"], b["cartridge_lid"]
+    ro = p.cart_od / 2 + p.mount_ring_t + 6
+    patch = tub & Pos(0, 0, p.back_t + p.mount_h / 2) * Box(2 * ro, 2 * ro, p.mount_h + 2 * p.back_t + 1)
+    back_half = Pos(0, 100, 0) * Box(400, 200, 400)          # keeps y > 0: cut along the axis
+    fig = plt.figure(figsize=(18, 11.5), dpi=140)
+    ax = [fig.add_subplot(2, 3, i + 1, projection="3d") for i in range(6)]
+    _render(ax[0], {"cartridge": cart}, 28, -60,
+            "1  cartridge body, open end up: 3 lugs inside the rim hold the lid")
+    _render(ax[1], {"cartridge": Rot(180, 0, 0) * cart}, 28, -60,
+            "2  cartridge body upside down: 3 foot lugs clip into the mount ring")
+    _render(ax[2], {"cartridge_lid": lid}, 38, -60,
+            "3  lid, inner side up: thick plug ring with 3 blind J-grooves")
+    _render(ax[3], {"tub": patch & back_half}, 40, -78,
+            "4  mount ring on the tub's back face, near half cut away to show the J-grooves")
+    _render(ax[4], {"tub": patch & back_half, "cartridge": pl["cartridge"] & back_half
+                    & Pos(0, 0, p.back_t + 9) * Box(200, 200, 18)}, 22, -78,
+            "5  cut-away: cartridge foot locked in the mount ring")
+    _render(ax[5], {"tub": patch & back_half, "cartridge": pl["cartridge"] & back_half,
+                    "cartridge_lid": pl["cartridge_lid"] & back_half}, 18, -78,
+            "6  cut-away: cartridge and lid on the back face", tol=0.04)
+    fig.suptitle("filament_dry_box - silica gel cartridge, lid and mount", fontsize=11)
+    fig.tight_layout()
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
 def main() -> None:
     print(draw_sections(M.Params(), DOCS / "sections.png"))
     print(draw_cartridge(M.Params(), DOCS / "cartridge.png"))
+    print(draw_renders(M.Params(), DOCS / "cartridge_renders.png"))
 
 
 if __name__ == "__main__":

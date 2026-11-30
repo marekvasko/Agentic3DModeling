@@ -57,6 +57,7 @@ width and height, out of a 220 mm bed (215 recommended).
 
 ![sections](docs/sections.png)
 ![cartridge](docs/cartridge.png)
+![cartridge renders](docs/cartridge_renders.png)
 ![front elevation](docs/front_elevation.png)
 ![exploded](docs/preview.png)
 ![open](docs/open.png)
