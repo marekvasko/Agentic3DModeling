@@ -89,25 +89,40 @@ class Params:
     solder_clear: float = 2.2    # plate to board: room for trimmed pins / wiring
     pin_stub: float = 1.5        # header pins trimmed to this below the board
     rail_w: float = 2.0          # board seat rails under the board's long edges
-    lead_notch_w: float = 3.5    # notch for the battery leads (X) ...
-    lead_notch_l: float = 6.0    # ... (Y), top right corner
+    lead_slot_w: float = 4.0     # battery-lead windows in the partition (X) ...
+    lead_slot_inset: float = 0.5 # ... from the pocket's right-hand wall
+    lead_low_h: float = 5.5      # lower window: out of the battery pocket (Z height)
+    lead_low_z: float = 1.5      # ... starting this far above the pocket floor
+    lead_high_h: float = 2.8     # upper window: back in above the carrier plate
     rest_from_centre: float = -2.0   # display rest wall: start X rel. to display centre
-    rest_edge_inset: float = 1.0     # ... and stop this far before the display's end
+    rest_edge_inset: float = 7.0     # ... and stop this far before the display's end
+                                     # (leaves the battery leads a way under the board)
 
     # --- sensor bay (BME280)
     bay_h: float = 6.5           # inside height of the bay (Y)
     bme_x: float = -9.0          # X of the BME280 breakout centre
     bme_pin_z: float = 2.5       # header pin row above the carrier plate top (Z)
     bme_fit: float = 0.25        # clearance round the BME280 PCB in its rails
-    bme_rail_t: float = 1.2      # rail web thickness
-    bme_lip_w: float = 0.8       # rail lip under the PCB edge
-    bme_lip_t: float = 1.0       # rail lip thickness
+    bme_rail_t: float = 1.2      # guide web thickness (no lips: the antenna goes under)
+    bme_guide_gap: float = 0.5   # guides end this far behind the cover hooks
+    heel_w: float = 3.0          # stop on the back wall behind the PCB's rear edge (X)
+    heel_dx: float = 2.0         # ... offset from the PCB centre, away from the sensor can
+    heel_t: float = 1.2          # ... (Y)
+    heel_lap: float = 1.0        # ... overlap with the PCB (Z)
+    hook_l: float = 2.0          # cover hooks: foot length along Z, behind the header
+    hook_w: float = 0.8          # ... foot reach under the PCB edge
+    hook_t: float = 1.0          # ... foot thickness
+    hook_pad_clear: float = 0.4  # ... foot stays this far behind the header solder pads
+    pad_r: float = 0.9           # solder pad radius of a header pin
     pin_slot_play: float = 0.45  # play round the header pins in the partition slot
     vent_w: float = 1.6          # vent slot width (bridged, <= 10 mm)
     vent_pitch: float = 4.0      # vent slot pitch
     vent_margin: float = 2.5     # solid wall kept at slot ends
     antenna_fit: float = 0.5     # play round the FPC antenna on the bay's end wall
-    side_vent_h: float = 3.5     # side vent slot height (Y) from the end wall (bridged)
+    side_vent_h: float = 4.5     # side vent slot height (Y) from the end wall (bridged)
+    back_vent_l: float = 5.0     # vent slots in the back wall under the bay (Y)
+    back_vent_bar: float = 1.2   # bar between two back vent slots
+    back_vent_clear: float = 0.6 # back vents keep this far from guides and heel
     coax_notch_w: float = 1.6    # notch in the partition rim for the antenna coax
     coax_notch_h: float = 2.0
 
@@ -134,7 +149,6 @@ class Params:
     hold_clear: float = 1.0      # rib starts this far above the display's upper edge
     stop_w: float = 4.0          # BME280 retaining finger width
     stop_t: float = 2.4          # ... and thickness (Y), centred on the PCB
-    lip_pin_clear: float = 0.5   # BME rail lips stop this far behind the header spacer
     front_vent_inset: float = 0.8    # front vents shorter than the bay height, per end
     coax_inset: float = 1.0      # coax notch from the right lip
     pry_w: float = 8.0           # pry notch under the cover
@@ -339,6 +353,58 @@ def side_vent_z(p: Params, L: Layout) -> tuple[float, float]:
     return p.back_t + p.vent_margin, L.z_fi - 2 * p.vent_margin
 
 
+def lead_windows(p: Params, L: Layout) -> tuple[float, float, list[tuple[float, float]]]:
+    """Battery-lead windows in the partition: (x0, x1, [(z0, z1) lower, upper]).
+
+    The leads leave the pocket through the lower window into the edge of the sensor bay,
+    rise there, and come back through the upper window above the carrier plate. They are
+    at the end of the partition opposite the BME280."""
+    side = 1 if p.bme_x < 0 else -1
+    edge = (L.px1 if side > 0 else L.px0) - side * p.lead_slot_inset
+    x0, x1 = sorted((edge, edge - side * p.lead_slot_w))
+    z_low = p.back_t + p.lead_low_z
+    return x0, x1, [(z_low, z_low + p.lead_low_h), (L.z_car + 0.2, L.z_car + 0.2 + p.lead_high_h)]
+
+
+def bme_hook_z(p: Params, L: Layout) -> tuple[float, float]:
+    """Z range where the cover hooks reach under the BME280 PCB: just behind the header."""
+    z1 = L.bme_pin_zc - p.pad_r - p.hook_pad_clear
+    return z1 - p.hook_l, z1
+
+
+def bme_heel_x(p: Params) -> tuple[float, float]:
+    """Heel X range: on the mounting-hole half of the PCB, clear of the sensor can."""
+    bm = p.parts.bme
+    c = p.bme_x + (p.heel_dx if bm.sensor_cx < 0 else -p.heel_dx)
+    return c - p.heel_w / 2, c + p.heel_w / 2
+
+
+def back_vent_xs(p: Params, L: Layout) -> list[float]:
+    """Back-wall vent slot centres under the bay: as many as fit between the guides,
+    the heel and the walls, so that slots end up right under the sensor can too."""
+    bm = p.parts.bme
+    blocked = [bme_heel_x(p)]
+    for s in (-1, 1):
+        xe = p.bme_x + s * (bm.w / 2 + p.bme_fit)
+        blocked.append(tuple(sorted((xe, xe + s * p.bme_rail_t))))
+    edges = [L.x_lo + p.vent_margin - p.back_vent_clear]
+    for a, b in sorted(blocked):
+        edges += [a, b]
+    edges.append(L.x_hi - p.vent_margin + p.back_vent_clear)
+    pitch = p.vent_w + p.back_vent_bar
+    out: list[float] = []
+    for a, b in zip(edges[::2], edges[1::2]):
+        a, b = a + p.back_vent_clear, b - p.back_vent_clear
+        n = int((b - a - p.vent_w) // pitch) + 1 if b - a >= p.vent_w else 0
+        out += [(a + b) / 2 + (i - (n - 1) / 2) * pitch for i in range(n)]
+    return out
+
+
+def back_vent_y(p: Params, L: Layout) -> tuple[float, float]:
+    """Back vents start at the end wall, so they open into the gap in front of the sensor."""
+    return L.y_bay0, L.y_bay0 + p.back_vent_l
+
+
 def pin_slot(p: Params, L: Layout) -> tuple[float, float, float]:
     """Slot in the partition for the BME280 header pins (x0, x1, z0); open to the rim."""
     bm = p.parts.bme
@@ -415,18 +481,27 @@ def base(p: Params | None = None) -> Part:
     part -= _box(sx0, sx1, L.y_bay1 - 0.1, L.ym0 + 0.1, sz0, L.z_fi + 1)
     cx0, cx1, cz0 = coax_notch(p, L)
     part -= _box(cx0, cx1, L.y_bay1 - 0.1, L.ym0 + 0.1, cz0, L.z_fi + 1)
-    # BME280 rails: the PCB slides in from the front, parts side facing the vents
+    # back-wall vents under the bay (first layers on the bed: plain holes)
+    by0, by1 = back_vent_y(p, L)
+    for x in back_vent_xs(p, L):
+        part -= _box(x - p.vent_w / 2, x + p.vent_w / 2, by0, by1, -0.1, p.back_t + 0.1)
+    # battery-lead windows in the partition
+    lx0, lx1, zs = lead_windows(p, L)
+    for z0, z1 in zs:
+        part -= _box(lx0, lx1, L.y_bay1 - 0.1, L.ym0 + 0.1, z0, z1)
+    # BME280 guides: two plain webs either side of the PCB (it slides in from the front)
+    # and a heel behind its rear edge. Nothing reaches under the PCB, so the antenna can
+    # be pressed onto the end wall first; the cover's hooks hold the front end.
     y_face = L.bme_y - bm.t                     # sensor-side face of the PCB
-    z_end = L.bme_z + bm.l / 2                  # front edge of the PCB
+    z_guide = bme_hook_z(p, L)[0] - p.bme_guide_gap
     for s in (-1, 1):
         xe = p.bme_x + s * (bm.w / 2 + p.bme_fit)
         web = sorted((xe, xe + s * p.bme_rail_t))
-        lip = sorted((xe + s * p.bme_rail_t, xe - s * (p.bme_fit + p.bme_lip_w)))
-        part += _box(web[0], web[1], y_face - p.bme_fit - p.bme_lip_t, L.y_bay1 + 0.01,
-                     p.back_t - 0.01, z_end)
-        z_lip = L.bme_pin_zc - bm.header.spacer_w / 2 - p.lip_pin_clear   # clear of joints
-        part += _box(lip[0], lip[1], y_face - p.bme_fit - p.bme_lip_t, y_face - p.bme_fit,
-                     p.back_t - 0.01, z_lip)
+        part += _box(web[0], web[1], y_face, L.y_bay1 + 0.01, p.back_t - 0.01, z_guide)
+    z_rear = L.bme_z - bm.l / 2                 # rear edge of the PCB
+    hx0, hx1 = bme_heel_x(p)
+    part += _box(hx0, hx1, y_face - p.bme_fit - p.heel_t, y_face - p.bme_fit,
+                 p.back_t - 0.01, z_rear + p.heel_lap)
     # pry notch under the cover, bottom wall
     part -= _box(-p.pry_w / 2, p.pry_w / 2, -0.1, p.wall / 2, L.z_fi - p.pry_h, L.z_fi + 1)
     return part
@@ -442,16 +517,12 @@ def carrier(p: Params | None = None) -> Part:
     bx0, bx1 = L.board_x - pb.w / 2, L.board_x + pb.w / 2
     # seat rails under the board's long margins
     part += _box(L.x_lo + s, bx0 + p.rail_w, L.by0, L.by1, L.z_car - 0.01, L.z_b0)
-    part += _box(bx1 - p.rail_w, L.x_hi - s, L.by0, L.by1 - p.lead_notch_l, L.z_car - 0.01,
-                 L.z_b0)
+    part += _box(bx1 - p.rail_w, L.x_hi - s, L.by0, L.by1, L.z_car - 0.01, L.z_b0)
     # fence on the right of the board (the tray wall is the fence on the left)
-    part += _box(bx1 + p.fit, L.x_hi - s, L.by0, L.by1 - p.lead_notch_l, L.z_car - 0.01, L.z_b1)
+    part += _box(bx1 + p.fit, L.x_hi - s, L.by0, L.by1, L.z_car - 0.01, L.z_b1)
     # display rest = lower end stop of the board
     rx0, rx1, ry0, ry1 = rest_wall(p, L)
     part += _box(rx0, rx1, ry0, ry1, L.z_car - 0.01, L.z_mod - p.slide)
-    # battery lead notch, top right
-    part -= _box(L.x_hi - s - p.lead_notch_w, L.x_hi, L.ym1 - s - p.lead_notch_l, L.ym1,
-                 L.z_pocket - 1, L.z_b1 + 1)
     return part
 
 
@@ -497,6 +568,17 @@ def cover(p: Params | None = None) -> Part:
     y_mid = L.bme_y - bm.t / 2
     part += _box(p.bme_x - p.stop_w / 2, p.bme_x + p.stop_w / 2, y_mid - p.stop_t / 2, y_mid + p.stop_t / 2,
                  L.bme_z + bm.l / 2 + p.fit, L.z_fi + 0.01)
+    # hooks either side of the BME280: a post beside the PCB edge with a foot under its
+    # sensor face, just behind the header. They take the place of the old rail lips.
+    y_face = L.bme_y - bm.t
+    hz0, hz1 = bme_hook_z(p, L)
+    for s in (-1, 1):
+        xe = p.bme_x + s * (bm.w / 2 + p.bme_fit)
+        post = sorted((xe, xe + s * p.bme_rail_t))
+        foot = sorted((xe + s * p.bme_rail_t, xe - s * (p.bme_fit + p.hook_w)))
+        y_foot = y_face - p.bme_fit - p.hook_t
+        part += _box(post[0], post[1], y_foot, L.bme_y, hz0, L.z_fi + 0.01)
+        part += _box(foot[0], foot[1], y_foot, y_face - p.bme_fit, hz0, hz1)
     # tongue closing the pin slot above the pins (keeps warm air out of the bay)
     sx0, sx1, _ = pin_slot(p, L)
     z_pins = L.bme_pin_zc + bm.header.pin_w / 2 + p.pin_slot_play
@@ -530,7 +612,9 @@ def components(p: Params | None = None) -> dict[str, Part]:
     # stuck to the end wall, feed towards the bay, feed end away from the BME280
     out["antenna"] = Pos((ax0 + ax1) / 2, L.y_bay0, (az0 + az1) / 2) \
         * Rot(-90, 0, 0) * Rot(0, 0, -90 if p.bme_x < 0 else 90) * C.antenna(cp.antenna)
-    out["battery"] = Pos((L.px0 + L.px1) / 2, (L.py0 + L.py1) / 2, p.back_t) * C.battery(bat)
+    # protection PCB and leads at the sensor-bay end, next to the lead windows
+    out["battery"] = Pos((L.px0 + L.px1) / 2, (L.py0 + L.py1) / 2, p.back_t) \
+        * Rot(0, 0, 180) * C.battery(bat)
     return out
 
 

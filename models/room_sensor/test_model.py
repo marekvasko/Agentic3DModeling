@@ -201,13 +201,15 @@ def test_r5_bme280_sits_in_its_own_bay_below_everything(comps):
 def test_r5_partition_separates_the_bay(printed):
     wall = _box(L.x_lo, L.x_hi, L.y_bay1 + P.slide, L.ym0 - P.slide, P.back_t, L.z_fi)
     solid = (_ivol(printed["base"], wall) + _ivol(printed["cover"], wall)) / wall.volume
-    assert solid >= 0.965, f"partition only {solid:.1%} closed"
+    assert solid >= 0.93, f"partition only {solid:.1%} closed"
     assert P.partition_t >= 1.2
     # what stays open: the pins' own slot height and the coax notch
     sx0, sx1, _ = M.pin_slot(P, L)
     pins_h = CP.bme.header.pin_w + 2 * P.pin_slot_play
-    open_mm2 = (sx1 - sx0) * pins_h + P.coax_notch_w * P.coax_notch_h
-    assert open_mm2 <= 18
+    lx0, lx1, zs = M.lead_windows(P, L)
+    leads = sum((lx1 - lx0) * (z1 - z0) for z0, z1 in zs)
+    open_mm2 = (sx1 - sx0) * pins_h + P.coax_notch_w * P.coax_notch_h + leads
+    assert open_mm2 <= 52            # of 1000 mm2; the lead windows are mostly full of wire
 
 
 def test_r5_bay_is_ventilated(printed):
@@ -217,8 +219,20 @@ def test_r5_bay_is_ventilated(printed):
     front = [x for x in xs if abs(x - P.bme_x) >= P.stop_w / 2 + P.vent_w]
     sides = 2 * P.side_vent_h * (vz1 - vz0)
     out = len(front) * P.vent_w * (P.bay_h - 2 * P.front_vent_inset)
-    assert sides >= 100 and out >= 50, f"vents: sides {sides:.0f}, cover {out:.0f} mm2"
+    bxs = M.back_vent_xs(P, L)
+    by0, by1 = M.back_vent_y(P, L)
+    back = len(bxs) * P.vent_w * (by1 - by0)
+    assert sides >= 100 and out >= 50 and back >= 75, (sides, out, back)
+    for x in bxs:                 # through the back wall, into the bay
+        assert _ivol(printed["base"], _box(x - 0.5, x + 0.5, by0 + 1, by1 - 1, 0, P.back_t)) < EPS
+    assert by1 <= L.y_bay1 - 1.2
+    assert min(b - a for a, b in itertools.pairwise(bxs)) >= P.vent_w + 1.2 - 1e-6
+    # at least two back slots open straight into the gap in front of the sensor can
+    sx = P.bme_x + CP.bme.sensor_cx
+    assert sum(1 for x in bxs if abs(x - sx) <= 2.5) >= 2
+    assert by0 <= L.bme_y - CP.bme.top_h - 0.5 and by0 == pytest.approx(L.y_bay0)
     assert P.side_vent_h <= 10 and P.bay_h - P.side_vent_h >= 1.2   # bridge, bar above
+    assert P.side_vent_h >= 4.5
     zs, y = (vz0 + vz1) / 2, (L.y_bay0 + L.y_bay1) / 2
     ys = L.y_bay0 + P.side_vent_h / 2
     for x in (L.ox0, L.x_hi):   # the slots really go through the walls
@@ -282,21 +296,54 @@ def test_r5_coax_has_a_route(printed, comps):
 
 def test_r5_bme280_is_held_and_slides_in_from_the_front(printed, comps):
     bm = CP.bme
-    assert P.bay_h >= bm.header.spacer_h + bm.t + P.bme_fit + P.bme_lip_t
     assert P.bay_h - bm.header.spacer_h - bm.top_h >= 1.0     # air under the sensor
-    # rail lips are under both PCB edges
-    y = L.bme_y - bm.t - P.bme_fit - P.bme_lip_t / 2
-    for s in (-1, 1):
-        x = P.bme_x + s * (bm.w / 2 - 0.3)
-        probe = _box(x - 0.1, x + 0.1, y - 0.1, y + 0.1, L.bme_z - 1, L.bme_z + 1)
-        assert _ivol(printed["base"], probe) == pytest.approx(probe.volume, rel=1e-3)
-    for dz in (2, 6, 12, 20):   # insertion path along Z is free
+    y_face = L.bme_y - bm.t
+    for dz in (2, 6, 12, 20):   # insertion path along Z is free (cover off)
         assert _ivol(printed["base"], Pos(0, 0, dz) * comps["bme280"]) < EPS
-    # the cover finger stops it sliding back out
+    # X: a guide web either side of the PCB
+    for s in (-1, 1):
+        x = P.bme_x + s * (bm.w / 2 + P.bme_fit + P.bme_rail_t / 2)
+        probe = _box(x - 0.2, x + 0.2, y_face + 0.2, L.bme_y - 0.2, L.bme_z - 4, L.bme_z - 3)
+        assert _ivol(printed["base"], probe) == pytest.approx(probe.volume, rel=1e-3)
+    # towards the end wall: heel behind the rear edge (base) + two hook feet (cover)
+    hx0, hx1 = M.bme_heel_x(P)
+    z_rear = L.bme_z - bm.l / 2
+    heel = _box(hx0 + 0.2, hx1 - 0.2, y_face - P.bme_fit - 0.5, y_face - P.bme_fit,
+                z_rear + 0.1, z_rear + P.heel_lap - 0.1)
+    assert _ivol(printed["base"], heel) == pytest.approx(heel.volume, rel=1e-3)
+    hz0, hz1 = M.bme_hook_z(P, L)
+    for s in (-1, 1):
+        xe = P.bme_x + s * bm.w / 2
+        foot = _box(*sorted((xe - s * 0.1, xe - s * (P.hook_w - 0.1))), y_face - P.bme_fit - 0.5,
+                    y_face - P.bme_fit, hz0 + 0.1, hz1 - 0.1)
+        assert _ivol(printed["cover"], foot) == pytest.approx(foot.volume, rel=1e-3)
+    # heel and feet touch bare PCB only: clear of sensor can, hole and solder pads
+    sensor_z0 = L.bme_z + bm.sensor_cy - bm.sensor_w / 2
+    hole_z0 = L.bme_z + bm.hole_cy - bm.hole_d / 2
+    assert z_rear + P.heel_lap <= min(sensor_z0, hole_z0) - 0.1
+    assert hz1 <= L.bme_pin_zc - P.pad_r - 0.3 and hz0 >= L.bme_z + bm.hole_cy + bm.hole_d / 2
+    # out of the front: the cover finger
     front_edge = L.bme_z + bm.l / 2
     probe = _box(P.bme_x - 1, P.bme_x + 1, L.bme_y - bm.t, L.bme_y, front_edge + P.fit,
                  front_edge + P.fit + 1)
     assert _ivol(printed["cover"], probe) == pytest.approx(probe.volume, rel=1e-3)
+
+
+def test_r5_antenna_can_be_pressed_on_with_nothing_over_it(printed, comps):
+    """No rail lips any more: with the cover off, nothing of the tray is closer to the
+    end wall than the PCB face except the small heel at the back, and the antenna (feed
+    blob included) slides straight in from the front."""
+    bm = CP.bme
+    y_face = L.bme_y - bm.t
+    hx0, hx1 = M.bme_heel_x(P)
+    ax0, ax1, az0, az1 = M.antenna_zone(P, L)
+    over = _box(ax0, ax1, L.y_bay0, y_face - P.bme_fit - 0.01, az0, az1)
+    heel = _box(hx0 - 0.01, hx1 + 0.01, L.y_bay0, y_face, P.back_t, az1)
+    assert _ivol(printed["base"], over) - _ivol(printed["base"] & heel, over) < EPS
+    for dz in (1, 5, 12, 22):
+        assert _ivol(printed["base"], Pos(0, 0, dz) * comps["antenna"]) < EPS
+    a = CP.antenna
+    assert (y_face - P.bme_fit - P.heel_t) - (L.y_bay0 + a.t) >= 0.5   # FPC passes the heel
 
 
 # ---------------------------------------------------------------------- R6 display
@@ -389,7 +436,8 @@ def test_r10_printable(parts, name):
 
 def test_r10_walls_and_features():
     assert min(P.wall, P.back_t, P.front_t, P.partition_t, P.lip_t, P.bme_rail_t) >= 1.2
-    assert min(P.carrier_t, P.ring_t, P.bme_lip_w, P.bme_lip_t, P.radar_wall, P.hold_w) >= 0.8
+    assert min(P.carrier_t, P.ring_t, P.hook_w, P.hook_t, P.radar_wall, P.hold_w) >= 0.8
+    assert min(P.heel_t, P.back_vent_bar) >= 1.2
     # wall left at the outer corner (inner corner is sharp, outer one is rounded)
     c = P.corner_r - math.hypot(P.corner_r - P.wall, P.corner_r - P.wall)
     assert c >= 1.2
@@ -407,12 +455,14 @@ def test_r10_support_free(parts, name):
     tris = m.triangles[over]
     area = m.area_faces[over].sum()
     if name == "base":
-        # the two side vent slot tops: 3.5 mm bridges
-        assert area <= 2 * P.side_vent_h * P.wall + 1.0, f"unexpected overhang {area:.1f} mm2"
+        # bridges: two side vent slot tops (4.5 mm) and two lead windows (4 mm)
+        allowed = 2 * P.side_vent_h * P.wall + 2 * P.lead_slot_w * P.partition_t
+        assert area <= allowed + 1.0, f"unexpected overhang {area:.1f} mm2"
     elif name == "cover":
-        # the radar thin zone is a 0.2 mm deep recess in the first layers' top: not an
-        # overhang in print orientation; nothing else may hang
-        assert area <= 1.0, f"unexpected overhang {area:.1f} mm2"
+        # only the two BME hook feet: 1 mm cantilevers at the very top of the print
+        allowed = 2 * (P.hook_w + P.bme_fit) * P.hook_l
+        assert area <= allowed + 1.0, f"unexpected overhang {area:.1f} mm2"
+        assert P.hook_w + P.bme_fit <= 1.2
     else:
         assert area <= 1.0, f"unexpected overhang {area:.1f} mm2 at {tris[:1]}"
 
@@ -458,14 +508,14 @@ def test_r11_cover_is_located_in_every_direction(printed, comps):
             assert _ivol(c, moved) < EPS, f"cover pushed {dx, dy} loads {n}"
 
 
-def test_r5_bme_rails_keep_clear_of_the_header_joints(printed):
+def test_r5_nothing_touches_the_bme_header_joints(printed):
     bm = CP.bme
     y_face = L.bme_y - bm.t
     for i in range(bm.n_pins):       # pad-sized keep-out on the sensor side of each pin
         x = P.bme_x + (i - (bm.n_pins - 1) / 2) * bm.header.pitch
-        pad = _box(x - 0.9, x + 0.9, y_face - 1.2, y_face, L.bme_pin_zc - 0.9,
-                   L.bme_pin_zc + 0.9)
-        assert _ivol(printed["base"], pad) < EPS, "rail lip under a solder joint"
+        pad = _box(x - P.pad_r, x + P.pad_r, y_face - 1.5, y_face, L.bme_pin_zc - P.pad_r,
+                   L.bme_pin_zc + P.pad_r)
+        assert _ivol(printed["base"], pad) < EPS and _ivol(printed["cover"], pad) < EPS
 
 
 def test_r1_estimated_dimensions_have_margin():
@@ -487,14 +537,37 @@ def test_r11_cover_holds_the_board_down(printed):
     assert _ivol(printed["cover"], probe) == pytest.approx(probe.volume, rel=1e-3)
 
 
-def test_r11_battery_leads_have_a_way_up(printed):
+def test_r11_battery_leads_have_a_route(printed, comps):
+    """Pocket -> lower window -> edge of the bay -> upper window above the carrier ->
+    under the board. Each probe is big enough for both leads side by side."""
     d = CP.battery.lead_d
-    assert P.lead_notch_w >= 2 * d and P.lead_notch_l >= 2 * d
-    chan = _box(L.x_hi - P.slide - P.lead_notch_w + 0.2, L.x_hi - P.slide - 0.2,
-                L.ym1 - P.lead_notch_l + 0.2, L.ym1 - P.slide - 0.2, L.z_pocket, L.z_b1)
-    assert _ivol(printed["carrier"], chan) < EPS
-    bx1 = L.board_x + CP.board.w / 2
-    assert L.x_hi - bx1 >= d                      # beside the board
+    lx0, lx1, ((zl0, zl1), (zh0, zh1)) = M.lead_windows(P, L)
+    assert lx1 - lx0 >= 2 * d + 0.8 and zl1 - zl0 >= 2 * d and zh1 - zh0 >= d + 1.0
+    assert zh0 >= L.z_car and zh1 <= L.z_b0 + CP.board.t          # lands under the board
+    assert lx0 >= L.px0 and lx1 <= L.px1                           # inside the pocket width
+    xm0, xm1 = lx0 + 0.3, lx1 - 0.3
+    probes = {
+        "lower window": _box(xm0, xm1, L.y_bay1, L.ym0, zl0 + 0.2, zl1 - 0.2),
+        "rise in the bay": _box(xm0, xm1, L.y_bay1 - d - 0.3, L.y_bay1 - 0.1, zl0 + 0.2,
+                                zh1 - 0.2),
+        "upper window": _box(xm0, xm1, L.y_bay1, L.ym0, zh0 + 0.1, zh1 - 0.1),
+        "over the carrier edge": _box(xm0, xm1, L.ym0, L.display.y0 - 0.2, zh0 + 0.1,
+                                      zh0 + 0.1 + d),
+        "under the board": _box(xm0 - 3.5, xm0 - 0.5, L.ym0 + 0.5, L.by0 + 8, L.z_car + 0.1,
+                                L.z_car + 0.1 + d),
+    }
+    solids = {**printed, **comps}
+    for where, probe in probes.items():
+        for n, part in solids.items():
+            assert _ivol(part, probe) < EPS, f"battery leads blocked {where} by {n}"
+    # the battery's lead end is at the windows; the BME280 is at the other end of the bay
+    bat = comps["battery"]
+    pcm_end = _box(L.px0, L.px1, L.py0, L.py0 + CP.battery.pcm_l + 0.5, P.back_t,
+                   P.back_t + CP.battery.t)
+    assert _ivol(bat, pcm_end) < 0.8 * pcm_end.volume             # stepped PCM end is here
+    assert abs((lx0 + lx1) / 2 - P.bme_x) >= 20
+    side = 1 if P.bme_x < 0 else -1
+    assert (lx0 - (P.bme_x + side * (CP.bme.w / 2 + P.bme_fit + P.bme_rail_t))) * side >= 15
 
 
 # -------------------------------------------------------------------- R12 hygiene

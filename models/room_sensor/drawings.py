@@ -123,12 +123,11 @@ def _wire_pts(w) -> list[tuple[float, float]]:
             if d1 < d0:
                 seg.reverse()
         pts.extend(seg)
-    if len(pts) > 2:   # the first edge may itself have been the wrong way round
-        first = w.order_edges()[0]
-        a, b = first.position_at(0), first.position_at(1)
-        nxt = pts[2 if first.geom_type.name == "LINE" else 12]
-        if (a.X - nxt[0]) ** 2 + (a.Y - nxt[1]) ** 2 < (b.X - nxt[0]) ** 2 + (b.Y - nxt[1]) ** 2:
-            k = 2 if first.geom_type.name == "LINE" else 12
+    edges = w.order_edges()
+    k = 2 if edges[0].geom_type.name == "LINE" else 12
+    if len(pts) > k:   # the first edge may itself have been the wrong way round
+        (ax_, ay_), (bx_, by_), nxt = pts[0], pts[k - 1], pts[k]
+        if (ax_ - nxt[0]) ** 2 + (ay_ - nxt[1]) ** 2 < (bx_ - nxt[0]) ** 2 + (by_ - nxt[1]) ** 2:
             pts[:k] = reversed(pts[:k])
     return pts
 
@@ -173,10 +172,12 @@ def draw_sections(p, out: Path) -> Path:
     # Plane.YZ: local x = case Y, local y = case Z ; Plane.XZ: local x = X, local y = Z
     _section(axes[0, 0], shapes, "x", L.xiao.x,
              f"A: lengthwise through the XIAO / USB-C (x = {L.xiao.x:.1f}); front is up")
-    _section(axes[0, 1], shapes, "x", p.bme_x,
-             f"B: lengthwise through the BME280 bay (x = {p.bme_x:.1f})")
-    _section(axes[1, 0], shapes, "y", L.xiao.y,
-             f"C: across XIAO + radar (y = {L.xiao.y:.1f})")
+    lx0, lx1, _ = M.lead_windows(p, L)
+    _section(axes[0, 1], shapes, "x", (lx0 + lx1) / 2,
+             f"B: lengthwise through the battery-lead windows (x = {(lx0 + lx1) / 2:.1f})")
+    yb = L.bme_y - p.parts.bme.t / 2
+    _section(axes[1, 0], shapes, "y", yb,
+             f"C: across the sensor bay through the BME280 PCB (y = {yb:.1f})")
     _section(axes[1, 1], shapes, "y", L.display.y,
              f"D: across the display (y = {L.display.y:.1f})")
     handles, labels = [], []
