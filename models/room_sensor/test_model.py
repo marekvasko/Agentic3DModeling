@@ -99,10 +99,21 @@ def test_r2_every_header_pin_sits_on_a_hole_of_the_snapped_board():
     assert L.by1 - L.by0 == pytest.approx((P.snap_bottom_row - P.snap_top_row) * pb.pitch)
 
 
+def test_r2_battery_header_pins_reach_two_free_holes():
+    """JST-PH pins are 2.0 mm apart, the holes 2.54, and the header has to sit centred in
+    the strip: one pin is bent 0.2 mm, the other 0.7 mm."""
+    holes, pins = M.jst_holes(P, L), sorted(M.jst_pins(P, L), key=lambda q: -q[1])
+    used = {(round(x, 2), round(y, 2)) for m in (L.xiao, L.radar, L.display) for x, y in m.pins()}
+    for (hx, hy), (px, py) in zip(holes, pins):
+        assert (round(hx, 2), round(hy, 2)) not in used
+        assert L.by0 < hy < L.by1
+        assert math.hypot(hx - px, hy - py) <= 0.75
+
+
 def test_r2_board_layout_sketch_is_the_soldering_map():
     sk = M.sketches(P)["board_layout"]
     assert bbox2d(sk) == pytest.approx((CP.board.w, L.by1 - L.by0))
-    assert len(sk.faces()[0].inner_wires()) == 26
+    assert len(sk.faces()[0].inner_wires()) == 26 + 2      # + the battery header
     assert_min_feature_width(sk, 0.8)
 
 
@@ -110,8 +121,9 @@ def test_r2_board_layout_sketch_is_the_soldering_map():
 def test_r3_envelope_is_battery_plus_walls():
     bat = CP.battery
     assert L.width <= bat.w_max + 6.5            # <= 47.0: battery + ledges + walls
-    assert L.height <= bat.l_max + P.bay_h + 5.0  # battery + sensor bay + 3 walls
-    assert (L.width, L.height, L.depth) == pytest.approx((46.8, 63.9, 25.7), abs=0.05)
+    # battery + sensor bay + 3 walls + the connector strip's two extra hole rows
+    assert L.height <= bat.l_max + P.bay_h + 5.0 + 2 * CP.board.pitch
+    assert (L.width, L.height, L.depth) == pytest.approx((46.8, 66.55, 25.7), abs=0.05)
 
 
 def test_r3_no_dead_layer_in_the_stack():
@@ -121,7 +133,11 @@ def test_r3_no_dead_layer_in_the_stack():
     assert L.depth - stack <= 0.8               # only the two clearances
     # the cavity is no larger than the battery / the modules need
     assert (L.x_hi - L.x_lo) <= bat.w_max + P.pocket_fit + 2 * P.step_w + 0.6 + 1e-6
-    assert (L.ym1 - L.ym0) <= bat.l_max + P.pocket_fit + 1e-6
+    # length: exactly the module stack; the gap in it is exactly the connector's width
+    assert (L.ym1 - L.ym0) - (L.xiao.y1 - L.display.y0) <= P.usb_gap + P.fit + 1e-6
+    s0, s1 = M.connector_strip(P, L)
+    assert 0.15 <= (s1 - s0) - CP.battery_header.w <= 0.3
+    assert L.radar.y0 - L.xiao.y1 < 0 and L.radar.y0 - s0 >= 5.0     # strip runs on, >= 5 mm
     bx0 = L.board_x - CP.board.w / 2
     span = max(L.xiao.x1, L.radar.x1, L.display.x1) - min(L.xiao.x0, L.radar.x0, L.display.x0,
                                                            bx0)
@@ -173,18 +189,19 @@ def test_r4_carrier_rests_on_the_tray_steps(printed):
     bb = printed["carrier"].bounding_box()
     assert bb.min.Z == pytest.approx(L.z_pocket)
     ay0, ay1, _, _ = M.antenna_zone(P, L)
-    assert ay0 - L.ym0 >= 5.0 and L.ym1 - ay1 >= 2.5          # the two posts
+    ly0, ly1 = M.lead_space(P, L)
+    assert ay0 - L.py0 >= 5.0 and L.py1 - ay1 >= 3.0   # ledge either end of the antenna
     spots = [(L.x_lo + 0.5, (L.ym0 + L.ym1) / 2), (L.x_hi - 0.5, (L.ym0 + ay0) / 2),
-             (L.x_hi - 0.5, (ay1 + L.ym1) / 2)]
+             (0.0, (ly0 + ly1) / 2)]                    # ... and the block at the lead end
     for x, y in spots:   # tray material right under the plate, plate right above it
         under = _box(x - 0.2, x + 0.2, y - 0.5, y + 0.5, L.z_pocket - 0.5, L.z_pocket)
         assert _ivol(printed["base"], under) == pytest.approx(under.volume, rel=1e-3)
         plate = _box(x - 0.2, x + 0.2, y - 0.5, y + 0.5, L.z_pocket, L.z_pocket + 0.5)
         assert _ivol(printed["carrier"], plate) == pytest.approx(plate.volume, rel=1e-3)
-    # the battery cannot slide into the antenna recess: both posts stand beside it
-    bat = CP.battery
-    assert (L.py1 - L.py0) - bat.l < 2 * min(ay0 - L.ym0, L.ym1 - ay1)
-
+    # the block also stops the battery sliding into the lead space
+    assert ly1 - ly0 >= 2 * CP.battery.lead_d - 0.5
+    stop = _box(-1, 1, ly0 + 0.1, ly0 + 0.6, P.back_t + 1, P.back_t + 5)
+    assert _ivol(printed["base"], stop) == pytest.approx(stop.volume, rel=1e-3)
 
 def test_r4_display_free_edge_is_supported(printed):
     rx0, rx1, ry0, ry1 = M.rest_wall(P, L)
@@ -211,15 +228,13 @@ def test_r5_bme280_sits_in_its_own_bay_below_everything(comps):
 def test_r5_partition_separates_the_bay(printed):
     wall = _box(L.x_lo, L.x_hi, L.y_bay1 + P.slide, L.ym0 - P.slide, P.back_t, L.z_fi)
     solid = (_ivol(printed["base"], wall) + _ivol(printed["cover"], wall)) / wall.volume
-    assert solid >= 0.93, f"partition only {solid:.1%} closed"
+    assert solid >= 0.965, f"partition only {solid:.1%} closed"
     assert P.partition_t >= 1.2
     # what stays open: the pins' own slot height and the coax notch
     sx0, sx1, _ = M.pin_slot(P, L)
     pins_h = CP.bme.header.pin_w + 2 * P.pin_slot_play
-    lx0, lx1, zs = M.lead_windows(P, L)
-    leads = sum((lx1 - lx0) * (z1 - z0) for z0, z1 in zs)
-    open_mm2 = (sx1 - sx0) * pins_h + leads
-    assert open_mm2 <= 48            # of 1000 mm2; the lead windows are mostly full of wire
+    open_mm2 = (sx1 - sx0) * pins_h
+    assert open_mm2 <= 15            # of 1000 mm2: just the slot the header pins sit in
 
 
 def test_r5_bay_is_ventilated(printed):
@@ -296,35 +311,33 @@ def test_r5_antenna_sits_flat_on_the_side_wall(printed, comps):
 
 def test_r5_coax_is_short_and_has_a_route(printed, comps):
     """Feed -> down beside the board edge in the carrier notch -> onto the board under
-    the display corner -> under the radar -> up between radar and XIAO to the U.FL."""
+    the display's corner -> out into the connector strip -> along it -> up to the U.FL
+    at the XIAO's lower edge."""
     a = CP.antenna
     d = a.cable_d
     fy, fz = M.antenna_feed(P, L)
     nx0, ny0, _, _ = M.feed_notch(P, L)
+    s0, s1 = M.connector_strip(P, L)
     zt = L.z_b1 + 0.2                                  # just above the board
+    x_up = L.xiao.x + 4                                # beside the U.FL, clear of the plug
     probes = {
         "beside the board edge": _box(nx0 + 0.1, L.x_hi - a.t - 0.2, ny0 + 0.5,
                                       fy - a.feed_l / 2, fz - d / 2, fz + d / 2),
         "up onto the board": _box(nx0 + 0.1, nx0 + 0.1 + d, ny0 + 0.5, ny0 + 5, fz - d / 2,
                                   zt + d),
-        "under the display corner": _box(L.display.x1 - 8, nx0 + 0.1 + d, ny0 + 0.5,
-                                         ny0 + 0.5 + d, zt, zt + d),
-        "under the radar": _box(L.radar.x0 + 0.5, L.radar.x1 - 6, L.radar.y0 + 1,
-                                L.radar.y0 + 1 + d, zt, zt + d),
-        "between radar and xiao": _box((L.xiao.x1 + L.radar.x0 - d) / 2,
-                                       (L.xiao.x1 + L.radar.x0 + d) / 2, L.radar.y0 + 1,
-                                       L.radar.y0 + 6, zt, L.z_fi - 0.2),
+        "under the display corner": _box(L.display.x1 - 8, nx0 + 0.1 + d, s0 - 6, s0, zt,
+                                         zt + d),
+        "along the strip": _box(x_up, L.display.x1 - 8, s0 + 0.3, s0 + 0.3 + d, zt, zt + d),
+        # (the battery leads use the strip from 2 mm above its lower edge: see R11)
+        "up to the U.FL": _box(x_up, x_up + d, s0 + 0.3, s1 - 0.3, zt, L.z_fi - 0.3),
     }
-    assert L.radar.x0 - L.xiao.x1 >= d + 0.5
     solids = {**printed, **{k: v for k, v in comps.items() if k != "antenna"}}
     for where, probe in probes.items():
         for n, part in solids.items():
             assert _ivol(part, probe) < EPS, f"coax blocked {where} by {n}"
-    # length: down the notch, across under display / radar, up to the U.FL on the XIAO
-    gap_x = (L.xiao.x1 + L.radar.x0) / 2
-    run = (fy - ny0) + (L.x_hi - gap_x) + (L.radar.y0 + 3 - ny0) + (L.z_fi - zt) \
-        + (gap_x - L.xiao.x)
-    assert run <= 0.8 * a.cable_l, f"coax run {run:.0f} mm vs pigtail {a.cable_l:.0f}"
+    run = (fy - ny0) + (L.x_hi - x_up) + 6 + (L.z_fi - zt) + (x_up - L.xiao.x) + 3
+    assert run <= 65, f"coax run about {run:.0f} mm"
+    assert run <= 0.8 * a.cable_l
 
 
 def test_r5_bme280_is_held_and_slides_in_from_the_front(printed, comps):
@@ -465,9 +478,8 @@ def test_r10_support_free(parts, name):
     tris = m.triangles[over]
     area = m.area_faces[over].sum()
     if name == "base":
-        # bridges: side vent slot tops (4.5 mm), lead windows (4 mm), end vents (1.6 mm)
-        allowed = (2 * P.side_vent_h * P.wall + 2 * P.lead_slot_w * P.partition_t
-                   + len(M._vent_xs(P, L)) * P.vent_w * P.wall)
+        # bridges: side vent slot tops (4.5 mm) and end vents (1.6 mm)
+        allowed = 2 * P.side_vent_h * P.wall + len(M._vent_xs(P, L)) * P.vent_w * P.wall
         assert area <= allowed + 1.0, f"unexpected overhang {area:.1f} mm2"
     elif name == "cover":
         assert area <= 1.0, f"unexpected overhang {area:.1f} mm2"
@@ -546,39 +558,61 @@ def test_r11_cover_holds_the_board_down(printed):
 
 
 def test_r11_battery_leads_have_a_route(printed, comps):
-    """Pocket -> lower window -> edge of the bay -> upper window above the carrier ->
-    under the board. Each probe is big enough for both leads side by side."""
-    d = CP.battery.lead_d
-    lx0, lx1, ((zl0, zl1), (zh0, zh1)) = M.lead_windows(P, L)
-    assert lx1 - lx0 >= 2 * d + 0.8 and zl1 - zl0 >= 2 * d and zh1 - zh0 >= d + 1.0
-    assert zh0 >= L.z_car and zh1 <= L.z_b0 + CP.board.t          # lands under the board
-    assert lx0 >= L.px0 and lx1 <= L.px1                           # inside the pocket width
-    xm0, xm1 = lx0 + 0.3, lx1 - 0.3
+    """Battery lead end -> lead space behind it -> up through the carrier's corner notch
+    -> onto the board under the radar -> along the connector strip to the plug."""
+    bat, j = CP.battery, CP.battery_header
+    d = bat.lead_d
+    ly0, ly1 = M.lead_space(P, L)
+    nx0, _, ny0, ny1 = M.lead_notch(P, L)
+    s0, s1 = M.connector_strip(P, L)
+    bx1 = L.board_x + CP.board.w / 2
+    assert P.lead_notch_w >= 2 * d and P.lead_notch_l >= 2 * d
+    zt = L.z_b1 + 0.2
+    plug_x = L.jst_x + j.l - j.pin_from_back + j.plug_out          # outer end of the plug
     probes = {
-        "lower window": _box(xm0, xm1, L.y_bay1, L.ym0, zl0 + 0.2, zl1 - 0.2),
-        "rise in the bay": _box(xm0, xm1, L.y_bay1 - d - 0.3, L.y_bay1 - 0.1, zl0 + 0.2,
-                                zh1 - 0.2),
-        "upper window": _box(xm0, xm1, L.y_bay1, L.ym0, zh0 + 0.1, zh1 - 0.1),
-        "over the carrier edge": _box(xm0 - 3.5, xm1, L.ym0, L.display.y0 - 0.2, zh0 + 0.1,
-                                      zh0 + 0.1 + d),
-        "under the board": _box(xm0 - 3.5, xm0 - 0.5, L.ym0 + 0.5, L.by0 + 8, L.z_car + 0.1,
-                                L.z_car + 0.1 + d),
+        "lead space": _box(P.stop_block_w / 2 + 0.3, L.px1 - 0.3, ly0 + 0.3, ly1 - 0.3,
+                           P.back_t + 1, L.z_pocket),
+        "notch, past the board edge": _box(bx1 + 0.2, L.x_hi - 0.3, ny0 + 0.3, ny1 - 0.5,
+                                           L.z_pocket + 0.1, L.z_b1 + d),
+        "onto the board": _box(nx0 - 3, nx0 + 0.5, ny0 + 0.5, ny0 + 0.5 + 2 * d, zt, zt + d),
+        "under the radar": _box(nx0 - 3, nx0 - 3 + 2 * d, L.radar.y0 - 1, ny0 + 2, zt, zt + d),
+        "along the strip": _box(plug_x + 0.5, nx0 - 3 + 2 * d, s0 + 2.0, s0 + 2.0 + 2 * d,
+                                zt, zt + d),
     }
     solids = {**printed, **comps}
     for where, probe in probes.items():
         for n, part in solids.items():
             assert _ivol(part, probe) < EPS, f"battery leads blocked {where} by {n}"
-    # the battery's lead end is at the windows; the BME280 is at the other end of the bay
-    bat = comps["battery"]
-    bb = bat.bounding_box()                      # the full-thickness cell stops short of
-    corner = _box(-5, 5, bb.min.Y, bb.min.Y + CP.battery.pcm_l - 0.2,   # the lead end
-                  bb.max.Z - 1.5, bb.max.Z)
-    assert _ivol(bat, corner) < EPS, "battery not turned: cell body at the window end"
-    far = _box(-5, 5, bb.max.Y - 1.5, bb.max.Y, bb.max.Z - 1.5, bb.max.Z)
-    assert _ivol(bat, far) == pytest.approx(far.volume, rel=1e-3)
-    assert abs((lx0 + lx1) / 2 - P.bme_x) >= 20
-    side = 1 if P.bme_x < 0 else -1
-    assert (lx0 - (P.bme_x + side * (CP.bme.w / 2 + P.bme_fit + P.bme_rail_t))) * side >= 15
+    # the battery's lead end is at the lead space (cell body ends short of it)
+    bb = comps["battery"].bounding_box()
+    step = _box(-5, 5, bb.max.Y - bat.pcm_l + 0.2, bb.max.Y, bb.max.Z - 1.5, bb.max.Z)
+    assert _ivol(comps["battery"], step) < EPS and ly0 - bb.max.Y <= P.pocket_fit
+    assert L.x_hi - 0.3 - (bx1 + 0.2) >= d + 0.5
+    run = 12 + (ny0 - s1) + (nx0 - plug_x) + 8          # rise, under the radar, strip, slack
+    assert run <= 0.9 * 100, f"lead run about {run:.0f} mm vs 100 mm leads (GEB datasheet)"
+
+
+def test_r11_battery_plug_goes_in_after_assembly(printed, comps):
+    """Cover off, everything else in place: the plug slides into the header along the
+    strip, and the whole move is open to the front."""
+    j = CP.battery_header
+    mouth = L.jst_x + j.l - j.pin_from_back
+    s0, s1 = M.connector_strip(P, L)
+    z0 = L.z_b1 + (j.h - j.plug_h) / 2
+    path = _box(mouth + 0.05, mouth + j.plug_out + j.plug_travel, L.jst_y - j.plug_w / 2,
+                L.jst_y + j.plug_w / 2, z0, z0 + j.plug_h)
+    above = _box(mouth, mouth + j.plug_out + j.plug_travel, s0 + 0.2, s1 - 0.2,
+                 L.z_b1 + j.h, L.z_fi)
+    others = {k: v for k, v in comps.items() if k != "battery_header"}
+    for n, part in {**others, "base": printed["base"], "carrier": printed["carrier"]}.items():
+        assert _ivol(part, path) < EPS, f"plug path blocked by {n}"
+        assert _ivol(part, above) < EPS, f"no access from the front: {n}"
+    for n in ("base", "carrier", "cover"):                   # and it fits under the cover
+        assert _ivol(printed[n], comps["battery_header"]) < EPS
+    assert L.z_b1 + j.h <= L.z_fi - 1.0
+    # clearance to its neighbours is what the user accepted (#17): about 0.1 mm a side
+    hb = comps["battery_header"].bounding_box()
+    assert min(hb.min.Y - s0, s1 - hb.max.Y) >= 0.08
 
 
 # -------------------------------------------------------------------- R12 hygiene

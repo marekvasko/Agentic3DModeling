@@ -75,9 +75,12 @@ class Params:
     radar_col: int = 8           # column of the radar's OT2 pin (leftmost from the front)
     radar_row: int = 1           # row of the radar's 5 pins
     display_col: int = 0         # column of the display's 7 pins (display lies landscape)
-    display_row: int = 11        # row of the display's top pin
+    display_row: int = 13        # row of the display's top pin (rows 9-12: connector strip)
     snap_top_row: int = 0        # board is snapped through this row ...
-    snap_bottom_row: int = 18    # ... and this one (rows between remain)
+    snap_bottom_row: int = 20    # ... and here: one pitch below the last hole row (19),
+                                 # a saw cut through the stock board's end margin
+    jst_col: int = 0             # column of the battery header's pins
+    jst_row: int = 9             # its two pins go in this row and the next (splayed)
 
     # --- battery pocket
     pocket_fit: float = 0.5      # total play of the battery in X and in Y
@@ -89,20 +92,18 @@ class Params:
     solder_clear: float = 2.2    # plate to board: room for trimmed pins / wiring
     pin_stub: float = 1.5        # header pins trimmed to this below the board
     rail_w: float = 2.0          # board seat rails under the board's long edges
-    lead_slot_w: float = 4.0     # battery-lead windows in the partition (X) ...
-    lead_slot_inset: float = 0.5 # ... from the pocket's right-hand wall
-    lead_low_h: float = 5.5      # lower window: out of the battery pocket (Z height)
-    lead_low_z: float = 1.5      # ... starting this far above the pocket floor
-    lead_high_h: float = 2.8     # upper window: back in above the carrier plate
-    lead_high_z: float = 0.2     # ... starting this far above the plate
+    lead_notch_w: float = 3.5    # notch for the battery leads (X) ...
+    lead_notch_l: float = 6.0    # ... (Y), in the carrier's top right corner
+    stop_block_w: float = 16.0   # block behind the battery's lead end: stops the battery
+                                 # sliding into the lead space and carries the carrier
     rest_from_centre: float = -2.0   # display rest wall: start X rel. to display centre
-    rest_edge_inset: float = 7.0     # ... and stop this far before the display's end
-                                     # (leaves the battery leads a way under the board)
+    rest_edge_inset: float = 1.0     # ... and stop this far before the display's end
 
     # --- sensor bay (BME280)
     bay_h: float = 6.5           # inside height of the bay (Y)
     bme_x: float = -9.0          # X of the BME280 breakout centre
-    bme_pin_z: float = 2.5       # header pin row above the carrier plate top (Z)
+    bme_pin_z: float = 1.0       # header pin row above the carrier plate top (Z): the pin
+                                 # tips end up under the board's lower edge
     bme_fit: float = 0.25        # clearance round the BME280 PCB in its rails
     bme_rail_t: float = 1.2      # rail web thickness
     bme_lip_w: float = 0.8       # rail lip under the PCB edge
@@ -124,7 +125,7 @@ class Params:
     # --- antenna (inside of the right-hand side wall, next to the XIAO end)
     antenna_fit: float = 0.5     # play of the FPC antenna along the wall (Y), per end
     antenna_gap: float = 0.1     # cavity widened by antenna thickness + this
-    antenna_post_top: float = 3.0    # carrier ledge kept at the USB end of that wall
+    antenna_lead_gap: float = 0.5    # antenna ends this far below the battery-lead notch
     antenna_under_lip: float = 0.3   # antenna's front edge below the cover's snap lip
     antenna_carrier_clear: float = 0.4   # carrier edge to the antenna film
     feed_clear: float = 0.6      # clearance round the antenna's solder blob
@@ -140,7 +141,8 @@ class Params:
     tab_t: float = 1.2           # locating tabs (no bead) at top wall and partition
     tab_top_w: float = 4.5       # top tab width, between XIAO USB and radar zone
     tab_bottom_w: float = 15.0   # bottom tab width, centred
-    tongue_extra: float = 0.5    # pin-slot tongue thicker than the partition by this
+    tab_bottom_t: float = 0.8    # ... thinner: the display's lower edge is right there
+    tongue_extra: float = 0.3    # pin-slot tongue thicker than the partition by this
     bead_z: float = 1.0          # bead centre below the tray rim
     window_margin: float = 0.5   # window larger than the active area, per side
     window_flare: float = 45.0   # window widens towards the front at this angle (deg)
@@ -235,6 +237,8 @@ class Layout:
     bme_z: float         # BME280 PCB centre Z (it lies in an XZ plane)
     bme_y: float         # BME280 PCB header-side face Y
     bme_pin_zc: float    # Z of the BME280 pin row
+    jst_x: float         # battery header: X of its pins ...
+    jst_y: float         # ... and Y of their midpoint (centre of the connector strip)
 
     @property
     def ox0(self) -> float:
@@ -296,13 +300,12 @@ def layout(p: Params = Params()) -> Layout:
     sx = -(xs_min + xs_max) / 2
     sy = ym1 - top
     x_lo, x_hi = -cav_w / 2, cav_w / 2
-    pcy = (ym0 + ym1) / 2
     bme_pin_zc = z_car + p.bme_pin_z
     return Layout(
         z_pocket=z_pocket, z_car=z_car, z_b0=z_b0, z_b1=z_b1, z_mod=z_mod, z_fi=z_fi,
         depth=depth, x_lo=x_lo, x_hi=x_hi, ym0=ym0, ym1=ym1, y_bay0=y_bay0, y_bay1=y_bay1,
         height=ym1 + p.wall,
-        px0=-pocket_w / 2, px1=pocket_w / 2, py0=pcy - pocket_l / 2, py1=pcy + pocket_l / 2,
+        px0=-pocket_w / 2, px1=pocket_w / 2, py0=ym0, py1=ym0 + pocket_l,
         board_x=sx, board_y=sy, by0=by0 + sy, by1=by1 + sy,
         xiao=Placed(xi, xiao_c[0] + sx, xiao_c[1] + sy, z_mod),
         radar=Placed(ra, radar_c[0] + sx, radar_c[1] + sy, z_mod),
@@ -310,6 +313,8 @@ def layout(p: Params = Params()) -> Layout:
         bme_z=bme_pin_zc - (bm.l / 2 - bm.pin_row_from_edge),
         bme_y=y_bay1 - bm.header.spacer_h,
         bme_pin_zc=bme_pin_zc,
+        jst_x=hx(p.jst_col) + sx,
+        jst_y=((xiao_c[1] - xi.l / 2) + (disp_c[1] + di.w / 2)) / 2 + sy,
         _wall=p.wall,
     )
 
@@ -353,7 +358,7 @@ def antenna_zone(p: Params, L: Layout) -> tuple[float, float, float, float]:
     far towards the USB end as the carrier ledge there allows. The carrier ledge on this
     wall is cut back to a post at each end to make the wall flat."""
     a = p.parts.antenna
-    y1 = L.ym1 - p.antenna_post_top
+    y1 = L.ym1 - p.lead_notch_l - p.antenna_lead_gap      # clear of the battery leads
     z1 = L.z_fi - p.lip_h - p.antenna_under_lip
     return y1 - a.l - 2 * p.antenna_fit, y1, z1 - a.w - p.antenna_fit, z1
 
@@ -384,17 +389,32 @@ def side_vent_z(p: Params, L: Layout) -> tuple[float, float]:
     return p.back_t + p.vent_margin, L.z_fi - 2 * p.vent_margin
 
 
-def lead_windows(p: Params, L: Layout) -> tuple[float, float, list[tuple[float, float]]]:
-    """Battery-lead windows in the partition: (x0, x1, [(z0, z1) lower, upper]).
+def lead_space(p: Params, L: Layout) -> tuple[float, float]:
+    """Y range between the battery's lead end and the top wall, at battery level."""
+    return L.py1, L.ym1
 
-    The leads leave the pocket through the lower window into the edge of the sensor bay,
-    rise there, and come back through the upper window above the carrier plate. They are
-    at the end of the partition opposite the BME280."""
-    side = 1 if p.bme_x < 0 else -1
-    edge = (L.px1 if side > 0 else L.px0) - side * p.lead_slot_inset
-    x0, x1 = sorted((edge, edge - side * p.lead_slot_w))
-    z_low = p.back_t + p.lead_low_z
-    return x0, x1, [(z_low, z_low + p.lead_low_h), (L.z_car + p.lead_high_z, L.z_car + p.lead_high_z + p.lead_high_h)]
+
+def lead_notch(p: Params, L: Layout) -> tuple[float, float, float, float]:
+    """Notch in the carrier's top right corner for the battery leads (x0, x1, y0, y1)."""
+    return (L.x_hi - p.slide - p.lead_notch_w, L.x_hi, L.ym1 - p.slide - p.lead_notch_l, L.ym1)
+
+
+def jst_holes(p: Params, L: Layout) -> list[tuple[float, float]]:
+    """The two perfboard holes the battery header's (splayed) pins go into."""
+    pb = p.parts.board
+    return [(pb.hole_xy(p.jst_col, r)[0] + L.board_x, pb.hole_xy(p.jst_col, r)[1] + L.board_y)
+            for r in (p.jst_row, p.jst_row + 1)]
+
+
+def jst_pins(p: Params, L: Layout) -> list[tuple[float, float]]:
+    """Where the header's pins actually are (2.0 mm apart, centred in the strip)."""
+    j = p.parts.battery_header
+    return [(L.jst_x, L.jst_y - x) for x, _ in j.pins()]
+
+
+def connector_strip(p: Params, L: Layout) -> tuple[float, float]:
+    """Y range of the board strip left open between the display and the XIAO."""
+    return L.display.y1, L.xiao.y0
 
 
 def bme_rail_x(p: Params) -> list[tuple[float, float]]:
@@ -441,7 +461,7 @@ def locating_tabs(p: Params, L: Layout) -> list[tuple[float, float, float, float
     top_x1 = L.radar.x0 - p.radar_margin
     return [(top_x1 - p.tab_top_w, top_x1, L.ym1 - p.slide - p.tab_t, L.ym1 - p.slide),
             (-p.tab_bottom_w / 2, p.tab_bottom_w / 2, L.ym0 + p.slide,
-             L.ym0 + p.slide + p.tab_t)]
+             L.ym0 + p.slide + p.tab_bottom_t)]
 
 
 def usb_opening(p: Params, L: Layout) -> tuple[float, float, float, float]:
@@ -477,7 +497,11 @@ def base(p: Params | None = None) -> Part:
     bm = p.parts.bme
     part = _outer(p, L, 0, L.z_fi)
     part -= _box(L.x_lo, L.x_hi, L.ym0, L.ym1, L.z_pocket, L.z_fi + 1)        # main cavity
-    part -= _box(L.px0, L.px1, L.py0, L.py1, p.back_t, L.z_pocket + 1)        # battery
+    part -= _box(L.px0, L.px1, L.py0, L.ym1, p.back_t, L.z_pocket + 1)        # battery
+    ly0, ly1 = lead_space(p, L)        # + lead space; a block behind the battery's end
+    if ly1 - ly0 >= p.carrier_t:
+        part += _box(-p.stop_block_w / 2, p.stop_block_w / 2, ly0, ly1 + 0.01, p.back_t - 0.01,
+                     L.z_pocket)
     # flat wall for the antenna: the right-hand carrier ledge is cut back to two end posts
     ay0, ay1, _, _ = antenna_zone(p, L)
     part -= _box(L.px1 - 0.01, L.x_hi, ay0, ay1, p.back_t, L.z_pocket + 1)
@@ -503,10 +527,6 @@ def base(p: Params | None = None) -> Part:
     by0, by1 = back_vent_y(p, L)
     for x in back_vent_xs(p, L):
         part -= _box(x - p.vent_w / 2, x + p.vent_w / 2, by0, by1, -0.1, p.back_t + 0.1)
-    # battery-lead windows in the partition
-    lx0, lx1, zs = lead_windows(p, L)
-    for z0, z1 in zs:
-        part -= _box(lx0, lx1, L.y_bay1 - 0.1, L.ym0 + 0.1, z0, z1)
     # BME280 rails: the PCB slides in from the front, sensor facing the end-wall vents
     y_face = L.bme_y - bm.t                     # sensor-side face of the PCB
     z_end = L.bme_z + bm.l / 2                  # front edge of the PCB
@@ -554,6 +574,9 @@ def carrier(p: Params | None = None) -> Part:
                  L.z_pocket - 1, L.z_mod)
     nx0, ny0, ny1, nz0 = feed_notch(p, L)
     part -= _box(nx0, L.x_hi + 1, ny0, ny1, nz0, L.z_mod)
+    # battery lead notch, top right (open to the edge: the leads slip in sideways)
+    lx0, lx1, ly0, ly1 = lead_notch(p, L)
+    part -= _box(lx0, lx1 + 1, ly0, ly1 + 1, L.z_pocket - 1, L.z_mod)
     return part
 
 
@@ -632,9 +655,11 @@ def components(p: Params | None = None) -> dict[str, Part]:
     # flat on the right-hand wall, solder blob facing into the case, feed on the upper half
     out["antenna"] = Pos(L.x_hi, (ay0 + ay1) / 2, (az0 + az1) / 2) \
         * Rot(0, -90, 0) * C.antenna(cp.antenna)
-    # protection PCB and leads at the sensor-bay end, next to the lead windows
-    out["battery"] = Pos((L.px0 + L.px1) / 2, (L.py0 + L.py1) / 2, p.back_t) \
-        * Rot(0, 0, 180) * C.battery(bat)
+    # protection PCB and leads at the USB end, under the carrier's lead notch
+    out["battery"] = Pos((L.px0 + L.px1) / 2, (L.py0 + L.py1) / 2, p.back_t) * C.battery(bat)
+    # battery header in the connector strip: pins splayed into two rows, mouth to the right
+    out["battery_header"] = Pos(L.jst_x, L.jst_y, L.z_b1) * Rot(0, 0, -90) * C.jst_header(
+        cp.battery_header, plug=True, pin_len=cp.board.t + p.pin_stub)
     return out
 
 
@@ -672,4 +697,6 @@ def sketches(p: Params | None = None) -> dict[str, Sketch]:
     for m in (L.xiao, L.radar, L.display):
         for x, y in m.pins():
             sk -= Pos(x, y) * Circle(pb.hole_d / 2)
+    for x, y in jst_holes(p, L):
+        sk -= Pos(x, y) * Circle(pb.hole_d / 2)
     return {"board_layout": sk}

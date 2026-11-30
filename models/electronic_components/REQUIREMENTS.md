@@ -18,6 +18,7 @@ sources below. Dimensioned drawings generated from the model are in `docs/`.
 | `lipo_104050` — GEB 104050, 3.7 V 2500 mAh | print on the cell (photo 07); cutting mat shows ≈ 40 × 52 mm | [GEB datasheet](https://www.laskakit.cz/user/related_files/geb_104050_3-7v_2500mah_-_datasheet.pdf): pack ≤ 10.0 × 40.5 × 52.5, ≤ 10.8 thick after cycle life | datasheet maxima |
 | `perfboard_40x60` — 4 × 6 cm double-sided perfboard | user: "some sort of prototyping board" (not in the photos) | [Adafruit 4785](https://www.adafruit.com/product/4785): 14 × 20 holes, 4 × Ø2 holes | grid count: vendor. Grid assumed centred (3.49 / 5.87 mm margins); clones vary ± 0.3 |
 | `fpc_antenna` — Seeed FPC antenna "V1.2" on the XIAO's U.FL | photos 01, 08 | scaled from the user's photo with a ruler (08): 42 × 20 mm, coax soldered ≈ 4 mm off-centre | ± 1 mm; feed blob height (2.0) and pigtail length (100) estimated |
+| `jst_ph_s2b` — JST PH 2-pin side-entry board header (S2B-PH-K-S) | user: the battery lead ends in a JST-PH 2.0 mm plug and needs its mate on the board (#17); GEB datasheet lists JST-PH-2P | [JST PH series datasheet](https://cdn.sparkfun.com/assets/0/e/f/7/2/ePH.pdf): 5.9 × 7.6 × 4.8 mm, 2.0 mm pitch | body: datasheet. Pin position in the body and the mated plug's outline: estimated |
 
 Also visible in the photos: two resistors on the breadboard (presumably the battery
 voltage divider to an ADC pin). They are wiring, not modelled.

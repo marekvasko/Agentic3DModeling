@@ -122,6 +122,16 @@ def test_r7_antenna_and_bme_follow_the_users_ruler_photos(cat):
     assert b.hole_cy == pytest.approx(b.sensor_cy)                   # side by side
 
 
+def test_r7_battery_header_is_the_jst_ph_side_entry(cat):
+    j = P.battery_header
+    assert (j.w, j.l, j.h, j.pitch) == pytest.approx((5.9, 7.6, 4.8, 2.0))   # JST PH sheet
+    x, y, z = bbox(M.jst_header(j))
+    assert (x, y, z) == pytest.approx((j.w, j.l, j.h + j.pin_len), abs=0.01)
+    assert bbox(cat["jst_ph_s2b"])[1] == pytest.approx(j.l + j.plug_out, abs=0.01)
+    (x0, _), (x1, _) = j.pins()
+    assert x1 - x0 == pytest.approx(2.0) and j.pitch != P.board.pitch       # off the grid
+
+
 def test_r8_outline_sketches():
     sk = M.sketches(P)
     assert set(sk) == {"xiao_esp32c3", "ld2410s", "gmt130", "gy_bme280", "lipo_104050",

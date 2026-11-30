@@ -356,6 +356,32 @@ class FpcAntenna:
 
 
 @dataclass(frozen=True)
+class JstPhSide2:
+    """JST PH 2-pin side-entry board header (S2B-PH-K-S), the mate of the LiPo's plug.
+
+    Header frame: origin = midpoint of the two pins on the board's top face (Z = 0), pin
+    row along X, mouth (where the plug goes in) towards +Y.
+    """
+
+    name: str = "jst_ph_s2b"
+    n_pins: int = 2
+    pitch: float = 2.0         # pin pitch: NOT the 2.54 perfboard grid, pins are splayed
+    w: float = 5.9             # body along the pin row (X), JST dimension B
+    l: float = 7.6             # body depth (Y), pins to mouth
+    h: float = 4.8             # height above the board (mounting height, side entry)
+    pin_from_back: float = 1.6     # pin row from the rear face (estimate)
+    pin_w: float = 0.5
+    pin_len: float = 3.4       # pin below the body (before trimming)
+    plug_w: float = 5.8        # mated PHR-2 plug outside the mouth (X) - estimate
+    plug_h: float = 4.0        # ... (Z) - estimate
+    plug_out: float = 3.0      # ... length sticking out of the mouth - estimate
+    plug_travel: float = 7.0   # free length in front of the mouth needed to insert it
+
+    def pins(self) -> list[XY]:
+        return _row(self.n_pins, self.pitch, 0.0, 0.0)
+
+
+@dataclass(frozen=True)
 class Params:
     xiao: XiaoEsp32C3 = field(default_factory=XiaoEsp32C3)
     radar: Ld2410s = field(default_factory=Ld2410s)
@@ -364,6 +390,7 @@ class Params:
     battery: Lipo104050 = field(default_factory=Lipo104050)
     board: Perfboard = field(default_factory=Perfboard)
     antenna: FpcAntenna = field(default_factory=FpcAntenna)
+    battery_header: JstPhSide2 = field(default_factory=JstPhSide2)
     layout_gap: float = 8.0    # spacing of the modules in the catalogue render
     layout_row_w: float = 140.0  # catalogue row width before wrapping
 
@@ -383,6 +410,8 @@ SOURCES: dict[str, str] = {
     "lipo_104050": "GEB 104050 datasheet (maxima incl. protection PCB, swelling).",
     "perfboard_40x60": "Adafruit 4785 (grid 14x20, holes); grid assumed centred; 1.6 mm.",
     "fpc_antenna": "Scaled from the user's photo with a ruler (photo 08), +-1 mm.",
+    "jst_ph_s2b": "JST PH series datasheet (5.9 x 7.6 x 4.8 mm side entry, 2.0 mm pitch); "
+                  "pin position and the mated plug's outline are estimates.",
 }
 
 
@@ -449,6 +478,20 @@ def perfboard(c: Perfboard | None = None, snap_rows: tuple[int, int] | None = No
     return extrude(sk, c.t)
 
 
+def jst_header(c: JstPhSide2 | None = None, plug: bool = False, pin_len: float | None = None) -> Part:
+    """Side-entry header in its header frame; ``plug=True`` adds the mated plug."""
+    c = c or JstPhSide2()
+    part = Pos(0, -c.pin_from_back, 0) * Box(c.w, c.l, c.h, align=(Align.CENTER, Align.MIN, Align.MIN))
+    n = c.pin_len if pin_len is None else pin_len
+    for x, y in c.pins():
+        part += Pos(x, y, -n) * Box(c.pin_w, c.pin_w, n + 0.5,
+                                    align=(Align.CENTER, Align.CENTER, Align.MIN))
+    if plug:
+        part += Pos(0, c.l - c.pin_from_back, (c.h - c.plug_h) / 2) * Box(
+            c.plug_w, c.plug_out, c.plug_h, align=(Align.CENTER, Align.MIN, Align.MIN))
+    return part
+
+
 def antenna(c: FpcAntenna | None = None) -> Part:
     c = c or FpcAntenna()
     feed = Pos(c.feed_cx, c.feed_cy, c.t) * Box(
@@ -484,6 +527,7 @@ def catalogue(p: Params | None = None) -> dict[str, Part]:
         "lipo_104050": battery(p.battery),
         "perfboard_40x60": perfboard(p.board),
         "fpc_antenna": antenna(p.antenna),
+        "jst_ph_s2b": jst_header(p.battery_header, plug=True),
     }
 
 

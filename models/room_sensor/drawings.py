@@ -26,7 +26,7 @@ M = load_model("room_sensor")
 DOCS = Path(__file__).parent / "docs"
 COL = {"base": "#8d99ae", "carrier": "#e9c46a", "cover": "#2a9d8f", "board": "#2f6f4f",
        "xiao": "#577590", "radar": "#f3722c", "display": "#43aa8b", "bme280": "#9b5de5",
-       "battery": "#cfcfcf", "antenna": "#b08968"}
+       "battery": "#cfcfcf", "antenna": "#b08968", "battery_header": "#e63946"}
 
 
 def draw_layout(p, out: Path) -> Path:
@@ -48,7 +48,7 @@ def draw_layout(p, out: Path) -> Path:
     used = {(round(x, 2), round(y, 2)) for m in (L.xiao, L.radar, L.display)
             for x, y in m.pins()}
     for c in range(pb.cols):
-        for r in range(p.snap_top_row, p.snap_bottom_row + 1):
+        for r in range(max(p.snap_top_row, 0), min(p.snap_bottom_row, pb.rows - 1) + 1):
             x, y = pb.hole_xy(c, r)
             x, y = x + L.board_x, y + L.board_y
             hit = (round(x, 2), round(y, 2)) in used
@@ -56,7 +56,7 @@ def draw_layout(p, out: Path) -> Path:
                                 ec="#333333", lw=0.3, zorder=5))
             if c == pb.cols - 1:
                 ax.text(bx0 + pb.w + 0.4, y, f"r{r}", fontsize=4.5, va="center")
-            if r == p.snap_bottom_row:
+            if r == min(p.snap_bottom_row, pb.rows - 1):
                 ax.text(x, L.by0 - 1.2, f"{c}", fontsize=4.5, ha="center")
     for name, m in (("xiao", L.xiao), ("radar", L.radar), ("display", L.display)):
         ax.add_patch(Rectangle((m.x0, m.y0), m.x1 - m.x0, m.y1 - m.y0, fc=COL[name], alpha=0.45,
@@ -93,6 +93,21 @@ def draw_layout(p, out: Path) -> Path:
                            fc="#7a5c3a", zorder=8))
     ax.text(L.ox1 + 0.6, fy, "FPC antenna on the\nright wall, blob\n= coax feed", fontsize=5.5,
             va="center")
+    j = p.parts.battery_header
+    jb = M.components(p)["battery_header"].bounding_box()
+    ax.add_patch(Rectangle((jb.min.X, jb.min.Y), j.l, jb.size.Y, fc=COL["battery_header"],
+                           alpha=0.8, zorder=6))
+    ax.add_patch(Rectangle((jb.min.X + j.l, jb.min.Y), j.plug_out, jb.size.Y, fc="#f4a3a8",
+                           zorder=6))
+    ax.text(jb.max.X + 0.8, L.jst_y, "JST-PH header, plug slides in from the right ->",
+            fontsize=5.5, va="center", zorder=7)
+    for x, y in M.jst_holes(p, L):
+        ax.add_patch(Circle((x, y), 0.55, fc="#d00000", ec="#333333", lw=0.3, zorder=7))
+    nx0, nx1, ny0, ny1 = M.lead_notch(p, L)
+    ax.add_patch(Rectangle((nx0, ny0), nx1 - nx0, ny1 - ny0, fc="#e63946", alpha=0.35,
+                           zorder=6))
+    ax.text(L.ox1 + 0.6, (ny0 + ny1) / 2, "battery leads\ncome up here", fontsize=5.5,
+            va="center")
     rx0, rx1, ry0, ry1 = M.rest_wall(p, L)
     ax.add_patch(Rectangle((rx0, ry0), rx1 - rx0, ry1 - ry0, fc=COL["carrier"], ec="black",
                            lw=0.4))
@@ -110,8 +125,8 @@ def draw_layout(p, out: Path) -> Path:
     ax.grid(True, lw=0.3, alpha=0.4)
     ax.tick_params(labelsize=6)
     ax.set_title(f"room_sensor - front view layout (mm), depth {L.depth:.1f}\n"
-                 f"red holes = solder the header pins here; board snapped through rows "
-                 f"r{p.snap_top_row} and r{p.snap_bottom_row}", fontsize=8)
+                 f"red holes = solder the header pins here; board cut through row "
+                 f"r{p.snap_top_row} and {pb.pitch:g} mm below row r{pb.rows - 1}", fontsize=8)
     fig.savefig(out, bbox_inches="tight")
     plt.close(fig)
     return out
@@ -176,11 +191,13 @@ def draw_sections(p, out: Path) -> Path:
               **M.components(p)}
     fig, axes = plt.subplots(2, 2, figsize=(13, 9), dpi=150)
     # Plane.YZ: local x = case Y, local y = case Z ; Plane.XZ: local x = X, local y = Z
-    _section(axes[0, 0], shapes, "x", L.xiao.x,
-             f"A: lengthwise through the XIAO / USB-C (x = {L.xiao.x:.1f}); front is up")
-    lx0, lx1, _ = M.lead_windows(p, L)
-    _section(axes[0, 1], shapes, "x", (lx0 + lx1) / 2,
-             f"B: lengthwise through the battery-lead windows (x = {(lx0 + lx1) / 2:.1f})")
+    xa = L.jst_x + 3
+    _section(axes[0, 0], shapes, "x", xa,
+             f"A: lengthwise through XIAO and battery header (x = {xa:.1f}); front is up")
+    nx0, _, _, _ = M.lead_notch(p, L)
+    xb = (nx0 + L.px1) / 2
+    _section(axes[0, 1], shapes, "x", xb,
+             f"B: lengthwise through the battery-lead notch (x = {xb:.1f})")
     yb = L.bme_y - p.parts.bme.t / 2
     _section(axes[1, 0], shapes, "y", yb,
              f"C: across the sensor bay through the BME280 PCB (y = {yb:.1f})")
@@ -215,6 +232,7 @@ def draw_exploded(p, out: Path) -> Path:
              ("ref_antenna", c["antenna"], 22), ("carrier", M.carrier(p), 40),
              ("ref_board", c["board"], 58), ("ref_bme280", c["bme280"], 58),
              ("ref_xiao", c["xiao"], 70), ("ref_radar", c["radar"], 70),
+             ("ref_battery_header", c["battery_header"], 70),
              ("ref_display", c["display"], 70), ("cover", M.cover(p), 92)]
     meshes = {n: to_trimesh(M._to_wall(Pos(0, 0, dz) * part), 0.1, 0.3)
               for n, part, dz in steps}
