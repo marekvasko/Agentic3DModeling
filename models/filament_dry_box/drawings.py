@@ -194,7 +194,7 @@ def draw_cartridge(p, out: Path) -> Path:
     _note(ax, "mount ring on the back\nface (spin lock, see G)", (r + 1.0, zc + 2), (-18, zc + 11), ha="left")
     _note(ax, "back face of the tub", (30, p.back_t / 2), (36, 12), ha="left")
     _note(ax, "cover", (40, p.z_cover + p.cover_t / 2), (36, p.z_cover + 6), ha="left")
-    _dim(ax, (-r, zc + 22), (r, zc + 22), f"{p.cart_od:g}", off=(-6, 1.8))
+    _dim(ax, (-r, zc + 16), (r, zc + 16), f"{p.cart_od:g}", off=(-6, 1.8))
     _dim(ax, (8, zc), (8, z_top), f"{p.cart_len:g}", off=(2.5, 8))
     ax.text(-57, -3.6, f"Holds about {M.silica_capacity_g(p):.0f} g of gel. Gap between lid and cover: "
             f"{p.cart_end_play:g} mm.", fontsize=6.5)
@@ -204,18 +204,19 @@ def draw_cartridge(p, out: Path) -> Path:
     _cut(ax, {"cartridge": pl["cartridge"], "cartridge_lid": pl["cartridge_lid"]}, plane)
     zl1 = z_top - p.cart_wall - p.lug_top               # flat side of the lug (towards the rim)
     zl0 = zl1 - p.lug_h
-    _frame(ax, (ri - 6.5, r + 3.5), (z_top - 9.5, z_top + 1.6),
+    _frame(ax, (ri - 6.5, r + 3.5), (z_top - 11.5, z_top + 1.6),
            "E  lid locked: cut through one of the 3 lugs", "mm from the cartridge axis")
     _note(ax, "lid disc sits on\nthe body's rim", (ri - 3, z_top - p.cart_wall / 2), (ri - 6.2, z_top + 1.0))
-    _note(ax, "body wall", (ri + p.cart_wall / 2, z_top - 8), (r + 0.6, z_top - 8.6), ha="left")
+    _note(ax, "body wall", (ri + p.cart_wall / 2, z_top - 10), (r + 0.6, z_top - 10.6), ha="left")
     _note(ax, f"lug on the body's inner wall\n({p.lug_r:g} mm proud, {p.lug_w:g} mm wide)",
           (ri - p.lug_r / 2, (zl0 + zl1) / 2), (r + 0.4, zl1 + 0.1), ha="left")
     _note(ax, "45° cone under the lug:\nprints without support and is\nthe face that holds the lid",
           (ri - 0.45, zl0 - 0.55), (r + 0.4, zl0 - 2.2), ha="left")
-    _note(ax, "lid's plug ring: the roof of\nits J-slot sits behind the lug,\nso the lid cannot be pulled off",
-          (ri - 1.0, zl0 - 1.9), (ri - 6.2, zl0 - 4.6))
-    _note(ax, "slot floor", (ri - 1.2, zl1 + p.slot_play / 2), (ri - 6.2, zl1 - 0.6))
-    ax.text(ri - 6.2, z_top - 9.2, f"Axial play of the locked lid: {p.slot_play:g} mm.", fontsize=6.5)
+    _note(ax, "roof of the groove sits behind\nthe lug: the lid cannot be\npulled off",
+          (ri - 0.7, zl0 - 2.0), (ri - 6.2, zl0 - 5.2))
+    _note(ax, f"lid's plug ring, {p.lid_ring_t:g} mm thick.\nThe J-slot is a blind groove:\nbehind it the ring is a closed\nband over the full height",
+          (ri - 2.2, (zl0 + zl1) / 2), (ri - 6.2, zl1 - 1.6))
+    ax.text(ri - 6.2, z_top - 11.2, f"Axial play of the locked lid: {p.slot_play:g} mm.", fontsize=6.5)
 
     # ---------------------------------------------------------------- G mount zoom
     ax = axes[2]
@@ -226,7 +227,7 @@ def draw_cartridge(p, out: Path) -> Path:
     _note(ax, "cartridge floor", (ri - 3, zc + p.cart_wall / 2), (ri - 6.2, zc + 2.6))
     _note(ax, "cartridge wall", (ri + p.cart_wall / 2, zc + 8), (ri - 6.2, zc + 8.6))
     _note(ax, f"foot lug on the cartridge\n({p.lug_r:g} mm proud), cone on top", (r + p.lug_r / 2, zc + p.lug_h / 2), (ri - 6.2, zc + 5.2))
-    _note(ax, "mount ring, printed with\nthe tub: the roof of its\nJ-slot sits over the lug", (r + 1.3, zc + p.mount_h - 0.5), (r + 1.4, zc + 7.6), ha="left")
+    _note(ax, "mount ring, printed with\nthe tub: blind J-groove on\nits inside, closed band outside", (r + 1.3, zc + p.mount_h - 0.5), (r + 1.4, zc + 7.6), ha="left")
     ax.text(ri - 6.2, zc + 9.1, "Same J-slot as the lid (F): lower the cartridge in, turn it clockwise until it clicks.", fontsize=6.5)
 
     # ---------------------------------------------------------------- F unrolled slot
@@ -260,11 +261,13 @@ def draw_cartridge(p, out: Path) -> Path:
                 arrowprops={"arrowstyle": "->", "lw": 1.0, "color": "#b00020"})
     ax.text(ec + 0.4, hgt + 3.4, "1  drop in", fontsize=7, color="#b00020", ha="center")
     ax.text((ec + 0) / 2, p.lug_top + p.lug_h + 0.45, f"2  turn {p.lock_angle:.0f}°", fontsize=7, color="#b00020", ha="center")
-    _frame(ax, (x0, x1), (-p.cart_wall - 2.6, hgt + 4.4), "F  the J-slot (lid ring and mount ring), unrolled, lug shown moving",
+    _frame(ax, (x0, x1), (-p.cart_wall - 2.6, hgt + 4.4), "F  the J-groove (lid ring and mount ring), unrolled, lug shown moving",
            "mm along the ring's circumference")
     _note(ax, "lug, locked", (0.5, p.lug_top + 0.4), (x1 - 5.6, -2.0), ha="left")
     _note(ax, f"detent bump ({p.detent_h:g} mm):\nthe lug clicks over it", ((lay["det_lo"] + lay["det_hi"]) / 2 * k, lay["z_floor"] + 0.2), (x0 + 0.3, -2.0))
     _note(ax, "roof: holds the lid on", (lay["leg_hi"] * k - 3.0, roof_edge + 0.5), (x1 - 6.5, hgt + 2.6), ha="left")
+    ax.text((x0 + x1) / 2, -p.cart_wall - 2.2, "White = groove (blind, about 1.3 mm deep); the ring is solid behind it.",
+            fontsize=6.5, ha="center")
     _note(ax, "entry slot,\nopen to the edge", (lay["entry_lo"] * k + 0.6, hgt - 0.8), (x0 + 0.3, hgt + 2.6))
     ax.text(x0 + 0.3, -p.cart_wall / 2, "lid disc", fontsize=6.5, va="center")
     ax.text(x0 + 0.3, hgt - 0.45, "plug ring", fontsize=6.5, va="center")

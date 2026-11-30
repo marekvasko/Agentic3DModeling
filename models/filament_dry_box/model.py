@@ -134,7 +134,7 @@ class Params:
     nub_top: float = 0.2         # flat on the nub's tip (45 deg flanks)
 
     # --- silica gel cartridge: spin-locks onto the back face, centred in the spool hub
-    cart_play: float = 4.0       # air gap cartridge -> hub bore, all round
+    cart_play: float = 4.5       # air gap cartridge -> hub bore, all round
     cart_end_play: float = 2.0   # cartridge lid to the cover
     mount_fit: float = 0.3       # mount ring bore larger than the cartridge (diameter)
     mount_roof: float = 1.3      # mount ring height above its slot roof (outer edge)
@@ -142,9 +142,10 @@ class Params:
     cart_slot_w: float = 1.6     # vent slot width (silica beads are 2-5 mm)
     cart_slots: int = 24         # slots round the circumference
     cart_slot_margin: float = 4.0  # solid band at both ends and between the two tiers
-    lid_plug_h: float = 5.0      # lid plug depth
+    lid_plug_h: float = 6.5      # lid plug depth
     lid_fit: float = 0.3         # lid plug smaller than the body bore (diameter): turns freely
-    lid_ring_t: float = 1.6      # lid plug ring thickness
+    lid_ring_t: float = 3.0      # lid plug ring thickness; the J-slots are blind grooves in it
+    mount_ring_t: float = 2.5    # mount ring thickness (blind grooves on its inside)
     # bayonet (spin lock), used twice: lid on the body (lugs inside the body's rim, J-slots
     # in the lid's plug ring) and body on the tub (lugs outside the body's foot, J-slots in
     # the mount ring on the back face). Both lock clockwise, seen from the open side.
@@ -544,10 +545,10 @@ def mount_ring(p: Params) -> Part:
     s = lid_slot_layout(p)
     r = p.cart_od / 2
     ra = r + p.mount_fit / 2                   # ring bore
-    rb = ra + p.lid_ring_t
+    rb = ra + p.mount_ring_t
     rt = r + p.lug_r                           # tip radius of the foot lugs
     ring_ = Pos(0, 0, p.mount_h / 2) * (Cylinder(rb, p.mount_h) - Cylinder(ra, p.mount_h))
-    r0, r1, top = ra - 0.5, rb + 0.5, p.mount_h + 0.5
+    r0, r1, top = ra - 0.5, rt + p.slot_play, p.mount_h + 0.5   # blind groove on the inside
     zr = p.lug_h + p.slot_play
     leg = Plane.XZ * Polygon((r0, 0), (r1, 0), (r1, zr), (rt, zr), (r0, zr + (rt - r0)), align=None)
     for a in lug_angles(p):
@@ -580,8 +581,9 @@ def lid_slot_layout(p: Params) -> dict[str, float]:
 
 def cartridge_lid(p: Params) -> Part:
     """Print frame: disc on the bed, plug ring up. Drop the lid in with the lugs in the
-    entry slots, turn it by ``lock_angle``: the lugs click over the detents and sit under
-    the roof of the J-slots."""
+    entry grooves, turn it by ``lock_angle``: the lugs click over the detents and sit under
+    the roof of the J-grooves. The grooves are blind: behind them the plug ring is a
+    closed band over its full height, so no thin tabs carry the load."""
     r, t, rp = p.cart_od / 2, p.cart_wall, p.lid_r
     lid = Pos(0, 0, t / 2) * Cylinder(r, t)
     lid += Pos(0, 0, t + p.lid_plug_h / 2) * (Cylinder(rp, p.lid_plug_h) - Cylinder(rp - p.lid_ring_t, p.lid_plug_h))
@@ -589,10 +591,10 @@ def cartridge_lid(p: Params) -> Part:
     for k in range(p.lid_slots):
         lid -= Rot(0, 0, 360.0 * k / p.lid_slots) * Pos(p.lid_slot_r0 + slot_len / 2, 0, t / 2) * Box(slot_len, p.cart_slot_w, 3 * t)
     s = lid_slot_layout(p)
-    r0, r1 = rp - p.lid_ring_t - 0.5, rp + 0.5
-    zf, zr, top = t + s["z_floor"], t + s["z_roof"], t + p.lid_plug_h + 0.5
     rl = r - t - p.lug_r                       # tip radius of the lugs
-    # leg cross-section: flat roof inside the lug tip, then a 45 deg cone matching the lug
+    r0, r1 = rl - p.slot_play, rp + 0.5        # blind groove: the ring stays whole behind it
+    zf, zr, top = t + s["z_floor"], t + s["z_roof"], t + p.lid_plug_h + 0.5
+    # leg cross-section: 45 deg cone matching the lug (prints without support, no bridge)
     leg = Plane.XZ * Polygon((r0, zf), (r1, zf), (r1, zr + (r1 - rl)), (rl, zr), (r0, zr), align=None)
     for a in lug_angles(p):
         cut = _arc_block(r0, r1, zf, top, s["entry_lo"], s["entry_hi"])

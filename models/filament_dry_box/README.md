@@ -27,7 +27,7 @@ layers so the faces are airtight. Print the tub's axles slowly (they are 8 mm wi
 - 0.75 m **closed-cell** silicone sponge cord, 3 mm round (solid cord is too stiff for the
   clips; open-cell foam is not airtight)
 - 1 × M6 heat-set insert (8.0 mm hole, ≤ 9.5 mm long) + 1 × PC4-M6 push-fit, 4 mm PTFE tube
-- ~58 g silica gel beads (≥ 2 mm)
+- ~54 g silica gel beads (≥ 2 mm)
 
 ## Assembly
 1. Melt the M6 insert into the port boss from outside, screw in the PC4-M6 fitting.
@@ -35,7 +35,7 @@ layers so the faces are airtight. Print the tub's axles slowly (they are 8 mm wi
    the axles (the end with the bearing flush goes first, towards the back face).
 3. Press the cord into the cover groove, butt the ends at the top.
 4. Fill the cartridge, drop the lid in (lugs into the three entry slots) and turn it
-   clockwise about 21° until it clicks. Lower the cartridge onto the mount ring in the
+   clockwise about 23° until it clicks. Lower the cartridge onto the mount ring in the
    middle of the back face (foot lugs into the entry slots) and turn it clockwise until it
    clicks. It can also be taken out and put back with the spool in place.
 5. Slide the spool over the cartridge onto the rollers, feed the filament through the port.

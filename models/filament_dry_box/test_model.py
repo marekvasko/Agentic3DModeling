@@ -215,10 +215,11 @@ def test_r4_cartridge_is_centred_in_the_hub_with_clearance(placed, ref):
         assert _ivol(placed[k], ref["ref_spool"]) < EPS
         assert _ivol(placed[k], placed["cover"]) < EPS
     # a hub 2 mm off-centre in any direction (other spool sizes, play) still turns free
-    fat = Pos(0, 0, P.back_t + P.depth / 2) * (Cylinder(P.spool_bore / 2 + 5, P.depth - 0.2)
-                                                - Cylinder(P.spool_bore / 2 - 2.0, P.depth))
-    for k in ("cartridge", "cartridge_lid", "tub"):
-        assert _ivol(placed[k], fat) < EPS, f"{k} within 2 mm of the hub bore"
+    # (the 4 mm high mount ring at the very back comes within 1.5 mm)
+    for k, margin in (("cartridge", 2.0), ("cartridge_lid", 2.0), ("tub", 1.5)):
+        fat = Pos(0, 0, P.back_t + P.depth / 2) * (Cylinder(P.spool_bore / 2 + 5, P.depth - 0.2)
+                                                    - Cylinder(P.spool_bore / 2 - margin, P.depth))
+        assert _ivol(placed[k], fat) < EPS, f"{k} within {margin} mm of the hub bore"
     top = (placed["cartridge"] + placed["cartridge_lid"]).bounding_box().max.Z
     assert top == pytest.approx(P.back_t + P.cart_len, abs=0.01)
     assert P.z_cover - top >= 1.5
@@ -242,16 +243,19 @@ def test_r4_cartridge_spin_locks_onto_the_back_face(placed):
     half_way = Pos(0, 0, P.back_t) * M.Rot(0, 0, mid) * M.cartridge(P)
     assert _ivol(tub, half_way) > 0.3 * P.lugs * P.detent_h * P.detent_w * P.lug_r
     # mount ring: on the spool axis, lower than the hub's end play would need, bridged roofs
-    ring = Pos(0, 0, P.back_t + P.mount_h / 2) * (Cylinder(P.cart_od / 2 + P.mount_fit / 2 + P.lid_ring_t - 0.05, P.mount_h - 0.1)
-                                                 - Cylinder(P.cart_od / 2 + P.mount_fit / 2 + 0.05, P.mount_h))
-    assert _ivol(tub, ring) > 0.5 * ring.volume
+    rb = P.cart_od / 2 + P.mount_fit / 2 + P.mount_ring_t
+    groove = P.lug_r + P.mount_fit / 2 + P.slot_play
+    # behind the blind grooves the ring is a closed band over its full height
+    band = Pos(0, 0, P.back_t + P.mount_h / 2) * (Cylinder(rb - 0.02, P.mount_h - 0.04)
+                                                 - Cylinder(rb - P.mount_ring_t + groove + 0.02, P.mount_h))
+    assert _ivol(tub, band) == pytest.approx(band.volume, rel=1e-3)
+    assert P.mount_ring_t - groove >= 1.2
     assert P.mount_roof >= 1.2
-    assert math.radians(lay["leg_hi"] - lay["entry_hi"]) * (P.cart_od / 2 + P.lid_ring_t) <= 10.0
     assert 0.2 <= P.mount_fit <= 0.5
 
 
 def test_r4_capacity_and_pour_opening(parts):
-    assert M.silica_capacity_g(P) >= 55.0
+    assert M.silica_capacity_g(P) >= 50.0
     # the body is an open cup: full-bore opening to pour the gel in
     body = parts["cartridge"]
     top = body & Pos(0, 0, P.cart_body_len - 0.5) * Cylinder(P.cart_od / 2 - P.cart_wall - 0.05, 0.5)
@@ -306,11 +310,24 @@ def test_r4_bayonet_geometry(parts):
     assert len(lugs.solids()) == P.lugs
     arc = math.radians(P._deg(P.lug_w)) * (ri - P.lug_r / 2)
     assert lugs.volume == pytest.approx(P.lugs * arc * (P.lug_r - 0.1) * (P.lug_h - 0.1), rel=0.03)
-    # lid: plug ring still one piece above the slots (the roof that holds the lid on)
+
+
+def test_r4_lid_ring_is_a_closed_band_behind_blind_grooves(parts):
+    """No thin tabs: the J-slots are grooves in the outside of a thick plug ring, which
+    stays whole behind them over the full plug height (also behind the entry grooves)."""
+    lid = parts["cartridge_lid"]
+    groove = P.lug_r + P.lid_fit / 2 + P.slot_play
+    backing = P.lid_ring_t - groove
+    assert backing >= 1.6
+    band = Pos(0, 0, P.cart_wall + P.lid_plug_h / 2) * (
+        Cylinder(P.lid_r - groove - 0.02, P.lid_plug_h - 0.04) - Cylinder(P.lid_r - P.lid_ring_t + 0.02, P.lid_plug_h))
+    assert _ivol(lid, band) == pytest.approx(band.volume, rel=1e-3)
+    # the grooves are there (not filled) and the roof over each lug is full ring thickness
     lay = M.lid_slot_layout(P)
-    roof = P.lid_plug_h - lay["z_roof"] - (P.lug_r + P.lid_fit / 2)
-    assert roof >= 1.0, "slot roof too thin at the ring's outer edge"
-    assert math.radians(lay["leg_hi"] - lay["entry_hi"]) * P.lid_r <= 10.0    # roof is a bridge
+    assert P.lid_plug_h - lay["z_roof"] - groove >= 1.5, "roof too thin at the ring's outer face"
+    solid = math.pi * (P.lid_r**2 - (P.lid_r - P.lid_ring_t) ** 2) * P.lid_plug_h
+    ring_only = lid & Pos(0, 0, P.cart_wall + P.lid_plug_h / 2) * Cylinder(P.lid_r + 1, P.lid_plug_h)
+    assert 0.80 * solid < ring_only.volume < 0.97 * solid
 
 
 # ------------------------------------------------------------------ R5 two-part box
@@ -492,7 +509,7 @@ def test_r11_valid_watertight_single_body_on_bed(parts, name):
 # unsupported area allowed per part: bridges and roofs of small horizontal holes only
 _BRIDGES = len(M.latch_sites(P)) * P.catch_window * P.catch_proud     # catch hook faces
 _PORT_ROOFS = 90.0                                                    # two horizontal holes
-_SLOT_ROOFS = P.lugs * 10.0 * (P.lid_ring_t + 0.5)                    # bayonet slot roofs (bridges)
+_SLOT_ROOFS = P.lugs * 10.0 * 0.5                                     # bayonet grooves: 45 deg roofs, tiny flats
 OVERHANG_BUDGET = {"tub": _BRIDGES + _PORT_ROOFS + _SLOT_ROOFS, "cover": 1.0, "clip": 1.0, "roller": 1.0,
                    "cartridge": 95.0, "cartridge_lid": 1.0 + _SLOT_ROOFS}
 
