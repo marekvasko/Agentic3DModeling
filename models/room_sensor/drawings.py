@@ -83,10 +83,16 @@ def draw_layout(p, out: Path) -> Path:
     bm = p.parts.bme
     ax.add_patch(Rectangle((p.bme_x - bm.w / 2, L.bme_y - bm.t), bm.w, bm.t, fc=COL["bme280"]))
     ax.text(p.bme_x + bm.w / 2 + 1, L.bme_y - bm.t / 2,
-            "BME280 edge-on, sensor facing down", fontsize=6, va="center")
-    zx0, zx1, _, _ = M.antenna_zone(p, L)
-    ax.add_patch(Rectangle((zx0, L.y_bay0), zx1 - zx0, 0.5, fc=COL["antenna"]))
-    ax.text(zx1, L.y_bay0 + 1.0, "FPC antenna on the end wall", fontsize=6, ha="right")
+            "BME280 edge-on, sensor facing the end-wall vents", fontsize=6, va="center")
+    ay0, _, _, _ = M.antenna_zone(p, L)
+    a = p.parts.antenna
+    ax.add_patch(Rectangle((L.x_hi - 0.5, ay0 + p.antenna_fit), 0.5, a.l, fc=COL["antenna"],
+                           zorder=8))
+    fy, _ = M.antenna_feed(p, L)
+    ax.add_patch(Rectangle((L.x_hi - a.t - a.feed_h, fy - a.feed_l / 2), a.feed_h, a.feed_l,
+                           fc="#7a5c3a", zorder=8))
+    ax.text(L.ox1 + 0.6, fy, "FPC antenna on the\nright wall, blob\n= coax feed", fontsize=5.5,
+            va="center")
     rx0, rx1, ry0, ry1 = M.rest_wall(p, L)
     ax.add_patch(Rectangle((rx0, ry0), rx1 - rx0, ry1 - ry0, fc=COL["carrier"], ec="black",
                            lw=0.4))
@@ -98,7 +104,7 @@ def draw_layout(p, out: Path) -> Path:
                 arrowprops={"arrowstyle": "<->", "lw": 0.8})
     ax.text(L.ox0 - 4, L.height / 2, f"{L.height:.1f}", rotation=90, ha="right", va="center",
             fontsize=8)
-    ax.set_xlim(L.ox0 - 9, L.ox1 + 6)
+    ax.set_xlim(L.ox0 - 9, L.ox1 + 12)
     ax.set_ylim(-8, L.height + 4)
     ax.set_aspect("equal")
     ax.grid(True, lw=0.3, alpha=0.4)
@@ -178,8 +184,9 @@ def draw_sections(p, out: Path) -> Path:
     yb = L.bme_y - p.parts.bme.t / 2
     _section(axes[1, 0], shapes, "y", yb,
              f"C: across the sensor bay through the BME280 PCB (y = {yb:.1f})")
-    _section(axes[1, 1], shapes, "y", L.display.y,
-             f"D: across the display (y = {L.display.y:.1f})")
+    fy, _ = M.antenna_feed(p, L)
+    _section(axes[1, 1], shapes, "y", fy,
+             f"D: across XIAO + radar through the antenna feed (y = {fy:.1f})")
     handles, labels = [], []
     for ax in axes.flat:
         for h, lab in zip(*ax.get_legend_handles_labels()):
