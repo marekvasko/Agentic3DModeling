@@ -44,14 +44,14 @@ def _cut(ax, shapes: dict, plane: Plane) -> None:
 
 def _note(ax, text: str, xy, xytext, **kw) -> None:
     ax.annotate(text, xy=xy, xytext=xytext, fontsize=7, va="center",
-                arrowprops=dict(arrowstyle="-", lw=0.6, color="#333333"), **kw)
+                arrowprops={"arrowstyle": "-", "lw": 0.6, "color": "#333333"}, **kw)
 
 
 def _dim(ax, a, b, text: str, off=(0.0, 0.0)) -> None:
-    ax.annotate("", xy=a, xytext=b, arrowprops=dict(arrowstyle="<->", lw=0.7, color="#b00020"))
+    ax.annotate("", xy=a, xytext=b, arrowprops={"arrowstyle": "<->", "lw": 0.7, "color": "#b00020"})
     ax.text((a[0] + b[0]) / 2 + off[0], (a[1] + b[1]) / 2 + off[1], text, fontsize=6.5,
             color="#b00020", ha="center", va="center",
-            bbox=dict(fc="white", ec="none", pad=0.6, alpha=0.85))
+            bbox={"fc": "white", "ec": "none", "pad": 0.6, "alpha": 0.85})
 
 
 def _frame(ax, xlim, ylim, title: str, xlabel: str) -> None:
@@ -80,7 +80,7 @@ def draw_sections(p, out: Path) -> Path:
     site = M.latch_sites(p)[i]
     plane = _radial_plane(*site)
     fig, axes = plt.subplots(1, 3, figsize=(17, 8.5), dpi=150,
-                             gridspec_kw=dict(width_ratios=[1.0, 1.25, 1.0]))
+                             gridspec_kw={"width_ratios": [1.0, 1.25, 1.0]})
 
     # ---------------------------------------------------------------- A latch
     ax = axes[0]
