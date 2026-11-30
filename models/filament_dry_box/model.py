@@ -139,7 +139,8 @@ class Params:
     mount_fit: float = 0.3       # mount ring bore larger than the cartridge (diameter)
     mount_roof: float = 1.3      # mount ring height above its slot roof (outer edge)
     cart_wall: float = 1.2       # wall / floor / lid thickness
-    cart_slot_w: float = 1.6     # vent slot width (silica beads are 2-5 mm)
+    bead_min: float = 2.0        # smallest desiccant bead (mm): THE knob for the vent size
+    bead_margin: float = 0.4     # every vent slot (body and lid) is this much narrower than a bead
     cart_slots: int = 24         # slots round the circumference
     cart_slot_margin: float = 4.0  # solid band at both ends and between the two tiers
     lid_plug_h: float = 6.5      # lid plug depth
@@ -294,6 +295,10 @@ class Params:
     @property
     def clip_fit_opening(self) -> float:  # jaws open this far while the nub rides over the cover
         return self.clip_preload + self.nub_h
+
+    @property
+    def cart_slot_w(self) -> float:     # vent slot width, body slots and lid ring slots
+        return self.bead_min - self.bead_margin
 
     @property
     def cart_od(self) -> float:

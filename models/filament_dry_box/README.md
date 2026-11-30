@@ -11,6 +11,13 @@ Minimal-plastic dry box for one filament spool (default Prusament). See `REQUIRE
 For another spool width change `Params.spool_w` (overall spool width in mm) and rebuild:
 the box depth, rollers, axles, port height and cartridge length follow.
 
+## Desiccant bead size
+Set `Params.bead_min` to the smallest bead you have (default 2.0 mm) and rebuild: every
+vent slot in the cartridge body and the ring slots in its lid become `bead_min - 0.4` mm
+wide (1.6 mm by default). Tested from 1.2 to 4 mm beads. Other knobs: `cart_slots` (number
+of slots round the body, default 24) and `cart_slot_margin` (solid band at the ends and
+between the two tiers; a smaller value gives taller slots).
+
 ## Print
 | Part | Qty | Orientation | Notes |
 |---|---|---|---|

@@ -265,11 +265,30 @@ def test_r4_capacity_and_pour_opening(parts):
 
 
 def test_r4_beads_stay_in():
-    assert P.cart_slot_w <= 1.8, "2 mm beads would fall out"
-    assert P.cart_slot_w >= 0.8
+    assert P.cart_slot_w <= P.bead_min - 0.2, "the smallest beads would fall out"
+    assert P.cart_slot_w >= 0.8                  # printable slot
     pitch = math.pi * P.cart_od / P.cart_slots
     assert pitch - P.cart_slot_w >= 2.0, "bars between the vent slots too thin"
     assert 0.2 <= P.lid_fit <= 0.5               # lid turns freely, no gap a bead gets through
+
+
+@pytest.mark.parametrize("bead", [1.2, 3.0, 4.0])
+def test_r4_vent_size_follows_the_bead_size(bead):
+    """One parameter, ``bead_min``, sets every vent in the body and in the lid."""
+    p = replace(P, bead_min=bead)
+    assert p.cart_slot_w == pytest.approx(bead - p.bead_margin)
+    body, lid = M.cartridge(p), M.cartridge_lid(p)
+    for part in (body, lid):
+        assert_valid_solid(part)
+        assert_single_body(part)
+    assert math.pi * p.cart_od / p.cart_slots - p.cart_slot_w >= 1.6    # bars between body slots
+    assert len(M.lid_vent_radii(p)) >= 2
+    assert _ivol(body, M.lid_on(p)) < EPS                               # lid still locks on
+    # a bead-sized ball does not pass a body slot: the slot is narrower than the bead
+    r = p.cart_od / 2
+    gap = Pos(r - p.cart_wall / 2, 0, p.cart_slot_margin + 2) * M.Rot(0, 0, 0) * M.Box(p.cart_wall / 2, bead, 1.0)
+    turned = M.Rot(0, 0, 180.0 / p.cart_slots) * gap                    # centred on the first slot
+    assert _ivol(body, turned) > 0
 
 
 def test_r4_lid_vents_are_concentric_rings_on_tabs(parts):
