@@ -113,6 +113,7 @@ class Params:
     catch_proud: float = 4.0     # catch stands out of the wall
     catch_t: float = 3.5         # catch thickness (Z) above its hook face
     catch_w: float = 17.0        # catch width along the wall
+    catch_rib_h: float = 6.0     # wedge on top of the ledge, up the wall: stiffens it against the clip's pull
     catch_window: float = 10.0   # opening for the clip jaw (hook face is a bridge)
     hook_rise: float = 0.4       # undercut: hook face rises this much towards the wall (detent)
     clip_span: float = 28.0      # outer edge of the hook face to the cover's outer face
@@ -379,10 +380,13 @@ def axle(p: Params) -> Part:
 
 
 def catch_profile(p: Params) -> list[tuple[float, float]]:
-    """Catch in the wall frame (n = out of the wall, z = tub Z), incl. its 45 deg gusset."""
+    """Catch in the wall frame (n = out of the wall, z = tub Z): ledge, the 45 deg gussets
+    below it (they carry it while printing; the clip's jaw goes between them) and the
+    stiffening wedge above it."""
     z0, z1, pr = p.z_hook, p.z_hook + p.catch_t, p.catch_proud
     emb = p.wall / 2
-    return [(-emb, z1), (pr, z1), (pr, z0), (-emb, z0 - pr - emb)]
+    top = z1 + p.catch_rib_h * (1 + emb / pr)      # wedge above the ledge (full width)
+    return [(-emb, top), (pr, z1), (pr, z0), (-emb, z0 - pr - emb)]
 
 
 def hook_z(p: Params, n: float) -> float:

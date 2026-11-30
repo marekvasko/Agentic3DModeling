@@ -4,6 +4,7 @@ Minimal-plastic dry box for one filament spool (default Prusament). See `REQUIRE
 
 ![preview](docs/preview.png)
 ![sections](docs/sections.png)
+![catch](docs/catch.png)
 ![cartridge](docs/cartridge.png)
 ![cartridge renders](docs/cartridge_renders.png)
 ![lid](docs/lid.png)

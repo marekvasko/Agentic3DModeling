@@ -93,22 +93,29 @@ def draw_sections(p, out: Path) -> Path:
     nc = -p.wall + p.notch_off
     _frame(ax, (-16, 21), (z0 - 18, zc + 12), "A  latch: clip, catch, cover edge (cut at a latch)",
            "mm from the tub's outer wall  (inside of the box  <-  ->  outside)")
-    _note(ax, "tub wall", (-p.wall / 2, z0 - 12), (-15.5, z0 - 12))
+    _note(ax, "tub wall", (-p.wall / 2, z0 - 14.5), (-15.5, z0 - 14.5))
     _note(ax, "cover", (-9, p.z_cover + p.cover_t / 2), (-15.5, zc + 3.5))
-    _note(ax, "catch: ledge on two gussets,\nprinted with the tub", (p.catch_proud / 2, z0 + p.catch_t / 2), (-15.5, z0 + 8))
+    from matplotlib.patches import Polygon as MplPolygon
+
+    z1 = z0 + p.catch_t
+    ax.add_patch(MplPolygon([(0, z0 - p.catch_proud), (p.catch_proud, z0), (0, z0 + p.hook_rise)], closed=True,
+                            fill=False, ec="#1d3557", ls="--", lw=1.0, zorder=6))
+    _note(ax, "catch ledge, printed with the tub", (p.catch_proud / 2, z0 + p.catch_t / 2), (-15.5, z0 + 5.5))
+    _note(ax, "wedge above the ledge, full width:\nbraces it against the clip's pull", (1.2, z1 + 2.5), (-15.5, z0 + 11))
+    _note(ax, "dashed: 45° gusset ramps below the\nledge, one each side of the jaw (out of\nthis cut). They grow out of the wall,\nso the ledge is never printed in the air",
+          (1.0, z0 - 2.2), (-15.5, z0 - 9.5))
     _note(ax, f"hook face rises {p.hook_rise} mm towards the\nwall: the lower jaw sits in an undercut",
-          (1.5, M.hook_z(p, 1.5)), (-15.5, z0 - 4.5))
+          (2.6, M.hook_z(p, 2.6)), (11, z0 - 6.5), ha="left")
     _note(ax, f"nub ({p.nub_h} mm) clicks into a V-notch\nthat runs all round the cover's\nouter face, over the inner rib",
           (nc, zc - p.nub_h / 2), (-15.5, zc + 9))
     _note(ax, "wedge + rounded corner:\nthickest where the bending\nstress is highest", (ns + p.clip_t_top - 2.0, zc + p.clip_jaw_root - 2.0), (4, zc + 10), ha="left")
     _note(ax, "spine = the spring,\ntapers downwards", (ns + p.clip_t / 2, z0 + 10), (12.5, z0 + 10), ha="left")
     _note(ax, f"upper jaw presses the cover down:\n{p.clip_preload} mm preload, about {p.clip_force:.0f} N per clip",
           (0.5, zc + 1.5), (-15.5, z0 + 16))
-    _note(ax, "pull tab: pull outwards\nto release", (ns + p.clip_t / 2, z0 - p.clip_jaw_low - p.clip_tab / 2), (11, z0 - 13), ha="left")
+    _note(ax, "pull tab: pull outwards\nto release", (ns + p.clip_t / 2, z0 - p.clip_jaw_low - p.clip_tab / 2), (11, z0 - 14), ha="left")
     _dim(ax, (ns + p.clip_t_top + 1.5, z0), (ns + p.clip_t_top + 1.5, zc), f"{p.clip_span:g}", off=(1.6, 0))
     _dim(ax, (ns, z0 + 2), (ns + p.clip_t, z0 + 2), f"{p.clip_t:g}", off=(0, 1.2))
     _dim(ax, (ns, zc - 3), (ns + p.clip_t_top - 0.3, zc - 3), f"{p.clip_t_top:g}", off=(0, -1.2))
-    _dim(ax, (0, z0 + p.catch_t + 1.0), (p.catch_proud, z0 + p.catch_t + 1.0), f"{p.catch_proud:g}", off=(-1.0, 1.2))
     ax.text(-15.5, z0 - 17, "To fit: hook the lower jaw under the catch, then push the upper jaw over the\n"
             f"cover edge until the nub clicks into the notch (jaws open {p.clip_fit_opening:g} mm).", fontsize=6.5)
 
@@ -341,10 +348,39 @@ def draw_renders(p, out: Path) -> Path:
     return out
 
 
+def draw_catch(p, out: Path) -> Path:
+    """Renders of one latch catch on the tub wall, as printed (back face / bed is down)."""
+    from build123d import Box, Pos, Rot
+
+    pl = M.placed(p)
+    i = 2                                           # a latch with nothing else nearby
+    x, y, ang = M.latch_sites(p)[i]
+    zc = p.z_hook
+    # bring the latch to the origin with the wall normal along -Y (towards the viewer)
+    def local(shape):
+        return Rot(0, 0, -90 - ang) * Pos(-x, -y, -zc) * shape
+
+    box = Pos(0, -2, 6) * Box(34, 26, 44)
+    tub = local(pl["tub"]) & box
+    clip = local(pl[f"clip_{i}"])
+    cover = local(pl["cover"]) & Pos(0, -2, 20) * Box(34, 26, 30)
+    fig = plt.figure(figsize=(18, 6.5), dpi=140)
+    ax = [fig.add_subplot(1, 3, k + 1, projection="3d") for k in range(3)]
+    _render(ax[0], {"tub": tub}, 12, -62, "catch seen from the side: wedge above, gusset ramps below the ledge")
+    _render(ax[1], {"tub": tub}, -28, -70, "seen from below (from the bed side): two ramps, the hook face bridges between them")
+    _render(ax[2], {"tub": tub, "cover": cover, "clip": clip}, 12, -62, "with cover and clip fitted")
+    fig.suptitle("filament_dry_box - latch catch on the tub wall (print direction: bottom to top)", fontsize=11)
+    fig.tight_layout()
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
 def main() -> None:
     print(draw_sections(M.Params(), DOCS / "sections.png"))
     print(draw_cartridge(M.Params(), DOCS / "cartridge.png"))
     print(draw_renders(M.Params(), DOCS / "cartridge_renders.png"))
+    print(draw_catch(M.Params(), DOCS / "catch.png"))
 
 
 if __name__ == "__main__":

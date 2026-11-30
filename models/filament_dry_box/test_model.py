@@ -470,6 +470,32 @@ def test_r8_clip_hooks_under_the_catch(placed):
     assert pts[0][1] - pts[1][1] == pytest.approx(P.hook_rise * (1 - P.clip_play / P.catch_proud))
 
 
+def test_r8_catch_is_supported_below_and_braced_above(parts):
+    tub = parts["tub"]
+    pr, z0, z1 = P.catch_proud, P.z_hook, P.z_hook + P.catch_t
+    side = (P.catch_w + P.catch_window) / 4            # middle of a gusset, along the wall
+    gw = (P.catch_w - P.catch_window) / 2
+    for i, site in enumerate(M.latch_sites(P)):
+        for sgn in (1, -1):
+            # below the ledge, each side of the jaw window: a 45 deg ramp out of the wall,
+            # so every layer of the ledge and the bridge between the ramps has support
+            for frac in (0.25, 0.5, 0.75):
+                n = pr * frac
+                probe = M._on_wall(site, Pos(n, sgn * side, z0 - (pr - n) / 2) * M.Box(0.3, gw - 0.6, (pr - n) - 0.3))
+                assert _ivol(tub, probe) == pytest.approx(probe.volume, rel=1e-3), f"latch {i}: gusset missing"
+            below = M._on_wall(site, Pos(pr - 0.3, sgn * side, z0 - pr - 1.0) * M.Box(0.4, gw - 0.6, 1.0))
+            assert _ivol(tub, below) < EPS, f"latch {i}: gusset is not a 45 deg ramp"
+        # above the ledge: a wedge up the wall over the full width (takes the clip's pull)
+        for frac in (0.25, 0.5, 0.75):
+            n = pr * frac
+            h = P.catch_rib_h * (1 - frac)
+            probe = M._on_wall(site, Pos(n, 0, z1 + h / 2) * M.Box(0.3, P.catch_w - 0.6, h - 0.8))
+            assert _ivol(tub, probe) == pytest.approx(probe.volume, rel=1e-3), f"latch {i}: wedge missing"
+    assert P.catch_rib_h >= P.catch_proud                 # at least 45 deg
+    assert P.z_hook + P.catch_t + P.catch_rib_h < P.z_cover - P.groove_depth - 1.0   # below the cover rib
+    assert gw >= 3.0 and P.catch_window <= 10.0
+
+
 def test_r8_clips_are_sturdy(parts):
     assert P.clip_t >= 4.5 and P.clip_jaw_low >= 4.0 and P.clip_w >= 8.0
     assert P.catch_t >= 3.0 and P.catch_proud >= 4.0
