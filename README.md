@@ -27,6 +27,12 @@ Browse and download everything CI has built at the **model registry**:
 zip per version, and a version switcher (one version per model per commit).
 `…/files/<model>/latest/<part>.stl` always points at the newest build from `main`.
 
+[![Model page: 3D viewer with scene tabs](docs/registry-viewer.png)](https://models-3d-registry.spis-ai.com)
+
+| Parts, downloads and renders open in a drawer |
+|---|
+| ![Drawer with part table, downloads and slicer buttons](docs/registry-drawer.png) |
+
 The same files are also in every PR's [Actions run](../../actions) (`exports-…`
 artifact), and complete sets are attached to each [Release](../../releases) (created by
 pushing a `v*` tag). See AGENTS.md §9 for slicer-CLI and printer integration.
