@@ -111,8 +111,9 @@ To try it without CI: `REGISTRY_URL=… REGISTRY_TOKEN=… python -m tools.sync 
 
 Good to know: downloads are public for anyone who has the URL; the token lets its holder
 make the registry build (= run) code from your repository, so treat it like CI access.
-The machine needs outbound internet (git host, PyPI) and about 2 GB of disk for the
-build toolchain. All data lives in the Docker volume `models-3d-registry_registry-data`;
+The image contains the whole build toolchain (installed from `uv.lock` when the image is
+built, about 2 GB); the running registry only needs to reach the git host and never
+installs anything. After a dependency change, rebuild the image. All data lives in the Docker volume `models-3d-registry_registry-data`;
 all of it can be recreated from git. Update with `git pull` and the
 same `docker compose … up -d --build` command you started it with. API, URL scheme and
 internals: [docs/registry.md](docs/registry.md).

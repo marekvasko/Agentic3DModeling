@@ -57,7 +57,7 @@ class Upstream:
 
 
 class FakeBuilder:
-    """Stands in for `uv sync` + `python -m tools.build`: exports the model's source."""
+    """Stands in for `python -m tools.build` in the toolchain: exports the model's source."""
 
     def __init__(self):
         self.calls: list[str] = []
@@ -440,6 +440,65 @@ def test_new_registry_imports_its_repository_at_startup(data, up, builder):
         time.sleep(0.05)
     assert [m["name"] for m in c.get("/api/models").json()["models"]] == ["demo", "other"]
     assert stl(c, "latest").content == b"demo v1"
+
+
+LOCK = '[[package]]\nname = "build123d"\nversion = "{}"\n\n[[package]]\nname = "numpy"\nversion = "2.0"\n'
+
+
+def test_toolchain_builder_runs_the_installed_toolchain_only(tmp_path):
+    """The real builder: the image's Python runs the checkout's tools.build, nothing else."""
+    src, out, lock = tmp_path / "src", tmp_path / "out", tmp_path / "image.lock"
+    (src / "tools").mkdir(parents=True)
+    (src / "tools" / "__init__.py").write_text("")
+    (src / "tools" / "build.py").write_text(
+        "import os, sys, pathlib\n"
+        "assert 'REGISTRY_TOKEN' not in os.environ\n"
+        "d = pathlib.Path(sys.argv[sys.argv.index('--out') + 1]) / sys.argv[1]\n"
+        "d.mkdir(parents=True); (d / 'p.stl').write_text('x'); print('built', sys.argv[1])\n")
+    lock.write_text(LOCK.format("0.9.1"))
+    os.environ["REGISTRY_TOKEN"] = "must-not-leak"
+    try:
+        b = sources.ToolchainBuilder(tmp_path / "cache", lock=str(lock))
+        assert b(src, "demo", out).strip() == "built demo"
+    finally:
+        del os.environ["REGISTRY_TOKEN"]
+    assert (out / "exports" / "demo" / "p.stl").read_text() == "x"
+    assert not list(tmp_path.rglob("*.venv")) and not (tmp_path / "cache" / "venvs").exists()
+
+    # toolchain versions are compared, never changed
+    assert b.differences(src) == []                         # commit without a lock
+    (src / "uv.lock").write_text(LOCK.format("0.9.1"))
+    assert b.differences(src) == []
+    (src / "uv.lock").write_text(LOCK.format("0.10.0"))
+    assert b.differences(src) == ["build123d 0.9.1 (commit pins 0.10.0)"]
+    lock.write_text(LOCK.format("0.10.0"))
+    assert sources.ToolchainBuilder(tmp_path / "cache", lock=str(lock)).id != b.id
+
+    (src / "tools" / "build.py").write_text("raise SystemExit('no such model')")
+    with pytest.raises(BuildError, match="no such model"):
+        b(src, "demo", out)
+
+
+def test_another_toolchain_means_another_build(data, up, builder):
+    def app(toolchain):
+        builder.id = toolchain
+        return TestClient(create_app(data, token=TOKEN, repo_url=str(up.path), builder=builder))
+    first = app("lock-a")
+    sync(first, up, models=["demo"])
+    assert stl(first, "latest").content == b"demo v1"
+    assert stl(app("lock-a"), "latest").content == b"demo v1" and len(builder.calls) == 1
+    upgraded = app("lock-b")        # the image was rebuilt with a new uv.lock
+    assert upgraded.get("/api/models").json()["models"][0]["latest"]["status"] == "pending"
+    assert stl(upgraded, "latest").content == b"demo v1" and len(builder.calls) == 2
+
+
+def test_toolchain_differences_are_reported(data, up, builder):
+    builder.differences = lambda src: ["build123d 0.9.1 (commit pins 0.10.0)"]
+    c = TestClient(create_app(data, token=TOKEN, repo_url=str(up.path), builder=builder))
+    sync(c, up, models=["demo"])
+    assert stl(c, "latest").status_code == 200
+    v = c.get("/api/models/demo/versions/latest").json()
+    assert v["toolchain_differences"] == ["build123d 0.9.1 (commit pins 0.10.0)"]
 
 
 def test_prebuild_builds_at_sync(data, up, builder):

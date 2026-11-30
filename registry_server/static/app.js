@@ -151,6 +151,9 @@ async function showModel(token, model, ver) {
     [h("span", { class: "sep" }, "/"), h("a", { class: "model", href: `/m/${model}` }, icon("box"), model),
      h("span", { class: "sep" }, "/"), h("span", { class: "pickwrap" }, picker, menu)],
     [refChips(v, isLatest),
+     v.toolchain_differences?.length > 0 && h("span", { class: "chip tag",
+         title: "Built with the registry's toolchain, which differs from what this commit pins:\n" + v.toolchain_differences.join("\n") },
+       "toolchain differs"),
      h("span", { class: "barlink muted", title: `committed ${new Date(v.committed_at || v.synced_at).toLocaleString()}` +
          (v.built_at ? `\nbuilt ${new Date(v.built_at).toLocaleString()}` : "") },
        icon("clock"), day(v.committed_at || v.synced_at)),
@@ -175,7 +178,7 @@ async function showModel(token, model, ver) {
         h("h1", {}, "Building from source…"),
         h("p", { class: "muted" }, "Nobody has opened ", h("code", {}, model), " at ", h("code", {}, short(v.commit)),
           " before. The registry is exporting it from its git snapshot now; this page shows it as soon as it is done."),
-        h("p", { class: "muted" }, "Usually well under a minute — a few minutes after the Python dependencies changed.")));
+        h("p", { class: "muted" }, "Usually well under a minute.")));
       const poll = async () => {
         if (stale(token)) return;
         const now = await api(`/api/models/${model}/versions/${v.commit}`).catch(() => v);

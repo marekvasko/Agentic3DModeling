@@ -24,6 +24,14 @@ requirements, visually verified by render, reviewed via PR, and exported by CI t
 New dependencies MUST be open source, added to `pyproject.toml` via `uv add`, and
 justified in the PR.
 
+**Model code is pure build123d.** A `model.py` MUST import nothing but the Python
+standard library, `build123d`, and this repository's own code (`tools.*`, other models
+via `tools.registry.load_model`) — no numpy, trimesh, CadQuery or any other package
+(`tools/test_models_pure.py` enforces it). The model registry builds every commit with
+the one toolchain baked into its image and never installs anything at run time, so a
+model that needs another package cannot be built there. `test_model.py` may use the
+check tooling.
+
 ## 3. Repository layout
 
 ```
@@ -192,7 +200,8 @@ URL, branch, commit, affected models — and records it as a GitHub deployment
 (`model-registry` environment), so the PR / commit gets a *View deployment* link. The
 registry fetches that commit itself, gives each affected model a new version (other
 models are left as they are) and builds it from source, without tests, when it is first
-viewed or downloaded; builds are cached on its disk.
+viewed or downloaded, with the toolchain baked into its image (§2: model code is pure
+build123d); builds are cached on its disk.
 Users download printable files from the registry (STL, STEP, sketches, renders), or STEP
 files from the PR's Actions run or a Release — never commit STL/STEP to git. To release: `git tag v0.X.0 && git push origin v0.X.0`.
 

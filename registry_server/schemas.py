@@ -26,6 +26,8 @@ VersionRef = Annotated[str, Path(
     examples=["latest"])]
 Text = Annotated[str, StringConstraints(max_length=500)]
 BuildStatus = Literal["pending", "building", "ready", "failed"]
+TOOLCHAIN_DIFF = ("packages the registry built with in another version than the commit's "
+                  "`uv.lock` pins, e.g. `build123d 0.9.1 (commit pins 0.10.0)`")
 
 
 class PartInfo(BaseModel):
@@ -122,6 +124,7 @@ class BuildResult(BaseModel):
     built_at: datetime
     seconds: float
     log: str = Field(description="tail of the build output")
+    toolchain_differences: list[str] = Field([], description=TOOLCHAIN_DIFF)
     thumbnail: str | None = None
     parts: dict[str, PartInfo] = {}
     sketches: dict[str, SketchInfo] = {}
@@ -142,6 +145,7 @@ class Version(VersionRecord):
     status: BuildStatus
     built_at: datetime | None = None
     log: str | None = Field(None, description="tail of the build output (when built or failed)")
+    toolchain_differences: list[str] = Field([], description=TOOLCHAIN_DIFF)
     thumbnail: str | None = None
     parts: dict[str, PartInfo] = {}
     sketches: dict[str, SketchInfo] = {}
@@ -151,7 +155,7 @@ class Version(VersionRecord):
     def summary(self) -> VersionSummary:
         return VersionSummary(
             **self.model_dump(exclude={"parts", "sketches", "scenes", "files", "log",
-                                       "built_at"}),
+                                       "built_at", "toolchain_differences"}),
             parts=sorted(self.parts), sketches=sorted(self.sketches))
 
 

@@ -2,7 +2,7 @@
 on demand, kept in a file-system cache.
 
     Repo        bare git repository holding every synced commit (the source snapshots)
-    UvBuilder   exports one model from a checkout with the repository's own toolchain
+    ToolchainBuilder  exports one model from a checkout with the image's toolchain
     Builds      runs builds in the background and stores their output under a cache key
 
 Nothing in the cache is precious: every entry can be rebuilt from the git snapshot.
@@ -12,10 +12,12 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
@@ -26,6 +28,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
+import tomllib
 from pydantic import TypeAdapter
 
 from registry_server.schemas import (
@@ -45,9 +48,10 @@ MANIFEST = TypeAdapter(dict[str, PartInfo | SketchInfo])
 SKETCH_PREFIX = "sketch:"   # manifest.json keys of 2D sketches (tools/build.py)
 NOT_IN_BUNDLE = ("viewer/",)
 LOG_TAIL = 6000             # characters of build output kept
-# What a build depends on besides the commit itself; commits that agree on all of these
-# share one cache entry (a PR head and its squash merge, a release tag, a docs commit).
-BUILD_INPUTS = ("models", "tools", "pyproject.toml", "uv.lock")
+# What of a commit a build depends on; commits that agree on these share one cache entry
+# (a PR head and its squash merge, a release tag, a docs commit). The other input is the
+# toolchain of the image, which Builds adds to the key.
+BUILD_INPUTS = ("models", "tools")
 CACHE_FORMAT = "v1"         # bump to drop every cached build after a layout change
 RETRY_FAILED_AFTER = 600    # seconds until a failed build is tried again on request
 
@@ -197,52 +201,65 @@ class Repo:
             t.extractall(dest, filter="data")
 
 
-class UvBuilder:
-    """Export a model with the toolchain the checkout itself pins.
+def lock_versions(lock: Path) -> dict[str, str]:
+    """``{package: version}`` of a ``uv.lock`` ({} if there is none / it is unreadable)."""
+    try:
+        data = tomllib.loads(lock.read_text())
+    except (OSError, ValueError):
+        return {}
+    return {p["name"]: p["version"] for p in data.get("package", [])
+            if isinstance(p, dict) and "name" in p and "version" in p}
 
-    ``uv sync --locked --no-dev`` creates the environment (one per ``uv.lock``, kept in
-    the cache, so only the first build after a dependency change pays for it); then
-    ``python -m tools.build <model>`` runs in the checkout. No tests: CI ran them before
-    it asked for the sync.
+
+class ToolchainBuilder:
+    """Export a model with the toolchain that is installed in the registry image.
+
+    The image is built with the Python environment of this repository's ``uv.lock``
+    (registry_server/Dockerfile); at run time the registry never installs, updates or
+    syncs anything. A build is ``<toolchain python> -m tools.build <model>`` in the
+    checkout - no tests: CI ran them before it asked for the sync. Model code needs
+    nothing but build123d (AGENTS.md), so one toolchain builds every commit; where a
+    commit's own ``uv.lock`` pins other versions than the image has, the build still
+    runs and the differences are reported with it.
     """
 
-    def __init__(self, cache: Path, timeout: int = 1800):
+    def __init__(self, cache: Path, python: str = "", lock: str = "", timeout: int = 1800):
         self.cache, self.timeout = cache, timeout
-        self._lock = threading.Lock()
+        self.python = python or sys.executable
+        self.versions = lock_versions(Path(lock)) if lock else {}
+        # part of every build's cache key: another toolchain, another build
+        self.id = hashlib.sha256(
+            json.dumps([self.python, sorted(self.versions.items())]).encode()).hexdigest()[:16]
 
-    def _run(self, cmd: list, cwd: Path, **extra: str) -> str:
+    def differences(self, src: Path) -> list[str]:
+        """Packages the commit pins to another version than the image's toolchain has."""
+        wanted = lock_versions(src / "uv.lock")
+        if not self.versions or not wanted:
+            return []
+        return [f"{name} {have} (commit pins {wanted[name]})"
+                for name, have in sorted(self.versions.items())
+                if name in wanted and wanted[name] != have]
+
+    def __call__(self, src: Path, model: str, out: Path) -> str:
         # A fresh environment: the code being built must not see the registry's secrets.
         home = self.cache / "home"
         home.mkdir(parents=True, exist_ok=True)
         env = {"PATH": os.environ.get("PATH", ""), "HOME": str(home), "MPLBACKEND": "Agg",
-               "MPLCONFIGDIR": str(home / "matplotlib"), "UV_CACHE_DIR": str(self.cache / "uv"),
-               "LANG": "C.UTF-8", **extra}
+               "MPLCONFIGDIR": str(home / "matplotlib"), "LANG": "C.UTF-8",
+               "PYTHONDONTWRITEBYTECODE": "1"}
+        cmd = [self.python, "-m", "tools.build", model,
+               "--out", str(out / "exports"), "--renders", str(out / "renders")]
         try:
-            p = subprocess.run([str(c) for c in cmd], cwd=cwd, env=env, text=True,
-                               check=False, errors="replace", stdout=subprocess.PIPE,
+            p = subprocess.run(cmd, cwd=src, env=env, text=True, check=False,
+                               errors="replace", stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, timeout=self.timeout)
         except subprocess.TimeoutExpired as e:
-            raise BuildError(f"{cmd[0]} timed out after {self.timeout} s") from e
+            raise BuildError(f"the build timed out after {self.timeout} s") from e
         except OSError as e:
-            raise BuildError(f"cannot run {cmd[0]}: {e}") from e
+            raise BuildError(f"cannot run the toolchain ({self.python}): {e}") from e
         if p.returncode:
-            raise BuildError(f"$ {' '.join(str(c) for c in cmd[:4])} ...\n{p.stdout}")
+            raise BuildError(f"$ python -m tools.build {model}\n{p.stdout}")
         return p.stdout
-
-    def __call__(self, src: Path, model: str, out: Path) -> str:
-        try:
-            lock = (src / "uv.lock").read_bytes() + (src / "pyproject.toml").read_bytes()
-        except OSError as e:
-            raise BuildError(f"the commit has no uv project to build with: {e}") from e
-        venv = self.cache / "venvs" / hashlib.sha256(lock).hexdigest()[:16]
-        with self._lock:
-            if not (venv / ".ready").is_file():
-                shutil.rmtree(venv, ignore_errors=True)     # a sync that was cut short
-                self._run(["uv", "sync", "--locked", "--no-dev", "--project", src], src,
-                          UV_PROJECT_ENVIRONMENT=str(venv))
-                (venv / ".ready").touch()
-        return self._run([venv / "bin" / "python", "-m", "tools.build", model,
-                          "--out", out / "exports", "--renders", out / "renders"], src)
 
 
 def collect(model: str, out: Path, dest: Path, started: float, log: str) -> BuildResult:
@@ -294,6 +311,7 @@ class Builds:
     def __init__(self, cache: Path, repo: Repo, builder: Builder, workers: int = 1):
         self.root, self.tmp = cache / "builds" / CACHE_FORMAT, cache / "tmp"
         self.repo, self.builder = repo, builder
+        self.toolchain = getattr(builder, "id", "")
         shutil.rmtree(self.tmp, ignore_errors=True)     # builds cut short by a restart
         for d in (self.root, self.tmp):
             d.mkdir(parents=True, exist_ok=True)
@@ -302,11 +320,10 @@ class Builds:
         self._lock = threading.Lock()
         self._results: dict[str, tuple[int, BuildResult]] = {}
 
-    @staticmethod
-    def key(rec: VersionRecord) -> str:
+    def key(self, rec: VersionRecord) -> str:
         # versions recorded before builds had keys: one build per (model, commit)
-        return rec.build_key or hashlib.sha256(
-            f"{rec.model}\n{rec.commit}".encode()).hexdigest()[:40]
+        sources = rec.build_key or f"{rec.model}\n{rec.commit}"
+        return hashlib.sha256(f"{sources}\n{self.toolchain}".encode()).hexdigest()[:40]
 
     def dir(self, rec: VersionRecord) -> Path:
         return self.root / self.key(rec)
@@ -359,6 +376,8 @@ class Builds:
                 self.repo.checkout(rec.commit, tmp / "src")
                 log = self.builder(tmp / "src", rec.model, tmp / "out")
                 result = collect(rec.model, tmp / "out", entry, started, log)
+                if hasattr(self.builder, "differences"):
+                    result.toolchain_differences = self.builder.differences(tmp / "src")
             except Exception as e:  # noqa: BLE001 - whatever went wrong is the build result
                 shutil.rmtree(entry, ignore_errors=True)
                 entry.mkdir()

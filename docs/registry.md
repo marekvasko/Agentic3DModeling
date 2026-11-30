@@ -9,7 +9,7 @@ The registry **builds from source**. CI uploads nothing to it:
 CI (tests pass) ──POST /api/sync {repo, branch, commit, models}──▶ registry_server
                                                                      │ git fetch <commit>      /data/repo.git
                                                                      │ new version per affected model
-browser / slicer / script ──first view or download of a version──▶   │ checkout → uv sync → tools.build
+browser / slicer / script ──first view or download of a version──▶   │ checkout → tools.build (image toolchain)
                           ◀── pages, /files/..., /api/... ────────── ┘ result kept in /data/cache
 ```
 
@@ -19,8 +19,8 @@ browser / slicer / script ──first view or download of a version──▶   �
    records a version for each affected model. This takes a second or two; nothing is built.
 2. **Build on demand.** The first time somebody opens a version, or downloads a file of
    it, the registry checks the snapshot out and runs `python -m tools.build <model>` in
-   it — exports and renders only, no tests (CI ran them before it sent the event). The
-   page shows *Building from source…* meanwhile; a `/files/…` request simply waits.
+   it, with the toolchain installed in the registry image — exports and renders only,
+   no tests (CI ran them before it sent the event). The page shows *Building from source…* meanwhile; a `/files/…` request simply waits.
 3. **Cache.** The result is stored on disk and served from there from then on.
 
 ## Versions
@@ -59,7 +59,7 @@ that head into the base; the registry builds the head itself).
 | `/api/docs`, `/api/openapi.json` | OpenAPI UI / schema |
 
 Every `/files/…` URL works whether or not the version has been built: the first request
-waits for the build (seconds to a few minutes), later ones are served from the cache. So
+waits for the build (typically seconds), later ones are served from the cache. So
 `curl -LO https://models-3d-registry.spis-ai.com/files/room_sensor/latest/base.stl`
 always works. If the build fails the answer is HTTP 500 and the model page shows the log.
 
@@ -142,18 +142,29 @@ cache). No database; everything is under the `/data` volume:
 | `/data/models/<model>/<sha>/meta.json` | the versions: commit, branch, PR, tag, cache key | the version list is gone (import it again: `python -m tools.sync --history`) |
 | `/data/repo.git` | bare git repository, one pinned ref (`refs/snapshots/<sha>`) per synced commit | commits are fetched again when needed |
 | `/data/cache/builds/v1/<key>/` | a build: `files/`, `bundle.zip`, `build.json` (status + log) | versions are rebuilt on next view |
-| `/data/cache/venvs/<hash>/`, `/data/cache/uv/` | one Python environment per `uv.lock`, uv's download cache | recreated by the next build |
 
 `/data/cache` is safe to delete at any time (`docker compose exec registry rm -rf
 /data/cache/builds`); nothing prunes it automatically yet.
 
 **How a build runs** (`sources.py`): `git archive <sha>` into a temporary directory →
-`uv sync --locked --no-dev` into the environment for that commit's `uv.lock` (only if it
-does not exist yet) → `python -m tools.build <model>` → output validated, zipped and
-moved into the cache. Builds run one at a time (`REGISTRY_BUILD_WORKERS`). The cache key
-is a hash of the model name and the git trees of `models/`, `tools/`, `pyproject.toml`
-and `uv.lock`, so commits that agree on those — a PR head and its squash merge, a
-release tag, a docs-only commit — share one build. A failed build is cached too (with its
+`/opt/toolchain/venv/bin/python -m tools.build <model>` in it → output validated, zipped
+and moved into the cache. Builds run one at a time (`REGISTRY_BUILD_WORKERS`). The cache
+key is a hash of the model name, the git trees of `models/` and `tools/`, and the
+image's toolchain, so commits that agree on the sources — a PR head and its squash
+merge, a release tag, a docs-only commit — share one build, and an image with a new
+toolchain rebuilds everything (on demand).
+
+**Toolchain.** The image is built with the Python environment of this repository's
+`uv.lock` (`uv sync --locked --no-dev` in `registry_server/Dockerfile`, into
+`/opt/toolchain`, read-only for the registry's user). That is the only time anything is
+installed: `uv` is not in the image, and the running registry never creates, syncs or
+changes an environment. It only *compares*: when a commit's own `uv.lock` pins a package
+to another version than the image has, the build still runs with the image's toolchain
+and the version reports the differences (`toolchain_differences` in the API, a
+*toolchain differs* chip on the page). To move to a new toolchain, rebuild the image
+from a checkout that has the new `uv.lock`: `git pull && docker compose up -d --build`.
+This works because model code is pure build123d (AGENTS.md §2): a `model.py` imports
+nothing but the standard library, build123d and the repository's own code. A failed build is cached too (with its
 log); it is tried again when CI syncs the commit again, or on a request 10 minutes later.
 
 **One repository.** The registry tracks a single repository: `REGISTRY_REPO`, or, when
@@ -178,7 +189,8 @@ Settings (`.env`, template `.env.example`):
 | `REGISTRY_DEFAULT_BRANCH` | `main` | branch that defines `latest` |
 | `REGISTRY_PREBUILD` | off | `1`: build at sync time instead of on first view |
 | `REGISTRY_IMPORT` | `1` | `0`: do not import the history when starting empty |
-| `REGISTRY_BUILD_WORKERS` / `REGISTRY_BUILD_TIMEOUT` | `1` / `1800` s | parallel builds / limit per build step |
+| `REGISTRY_BUILD_WORKERS` / `REGISTRY_BUILD_TIMEOUT` | `1` / `1800` s | parallel builds / limit per build |
+| `REGISTRY_TOOLCHAIN_PYTHON` / `REGISTRY_TOOLCHAIN_LOCK` | set by the image | the toolchain's interpreter and the `uv.lock` it was installed from (unset: the registry's own Python, for local development) |
 
 Deployment is described step by step in the README (*Host your own registry*). Two
 compose files:
@@ -188,9 +200,8 @@ compose files:
 | `compose.yaml` | behind an existing Traefik: joins its Docker network (`TRAEFIK_NETWORK`) and routes `REGISTRY_HOST` via labels (`TRAEFIK_ENTRYPOINT`, `TRAEFIK_CERTRESOLVER`) |
 | `compose.standalone.yaml` | no proxy: HTTP on `127.0.0.1:${REGISTRY_PORT:-8000}`; put HTTPS in front (e.g. `tailscale funnel --bg 8000`) |
 
-The container needs outbound HTTPS to the git host and to PyPI. The first build after
-start-up (or after a dependency change) downloads the model toolchain (about 1 GB) into
-`/data/cache`. To rotate the token: change `.env`, `docker compose up -d`,
+At run time the container needs outbound HTTPS to the git host only; the toolchain
+(about 1 GB) is part of the image. To rotate the token: change `.env`, `docker compose up -d`,
 `gh secret set REGISTRY_TOKEN`.
 
 **Upgrading from the upload-based registry.** Versions that were uploaded are kept: at
@@ -204,8 +215,8 @@ tailnet first (e.g. `tailscale/github-action`) or run on a self-hosted runner; n
 is set up here.
 
 Local development: `uv run uvicorn registry_server.app:create_app --factory --reload`
-with `REGISTRY_DATA=./.registry-data REGISTRY_TOKEN=dev` (needs `git` and `uv` on the
-PATH), after copying `three-cad-viewer.esm.min.js` and `.css` from the npm package into
+with `REGISTRY_DATA=./.registry-data REGISTRY_TOKEN=dev` (builds then run in the
+project's own environment; needs `git` on the PATH), after copying `three-cad-viewer.esm.min.js` and `.css` from the npm package into
 `registry_server/static/vendor/` (the Docker build does this itself). A local clone
 works as the repository: `REGISTRY_REPO=$PWD`, then
 `REGISTRY_URL=http://localhost:8000 REGISTRY_TOKEN=dev python -m tools.sync --repo $PWD`.

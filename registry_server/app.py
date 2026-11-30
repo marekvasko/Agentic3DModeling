@@ -4,11 +4,12 @@ CI does not upload anything. After its tests pass it sends a *sync* event naming
 repository, branch and commit; the registry fetches that commit and records a new
 version for each affected model. The files of a version (STL, STEP, sketches, renders,
 viewer scenes) are built from the snapshot the first time someone opens the version or
-downloads from it, and are kept in a file-system cache from then on.
+downloads from it, and are kept in a file-system cache from then on. Builds use the
+toolchain installed in the registry image; nothing is installed at run time.
 
     $REGISTRY_DATA/repo.git                        bare git repository: every synced commit
     $REGISTRY_DATA/models/<model>/<sha>/meta.json  a version: commit, branch, PR, tag, ...
-    $REGISTRY_DATA/cache/                          builds, Python environments (disposable)
+    $REGISTRY_DATA/cache/                          the builds (disposable)
 
 HTTP API (JSON); reads are public, writes need ``Authorization: Bearer $REGISTRY_TOKEN``:
 
@@ -67,7 +68,7 @@ from registry_server.sources import (
     Builds,
     GitError,
     Repo,
-    UvBuilder,
+    ToolchainBuilder,
     same_repo,
 )
 
@@ -107,7 +108,10 @@ def create_app(data_dir: Path | None = None, token: str | None = None,
         (old.parent / "bundle.zip").unlink(missing_ok=True)
     repo = Repo(data / "repo.git", url=repo_url, git_token=env("REGISTRY_GIT_TOKEN", ""))
     builds = Builds(cache, repo,
-                    builder or UvBuilder(cache, int(env("REGISTRY_BUILD_TIMEOUT", "1800"))),
+                    builder or ToolchainBuilder(
+                        cache, python=env("REGISTRY_TOOLCHAIN_PYTHON", ""),
+                        lock=env("REGISTRY_TOOLCHAIN_LOCK", ""),
+                        timeout=int(env("REGISTRY_BUILD_TIMEOUT", "1800"))),
                     workers=int(env("REGISTRY_BUILD_WORKERS", "1")))
     locks: dict[str, threading.Lock] = {}        # one writer per model
     meta_cache: dict[Path, tuple[int, VersionRecord]] = {}
