@@ -1,12 +1,12 @@
 :root {
   --bg: #f5f6f8; --panel: #ffffff; --line: #dfe3ea; --text: #1c2330; --muted: #667085;
-  --accent: #2f5fe0; --accent-text: #ffffff; --chip: #eaeef6; --ok: #1a7f4b;
+  --accent: #2f5fe0; --accent-text: #ffffff; --chip: #eaeef6; --ok: #1a7f4b; --tag: #9a6700; --pr: #8250df;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #14171c; --panel: #1c2027; --line: #2d333d; --text: #e6e9ef; --muted: #98a2b3;
-    --accent: #6b93ff; --accent-text: #0d1320; --chip: #272d38; --ok: #5fd39a;
+    --accent: #6b93ff; --accent-text: #0d1320; --chip: #272d38; --ok: #5fd39a; --tag: #e3b341; --pr: #b392f0;
   }
 }
 * { box-sizing: border-box; }
@@ -83,7 +83,15 @@ h2 { font-size: 16px; margin: 32px 0 10px; }
   display: inline-flex; align-items: center; gap: 4px; background: var(--chip); border-radius: 999px; padding: 1px 9px;
   font-size: 12px; color: var(--text); white-space: nowrap;
 }
+/* Outlined in their own text colour, tinted with it; one colour per kind of ref. */
+.chip.ok, .chip.branch, .chip.tag, .chip.pr {
+  border: 1px solid color-mix(in srgb, currentColor 55%, transparent);
+  background: color-mix(in srgb, currentColor 12%, transparent); padding: 0 8px;
+}
 .chip.ok { color: var(--ok); }
+.chip.branch { color: var(--accent); }
+.chip.tag { color: var(--tag); }
+.chip.pr { color: var(--pr); }
 .meta { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 10px 0 18px; }
 .meta .msg { color: var(--muted); flex-basis: 100%; overflow-wrap: anywhere; }
 select, .btn {

@@ -65,9 +65,9 @@ const fileUrl = (v, path, download) =>
   `/files/${v.model}/${v.commit}/${path.split("/").map(encodeURIComponent).join("/")}${download ? "?download=1" : ""}`;
 const refChips = (v, isLatest) => [
   isLatest && h("span", { class: "chip ok" }, icon("check"), "latest"),
-  v.tag && h("span", { class: "chip" }, icon("tag"), v.tag),
-  v.pr ? h("span", { class: "chip" }, icon("pr"), `PR #${v.pr}`)
-       : v.ref && h("span", { class: "chip" }, icon("branch"), v.ref),
+  v.tag && h("span", { class: "chip tag" }, icon("tag"), v.tag),
+  v.pr ? h("span", { class: "chip pr" }, icon("pr"), `PR #${v.pr}`)
+       : v.ref && h("span", { class: "chip branch" }, icon("branch"), v.ref),
 ];
 const plural = (n, word, many = word + "s") => `${n} ${n === 1 ? word : many}`;
 
