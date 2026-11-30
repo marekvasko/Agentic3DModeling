@@ -1,6 +1,7 @@
 """Requirement-traced tests for filament_dry_box (IDs refer to REQUIREMENTS.md)."""
 import itertools
 import math
+from dataclasses import replace
 
 import pytest
 from build123d import Cylinder, Pos
@@ -59,84 +60,112 @@ def test_r1_spool_fits_with_the_stated_padding(placed, ref):
     assert P.depth - P.spool_w == pytest.approx(2 * P.pad_ax)
 
 
-def test_r1_spool_can_be_inserted_past_the_front_bearings():
-    # lifted until it touches the top of the wall, the flange clears the front bearings
-    bx, by = P.bearing_xy
-    lift = P.pad_r - P.groove_play - P.rib_t          # up to the cover rib radius
-    gap = math.hypot(bx, by - lift) - (P.spool_d + P.bearing_od) / 2
-    assert gap > 0.5
+def test_r1_spool_can_be_inserted_past_the_rollers(placed):
+    # lifted off the rollers (within the padding) the whole spool slides in along Z
+    lift = P.pad_r - P.groove_play - P.rib_t - 0.5     # stays 0.5 mm below the cover rib radius
+    sweep = Pos(0, lift, P.back_t + P.depth) * Cylinder(P.spool_d / 2, 2 * P.depth)
+    for k in ("tub", "roller_r", "roller_l"):
+        assert _ivol(placed[k], sweep) < EPS, f"spool hits {k} on the way in"
 
 
-# ------------------------------------------------------------------ R2 bearings
-def test_r2_four_608_bearings_tangent_to_the_flanges(ref):
-    bs = [v for k, v in ref.items() if k.startswith("ref_bearing")]
+# ------------------------------------------------------------------ R2 rollers
+def test_r2_two_rollers_on_four_608_bearings(placed, ref):
+    bs = {k: v for k, v in ref.items() if k.startswith("ref_bearing")}
     assert len(bs) == 4
     assert (P.bearing_id, P.bearing_od, P.bearing_w) == (8.0, 22.0, 7.0)
-    for b in bs:
-        c = b.center()
-        assert math.hypot(c.X, c.Y) == pytest.approx((P.spool_d + P.bearing_od) / 2, abs=1e-3)
-        assert _ivol(b, ref["ref_spool"]) < EPS
+    for side in "rl":
+        roller = placed[f"roller_{side}"]
+        c = roller.center()
+        # the roller touches the flange circle: spool rests on it
+        assert math.hypot(c.X, c.Y) == pytest.approx((P.spool_d + P.roller_od) / 2, abs=1e-3)
+        assert _ivol(roller, ref["ref_spool"]) < EPS
+        for end in ("back", "front"):
+            b = bs[f"ref_bearing_{end}_{side}"]
+            bc = b.center()
+            assert (bc.X, bc.Y) == pytest.approx((c.X, c.Y), abs=1e-3)      # coaxial
+            assert _ivol(b, roller) < EPS and _ivol(b, placed["tub"]) < EPS
+            bb, rb = b.bounding_box(), roller.bounding_box()
+            assert rb.min.Z - 1e-6 <= bb.min.Z and bb.max.Z <= rb.max.Z + 1e-6   # inside the tube
 
 
-def test_r2_bearings_run_free_of_the_printed_parts(placed, ref):
-    for k, b in ref.items():
-        if not k.startswith("ref_bearing"):
-            continue
-        # the outer race (everything outside the shoulder diameter) touches nothing
-        c = b.center()
-        race = b - Pos(c.X, c.Y, c.Z) * Cylinder(P.pin_shoulder_d / 2 + 0.3, P.bearing_w + 1)
-        grown = Pos(c.X, c.Y, c.Z) * Cylinder(P.bearing_od / 2 + 1.0, P.bearing_w + 1.0) - \
-            Pos(c.X, c.Y, c.Z) * Cylinder(P.pin_shoulder_d / 2 + 0.3, P.bearing_w + 2)
-        for name in ("tub", "cover"):
-            assert _ivol(placed[name], race) < EPS, f"{k} rubs on {name}"
-            assert _ivol(placed[name], grown) < EPS, f"{k}: < 0.5 mm running clearance to {name}"
-        # the pin fills the bore
-        assert _ivol(placed["tub"], b) < EPS
+def test_r2_bearing_seats_and_stops(parts):
+    roller = parts["roller"]
+    seat_r = (P.bearing_od + P.bearing_fit) / 2
+    assert 0.0 <= P.bearing_fit <= 0.2
+    zf = P.roller_len - P.front_recess - P.bearing_w
+    for z0 in (0.0, zf):                       # both seats are clear for a bearing ...
+        probe = Pos(0, 0, z0 + P.bearing_w / 2) * Cylinder(seat_r - 0.01, P.bearing_w - 0.02)
+        assert _ivol(roller, probe) < EPS
+    # ... and each has a stop ring behind it that touches the outer race only
+    for z in (P.bearing_w + P.roller_stop + P.roller_stop_land / 2, zf - P.roller_stop_land / 2):
+        ring = Pos(0, 0, z) * (Cylinder(seat_r - 0.05, 0.4) - Cylinder(seat_r - P.roller_stop + 0.05, 0.4))
+        assert _ivol(roller, ring) == pytest.approx(ring.volume, rel=1e-3)
+    assert seat_r - P.roller_stop > 9.6        # 608 outer race bore ~19 mm: shields stay free
+    assert P.roller_wall >= 1.2
 
 
-def test_r2_each_flange_runs_on_the_bearings():
+def test_r2_rollers_run_free(placed):
+    for side in "rl":
+        roller = placed[f"roller_{side}"]
+        c = roller.center()
+        for other in ("tub", "cover"):
+            assert _ivol(roller, placed[other]) < EPS, f"roller rubs on {other}"
+        # 0.5 mm running clearance all round and at both ends (axle region excluded)
+        fat = Pos(c.X, c.Y, c.Z) * (Cylinder(P.roller_od / 2 + 0.5, P.roller_len + 1.0)
+                                     - Cylinder(P.pin_shoulder_d / 2 + 0.2, P.roller_len + 2))
+        for other in ("tub", "cover"):
+            assert _ivol(fat, placed[other]) < EPS, f"roller < 0.5 mm from {other}"
+    assert P.roller_wall_gap >= P.groove_play + P.rib_t + 1.0, "roller too close to wall / cover rib"
+
+
+def test_r2_flanges_stay_on_the_rollers():
     back = (P.back_t + P.pad_ax, P.back_t + P.pad_ax + P.flange_t)
     front = (P.z_cover - P.pad_ax - P.flange_t, P.z_cover - P.pad_ax)
-    for (f0, f1), z in ((back, P.z_bearing_back), (front, P.z_bearing_front)):
+    for f0, f1 in (back, front):
         for shift in (-P.pad_ax, 0.0, P.pad_ax):     # spool anywhere in its axial play
-            overlap = min(f1 + shift, z + P.bearing_w) - max(f0 + shift, z)
-            assert overlap >= 2.0, "flange nearly off the bearing"
+            overlap = min(f1 + shift, P.z_roller1) - max(f0 + shift, P.z_roller0)
+            assert overlap >= 2.0, "flange nearly off the roller"
 
 
-def test_r2_snap_pin_retains_the_bearing():
-    pin = M.snap_pin(P, P.bearing_gap)
-    z_top = P.bearing_gap + P.bearing_w
-    head = pin & Pos(0, 0, z_top + P.snap_head_h / 2) * Cylinder(10, P.snap_head_h)
-    s = head.bounding_box().size
-    assert max(s.X, s.Y) == pytest.approx(P.bearing_id - P.pin_play + 2 * P.snap_bead, abs=0.02)
-    assert max(s.X, s.Y) > P.bearing_id + 0.3              # bead holds the bearing
-    # the tip is smaller than the bore (lead-in)
-    assert P.bearing_id - P.pin_play - 2 * P.snap_lead < P.bearing_id - 0.5
-    # the bead exists only on the flanks: every bead point must get through the bore by
-    # closing the slot. Worst point = end of the flat (x = snap_flat_w / 2).
-    rb, rbore, xf = (P.bearing_id - P.pin_play) / 2 + P.snap_bead, P.bearing_id / 2, P.snap_flat_w / 2
-    level = Pos(0, 0, z_top + P.snap_bead * 1.5) * Cylinder(10, P.snap_bead / 2)
-    bead = head & level - Cylinder(rb - P.snap_bead + 0.01, 50)       # what sticks out of the pin
-    s2 = bead.bounding_box().size
-    assert s2.X == pytest.approx(P.snap_flat_w, abs=0.02) and s2.Y == pytest.approx(2 * rb, abs=0.02)
-    defl = math.sqrt(rb**2 - xf**2) - math.sqrt(rbore**2 - xf**2)
-    assert defl >= rb - rbore
-    assert P.snap_slot_w / 2 >= defl + 0.3                 # halves can close that far
-    # strain of each pin half (cantilever, < 2.5 %)
-    half_t = (P.bearing_id - P.pin_play - P.snap_slot_w) / 2
-    length = P.bearing_w + P.snap_head_h
-    assert 1.5 * defl * half_t / length**2 < 0.025
+def test_r2_axle_carries_the_spool_and_is_steadied_by_the_cover(placed):
+    tub, cov = placed["tub"], placed["cover"]
+    bx, by = P.bearing_xy
+    d = P.bearing_id - P.pin_play
+    assert 0.05 <= P.pin_play <= 0.2
+    assert P.axle_stress < 10.0                 # MPa across the layers, cover off
+    for sx in (1, -1):
+        # axle runs through both bearings up to just under the cover
+        rod = Pos(sx * bx, by, (P.back_t + P.z_axle_tip) / 2) * Cylinder(d / 2 - 0.9, P.z_axle_tip - P.back_t)
+        assert _ivol(tub, rod) == pytest.approx(rod.volume, rel=1e-3)
+        # the cover socket surrounds the tip without touching it
+        sock = Pos(sx * bx, by, P.z_cover - P.socket_h / 2) * (
+            Cylinder(P.pin_shoulder_d / 2 - 0.05, P.socket_h - 0.1) - Cylinder((d + P.socket_play) / 2 + 0.05, P.socket_h))
+        assert _ivol(cov, sock) == pytest.approx(sock.volume, rel=1e-3)
+    assert _ivol(tub, cov) < EPS
+    assert P.socket_h - P.axle_tip_gap - P.axle_chamfer >= 2.0      # engagement
+    assert 0.3 <= P.socket_play <= 0.8
+    assert tub.bounding_box().max.Z == pytest.approx(P.z_axle_tip, abs=1e-6)
 
 
-def test_r2_front_pin_clears_the_cover(placed):
-    assert placed["tub"].bounding_box().max.Z <= P.z_cover - 0.5 + 1e-6
-
-
-def test_r2_bearings_stable_support():
-    assert 30 <= P.bearing_angle <= 50
-    _, dist = M._bracket_frame(P)
-    assert dist - P.bearing_od / 2 >= 2.0, "bearing too close to the corner wall"
-    assert P.r_in + P.bearing_xy[1] - P.bearing_od / 2 >= 2.0, "bearing too close to the floor"
+@pytest.mark.parametrize("width", [45.0, 90.0])
+def test_r2_any_spool_width(width):
+    """The box depth follows ``spool_w``; rollers, axles, port, latches, cartridge follow."""
+    p = replace(P, spool_w=width)
+    built, pl, rf = M.build(p), M.placed(p), M.reference(p)
+    for name, part in built.items():
+        assert_valid_solid(part)
+        assert_single_body(part)
+        assert_fits_bed(part)
+        assert part.bounding_box().min.Z == pytest.approx(0.0, abs=1e-6), name
+    assert bbox(built["roller"])[2] == pytest.approx(width + 2 * p.pad_ax - p.roller_back_gap - p.roller_front_gap)
+    printed = {k: v for k, v in pl.items() if not k.startswith("clip")}
+    for (an, a), (bn, b) in itertools.combinations(printed.items(), 2):
+        assert _ivol(a, b) < EPS, f"{an} collides with {bn} at spool_w={width}"
+    for (pn, pp), (rn, r) in itertools.product(printed.items(), rf.items()):
+        assert _ivol(pp, r) < EPS, f"{pn} collides with {rn} at spool_w={width}"
+    for k, v in pl.items():
+        if k.startswith("clip"):
+            assert _ivol(v, pl["tub"]) < EPS
 
 
 # ------------------------------------------------------------------ R3 filament port
@@ -177,7 +206,7 @@ def test_r3_port_is_tangential_and_inside_the_footprint():
 
 # ------------------------------------------------------------------ R4 silica cartridge
 def test_r4_cartridge_fits_the_hub_and_is_removable(placed, ref):
-    assert P.cart_od <= P.spool_bore - 1.5
+    assert P.spool_bore - P.cart_od >= 4.0, "cartridge must lie loose in the hub"
     assert P.cart_len <= P.spool_w - 2.0
     for k in ("cartridge", "cartridge_lid"):
         assert _ivol(placed[k], ref["ref_spool"]) < EPS
@@ -209,13 +238,15 @@ def test_r4_lid_presses_in_and_beads_stay_in(parts):
 
 # ------------------------------------------------------------------ R5 two-part box
 def test_r5_tub_is_one_face_plus_sides_and_cover_is_plain(parts):
-    tub, cov = parts["tub"], parts["cover"]
-    assert bbox(tub)[2] == pytest.approx(P.z_cover - P.cover_clear, abs=0.01)  # pin tips
+    cov = parts["cover"]
     assert bbox(cov)[2] == pytest.approx(P.cover_t + P.groove_depth)
-    # cover = plate + the two seal ribs, nothing else
+    # cover = plate + the two seal ribs + two small axle sockets, nothing else
     ribs = 2 * P.rib_t * P.groove_depth * M.cord_length(P)
     plate = M.profile(P, P.cover_off).area * P.cover_t
-    assert cov.volume == pytest.approx(plate + ribs, rel=0.02)
+    sockets = 2 * math.pi / 4 * (P.pin_shoulder_d**2 - (P.bearing_id - P.pin_play + P.socket_play) ** 2) * P.socket_h
+    assert cov.volume == pytest.approx(plate + ribs + sockets, rel=0.02)
+    assert sockets / cov.volume < 0.01
+    assert P.socket_h <= P.groove_depth        # nothing stands higher than the ribs
 
 
 # ------------------------------------------------------------------ R6 seal
@@ -267,27 +298,38 @@ def test_r8_latches_squeeze_the_seal(placed):
 def test_r8_clip_hooks_under_the_catch(placed):
     # a probe right above the lower jaw (on the hook face) is inside the catch
     for i, site in enumerate(M.latch_sites(P)):
-        probe = M._on_wall(site, Pos(P.catch_proud / 2 + 0.5, 0, P.z_hook + 0.3)
+        probe = M._on_wall(site, Pos(P.catch_proud / 2 + 0.5, 0, P.z_hook + P.hook_rise + 0.3)
                            * M.Box(P.catch_proud - 1.5, P.clip_w, 0.4))
         assert _ivol(placed["tub"], probe) == pytest.approx(probe.volume, rel=1e-3), f"latch {i}"
     assert P.catch_window >= P.clip_w + 0.8
     assert P.catch_window <= 10.0                             # bridge limit
     assert (P.catch_w - P.catch_window) / 2 >= 2.0            # gussets carrying the bridge
+    # undercut: the jaw has to be sprung open by hook_rise to come off (positive retention)
+    assert P.hook_rise >= 0.3
+    assert M.hook_z(P, 0) - M.hook_z(P, P.catch_proud) == pytest.approx(P.hook_rise)
+    pts = M.clip_profile(P)
+    assert pts[0][1] - pts[1][1] == pytest.approx(P.hook_rise * (1 - P.clip_play / P.catch_proud))
+
+
+def test_r8_clips_are_sturdy():
+    assert P.clip_t >= 4.0 and P.clip_jaw_t >= 3.0 and P.clip_w >= 8.0
+    assert P.catch_t >= 3.0 and P.catch_proud >= 4.0
+    assert P.clip_tab >= 5.0                                  # something to pull on
 
 
 def test_r8_clip_is_a_spring_not_a_brick():
-    # opening the jaws by twice the preload (fitting it) keeps the spine strain < 2 %
+    # fitting / removing opens the jaws by preload + undercut: spine strain stays < 2 %
     arm = P.catch_proud + P.clip_play + P.clip_t / 2          # jaw load to spine axis
-    curvature = 2 * P.clip_preload / (arm * P.clip_span)
+    curvature = (P.clip_preload + P.hook_rise) / (arm * P.clip_span)
     assert curvature * P.clip_t / 2 < 0.02
     assert 10.0 <= P.clip_force <= 60.0                       # N: holds, still fits by hand
 
 
 # ------------------------------------------------------------------ R9 minimum plastic
 def test_r9_plastic_budget(parts):
-    n_clip = len(M.latch_sites(P))
-    vol = sum(v.volume * (n_clip if k == "clip" else 1) for k, v in parts.items()) / 1000
-    assert vol <= 215.0, f"{vol:.0f} cm3 of plastic"
+    q = M.quantities(P)
+    vol = sum(v.volume * q[k] for k, v in parts.items()) / 1000
+    assert vol <= 235.0, f"{vol:.0f} cm3 of plastic"
     box = parts["tub"].volume + parts["cover"].volume
     skin = (2 * M.profile(P).area * P.back_t + M.cord_length(P) * P.depth * P.wall)
     assert box <= 1.25 * skin, "more than 25 % of the box is not skin"
@@ -326,7 +368,7 @@ def test_r10_assembly_stands_on_its_flat_bottom():
 
 
 # ------------------------------------------------------------------ R11 printability
-@pytest.mark.parametrize("name", ["tub", "cover", "clip", "cartridge", "cartridge_lid"])
+@pytest.mark.parametrize("name", ["tub", "cover", "roller", "clip", "cartridge", "cartridge_lid"])
 def test_r11_valid_watertight_single_body_on_bed(parts, name):
     part = parts[name]
     assert_valid_solid(part)
@@ -341,7 +383,7 @@ def test_r11_valid_watertight_single_body_on_bed(parts, name):
 # unsupported area allowed per part: bridges and roofs of small horizontal holes only
 _BRIDGES = len(M.latch_sites(P)) * P.catch_window * P.catch_proud     # catch hook faces
 _PORT_ROOFS = 90.0                                                    # two horizontal holes
-OVERHANG_BUDGET = {"tub": _BRIDGES + _PORT_ROOFS, "cover": 1.0, "clip": 1.0,
+OVERHANG_BUDGET = {"tub": _BRIDGES + _PORT_ROOFS, "cover": 1.0, "clip": 1.0, "roller": 1.0,
                    "cartridge": 95.0, "cartridge_lid": 1.0}
 
 
@@ -358,6 +400,7 @@ def test_r11_support_free(parts, name):
 def test_r11_bridges_are_short():
     # the only flat overhangs: catch hook faces and cartridge slot tops (both bridges)
     assert P.catch_window <= 10.0 and P.cart_slot_w <= 10.0
+    assert set(M.quantities(P)) == set(M.build(P))
     # horizontal holes of the port are small enough to print without support
     assert P.insert_hole_d <= 10.0
 
