@@ -240,3 +240,10 @@ body.fixed .viewer { flex: 1; min-height: 0; overflow: hidden; }
   .top { min-height: 0; padding-top: 5px; padding-bottom: 5px; }
   main { padding-top: 8px; }
 }
+
+/* a version that is being built on first view */
+.building { max-width: 34rem; margin: 12vh auto 0; text-align: center; }
+.spinner { width: 34px; height: 34px; margin: 0 auto 18px; border-radius: 50%;
+  border: 3px solid var(--chip); border-top-color: var(--accent, #4f7cff); animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 4s; } }

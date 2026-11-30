@@ -1,37 +1,55 @@
 # Model registry
 
-<https://models-3d-registry.spis-ai.com> hosts what CI builds: every model, every
-published commit, with a 3D viewer, renders and downloads (STL, STEP, DXF/SVG, zip).
+<https://models-3d-registry.spis-ai.com> shows every model at every commit CI has
+announced, with a 3D viewer, renders and downloads (STL, STEP, DXF/SVG, zip).
+
+The registry **builds from source**. CI uploads nothing to it:
 
 ```
-CI build job ──exports/ + renders/──▶ publish job ──PUT tar.gz + token──▶ registry_server
-                                                                            │  /data volume
-browser / slicer / script ◀── pages, /files/..., /api/... (public read) ────┘
+CI (tests pass) ──POST /api/sync {repo, branch, commit, models}──▶ registry_server
+                                                                     │ git fetch <commit>      /data/repo.git
+                                                                     │ new version per affected model
+browser / slicer / script ──first view or download of a version──▶   │ checkout → uv sync → tools.build
+                          ◀── pages, /files/..., /api/... ────────── ┘ result kept in /data/cache
 ```
+
+1. **Sync** (the *deploy event*). CI's `deploy` job runs `python -m tools.sync`, which
+   sends the repository URL, the branch, the commit and the models that commit affects.
+   The registry fetches the commit into its own bare git repository (the *snapshot*) and
+   records a version for each affected model. This takes a second or two; nothing is built.
+2. **Build on demand.** The first time somebody opens a version, or downloads a file of
+   it, the registry checks the snapshot out and runs `python -m tools.build <model>` in
+   it — exports and renders only, no tests (CI ran them before it sent the event). The
+   page shows *Building from source…* meanwhile; a `/files/…` request simply waits.
+3. **Cache.** The result is stored on disk and served from there from then on.
 
 ## Versions
 
-A version is **one model at one git commit** (full 40-char sha). CI publishes a version
-for each model it exports (AGENTS.md §8): PR builds, pushes to `main`, release tags
-(all models) and manual runs. Re-running CI for a commit replaces that version.
+A version is **one model at one git commit** (full 40-char sha). A sync creates versions
+only for the models the commit *affects*; every other model keeps showing what it showed
+before. CI names the affected models (the same selection it tests and builds,
+AGENTS.md §8: models whose `models/<name>/` changed; all of them for release tags and
+`models: all` runs). When a sync names none, the registry picks every model whose
+`models/<name>/` tree differs from that model's newest version on the same branch.
+Syncing a commit again updates its versions in place.
 
 A version can be addressed as:
 
 | `<ver>` | Meaning |
 |---|---|
-| `0123abc…` (full sha) | the build of that commit (a CI re-run replaces it; clients revalidate by ETag) |
+| `0123abc…` (full sha) | that commit |
 | `0123abc` (≥ 7 chars) | unique sha prefix |
-| `v0.3.0` | the build published for that release tag (a moved tag moves; tag builds do not count as `main`) |
-| `latest` | build of the newest `main` commit (by commit date); newest commit of anything if `main` has none |
+| `v0.3.0` | the commit synced for that release tag (a moved tag moves; tag builds do not count as `main`) |
+| `latest` | newest `main` commit (by commit date); newest commit of anything if `main` has none |
 
-PR versions are tagged with the PR's **head** commit (the build itself is GitHub's merge
-of that head into the base, as for the CI tests).
+PR versions are the PR's **head** commit, exactly as pushed (CI tests GitHub's merge of
+that head into the base; the registry builds the head itself).
 
 ## URLs
 
 | URL | What |
 |---|---|
-| `/` , `/?commit=<sha>` | all models / models published at a commit |
+| `/` , `/?commit=<sha>` | all models / models with a version at a commit |
 | `/m/<model>` , `/m/<model>/<ver>#<scene>` | model page (version switcher, 3D view, downloads) |
 | `/files/<model>/<ver>/<part>.stl` `.step` | a part; add `?download=1` to force a download |
 | `/files/<model>/<ver>/sketches/<name>.dxf` `.svg` `.png` | 2D deliverables |
@@ -40,12 +58,19 @@ of that head into the base, as for the CI tests).
 | `/api/models`, `/api/models/<model>`, `/api/models/<model>/versions/<ver>` | JSON metadata |
 | `/api/docs`, `/api/openapi.json` | OpenAPI UI / schema |
 
+Every `/files/…` URL works whether or not the version has been built: the first request
+waits for the build (seconds to a few minutes), later ones are served from the cache. So
+`curl -LO https://models-3d-registry.spis-ai.com/files/room_sensor/latest/base.stl`
+always works. If the build fails the answer is HTTP 500 and the model page shows the log.
+
+`GET /api/models/<model>/versions/<ver>` reports `status`: `pending` → `building` →
+`ready` | `failed` (asking starts the build), and once `ready` the parts, sketches,
+scenes and files. The list endpoints never start a build; the index page shows a model's
+thumbnail once its newest version has been built.
+
 The API is typed: every request parameter and JSON response is a Pydantic model
 (`registry_server/schemas.py`), so the OpenAPI schema is complete and can be used to
-generate clients.
-
-Reads are public and CORS-enabled, so anything that can fetch a URL can consume the
-registry, e.g. `curl -LO https://models-3d-registry.spis-ai.com/files/room_sensor/latest/base.stl`.
+generate clients. Reads are public and CORS-enabled.
 
 **Slicers.** Each part has *Open in* buttons for OrcaSlicer, Bambu Studio and Cura
 (`orcaslicer://`, `bambustudio://`, `cura://open?file=<url>`; the slicer must be
@@ -64,28 +89,76 @@ STL/STEP, so `tools/build.py` also writes `exports/<model>/viewer/<scene>.json` 
 scene per printable part (as it lies on the bed) and `assembly` when the model has
 `assembly()` (`ref_*` geometry translucent). Viewer data is not part of the zip.
 
-## Publishing
+## The sync event
 
 ```bash
-uv run python -m tools.build room_sensor
 REGISTRY_URL=https://models-3d-registry.spis-ai.com REGISTRY_TOKEN=... \
-    uv run python -m tools.publish room_sensor        # commit/branch taken from git
+    python -m tools.sync room_sensor      # repo / commit / branch taken from git; must be pushed
 ```
 
-`tools/publish.py` is standard-library only. Upload protocol:
-`PUT /api/models/<model>/versions/<sha>?ref=&pr=&tag=&message=&repo=&run_url=` with
-`Authorization: Bearer <token>` and a tar.gz body (exports at the root, renders under
-`renders/`). `DELETE` on the same URL removes a version. There is no automatic pruning
-of old PR builds yet.
+`tools/sync.py` is standard-library only. It sends
+
+```
+POST /api/sync                      Authorization: Bearer <token>
+{"repo": "https://github.com/<owner>/<name>", "commit": "<40-char sha>", "branch": "main",
+ "models": ["room_sensor"], "pr": null, "tag": null, "run_url": "https://github.com/…/runs/1"}
+```
+
+and gets back `{"models": [...], "unchanged": [...], "url": "/m/room_sensor/<sha>"}`.
+`models` may be omitted (see *Versions*). Commit subject and date are read from git, not
+taken from the request. `DELETE /api/models/<model>/versions/<sha>` removes a version.
+There is no automatic pruning of old PR versions yet.
 
 CI needs two repository settings (Settings → Secrets and variables → Actions):
-variable `REGISTRY_URL` and secret `REGISTRY_TOKEN`. Without the variable the publish
-job is skipped; fork PRs never publish.
+variable `REGISTRY_URL` and secret `REGISTRY_TOKEN`. Without the variable the deploy
+job is skipped; fork PRs never sync.
 
 ## Server
 
-`registry_server/` is a small FastAPI app storing plain files (no database):
-`/data/models/<model>/<sha>/{meta.json, bundle.zip, files/…}`.
+`registry_server/` is a small FastAPI app (`app.py`: HTTP; `sources.py`: git, builds,
+cache). No database; everything is under the `/data` volume:
+
+| Path | What | Lose it and … |
+|---|---|---|
+| `/data/models/<model>/<sha>/meta.json` | the versions: commit, branch, PR, tag, cache key | the version list is gone (sync again: Actions → CI → `models: all`) |
+| `/data/repo.git` | bare git repository, one pinned ref (`refs/snapshots/<sha>`) per synced commit | commits are fetched again when needed |
+| `/data/cache/builds/v1/<key>/` | a build: `files/`, `bundle.zip`, `build.json` (status + log) | versions are rebuilt on next view |
+| `/data/cache/venvs/<hash>/`, `/data/cache/uv/` | one Python environment per `uv.lock`, uv's download cache | recreated by the next build |
+
+`/data/cache` is safe to delete at any time (`docker compose exec registry rm -rf
+/data/cache/builds`); nothing prunes it automatically yet.
+
+**How a build runs** (`sources.py`): `git archive <sha>` into a temporary directory →
+`uv sync --locked --no-dev` into the environment for that commit's `uv.lock` (only if it
+does not exist yet) → `python -m tools.build <model>` → output validated, zipped and
+moved into the cache. Builds run one at a time (`REGISTRY_BUILD_WORKERS`). The cache key
+is a hash of the model name and the git trees of `models/`, `tools/`, `pyproject.toml`
+and `uv.lock`, so commits that agree on those — a PR head and its squash merge, a
+release tag, a docs-only commit — share one build. A failed build is cached too (with its
+log); it is tried again when CI syncs the commit again, or on a request 10 minutes later.
+
+**One repository.** The registry tracks a single repository: `REGISTRY_REPO`, or, when
+that is unset, the first one synced. Syncs naming another are refused (409). The data
+layout does not depend on this (every version records its `repo`), so tracking several
+repositories is a possible extension.
+
+**Trust.** Building a model means running that repository's Python. Whoever holds
+`REGISTRY_TOKEN` can therefore run code inside the registry container — the same people
+who can already run code in the repository's CI. The container runs it as an
+unprivileged user, with a scrubbed environment (no registry token), and nothing but the
+`/data` volume mounted. Set `REGISTRY_REPO` so the token cannot be used to point the
+registry at a different repository; fork PRs are never synced.
+
+Settings (`.env`, template `.env.example`):
+
+| Variable | Default | |
+|---|---|---|
+| `REGISTRY_TOKEN` | — | secret for `/api/sync` and `DELETE` |
+| `REGISTRY_REPO` | first synced | https clone URL of the tracked repository |
+| `REGISTRY_GIT_TOKEN` | — | read token, for a private repository |
+| `REGISTRY_DEFAULT_BRANCH` | `main` | branch that defines `latest` |
+| `REGISTRY_PREBUILD` | off | `1`: build at sync time instead of on first view |
+| `REGISTRY_BUILD_WORKERS` / `REGISTRY_BUILD_TIMEOUT` | `1` / `1800` s | parallel builds / limit per build step |
 
 Deployment is described step by step in the README (*Host your own registry*). Two
 compose files:
@@ -95,16 +168,24 @@ compose files:
 | `compose.yaml` | behind an existing Traefik: joins its Docker network (`TRAEFIK_NETWORK`) and routes `REGISTRY_HOST` via labels (`TRAEFIK_ENTRYPOINT`, `TRAEFIK_CERTRESOLVER`) |
 | `compose.standalone.yaml` | no proxy: HTTP on `127.0.0.1:${REGISTRY_PORT:-8000}`; put HTTPS in front (e.g. `tailscale funnel --bg 8000`) |
 
-Settings are read from `.env` (template: `.env.example`). Data lives in the
-`models-3d-registry_registry-data` Docker volume — back that up to keep history.
-To rotate the token: change `.env`, `docker compose up -d`, `gh secret set REGISTRY_TOKEN`.
+The container needs outbound HTTPS to the git host and to PyPI. The first build after
+start-up (or after a dependency change) downloads the model toolchain (about 1 GB) into
+`/data/cache`. To rotate the token: change `.env`, `docker compose up -d`,
+`gh secret set REGISTRY_TOKEN`.
+
+**Upgrading from the upload-based registry.** Versions that were uploaded are kept: at
+start-up their uploaded files are deleted and they are rebuilt from their commit on
+first view like any other version (set `REGISTRY_REPO`, or run one sync, so the registry
+knows where to fetch from).
 
 GitHub-hosted runners can only reach a **public** HTTPS URL. To keep the registry
-private to a tailnet instead of using Funnel, the publish job would have to join the
+private to a tailnet instead of using Funnel, the deploy job would have to join the
 tailnet first (e.g. `tailscale/github-action`) or run on a self-hosted runner; neither
 is set up here.
 
 Local development: `uv run uvicorn registry_server.app:create_app --factory --reload`
-with `REGISTRY_DATA=./.registry-data REGISTRY_TOKEN=dev`, after copying
-`three-cad-viewer.esm.min.js` and `.css` from the npm package into
-`registry_server/static/vendor/` (the Docker build does this itself).
+with `REGISTRY_DATA=./.registry-data REGISTRY_TOKEN=dev` (needs `git` and `uv` on the
+PATH), after copying `three-cad-viewer.esm.min.js` and `.css` from the npm package into
+`registry_server/static/vendor/` (the Docker build does this itself). A local clone
+works as the repository: `REGISTRY_REPO=$PWD`, then
+`REGISTRY_URL=http://localhost:8000 REGISTRY_TOKEN=dev python -m tools.sync --repo $PWD`.

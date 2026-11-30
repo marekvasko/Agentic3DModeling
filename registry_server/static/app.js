@@ -73,6 +73,9 @@ const refChips = (v, isLatest) => [
        : v.ref && h("span", { class: "chip branch" }, icon("branch"), v.ref),
 ];
 const plural = (n, word, many = word + "s") => `${n} ${n === 1 ? word : many}`;
+// A version is built from its git snapshot the first time it is opened or downloaded.
+const BUILD_LABEL = { pending: "not built yet", building: "building…", failed: "build failed" };
+const BUILD_POLL_MS = 2000;
 
 // ---- index -------------------------------------------------------------------
 async function showIndex(token) {
@@ -90,16 +93,17 @@ async function showIndex(token) {
           return h("a", { class: "card", href: `/m/${m.name}${commit ? "/" + v.commit : ""}` },
             h("div", { class: "thumb" }, v.thumbnail
               ? h("img", { src: fileUrl(v, v.thumbnail), alt: "", loading: "lazy" })
-              : h("span", { class: "muted" }, "no render")),
+              : h("span", { class: "muted" }, v.status === "ready" ? "no render" : BUILD_LABEL[v.status])),
             h("div", { class: "body" },
               h("div", { class: "name" }, m.name),
-              h("div", { class: "sub" }, h("span", { class: "mono" }, short(v.commit)), " · ", day(v.uploaded_at)),
-              h("div", { class: "sub" }, `${v.parts.length} part${v.parts.length === 1 ? "" : "s"}`,
-                v.sketches.length ? ` · ${v.sketches.length} sketch${v.sketches.length === 1 ? "" : "es"}` : "",
-                ` · ${m.versions} version${m.versions === 1 ? "" : "s"}`)));
+              h("div", { class: "sub" }, h("span", { class: "mono" }, short(v.commit)), " · ", day(v.committed_at || v.synced_at)),
+              h("div", { class: "sub" }, v.status === "ready"
+                  ? [plural(v.parts.length, "part"), v.sketches.length ? ` · ${plural(v.sketches.length, "sketch", "sketches")}` : ""]
+                  : BUILD_LABEL[v.status],
+                ` · ${plural(m.versions, "version")}`)));
         }))
-      : h("p", { class: "muted" }, "Nothing published yet. CI uploads models here with ",
-          h("code", {}, "python -m tools.publish"), "."));
+      : h("p", { class: "muted" }, "Nothing here yet. CI registers commits with ",
+          h("code", {}, "python -m tools.sync"), "; the registry builds them from source when they are opened."));
 }
 
 // ---- model page ----------------------------------------------------------------
@@ -118,18 +122,19 @@ let setDrawer = () => {};
 async function showModel(token, model, ver) {
   const [list, v] = await Promise.all([api(`/api/models/${model}`), api(`/api/models/${model}/versions/${ver || "latest"}`)]);
   if (stale(token)) return;
+  const ready = v.status === "ready";
   const isLatest = v.commit === list.latest;
   document.title = `${model} @ ${short(v.commit)} — 3D model registry`;
 
   // Top bar: model / [version menu] on the left, where the version comes from in the
   // middle, downloads on the right.
-  const gh = v.repo && `https://github.com/${v.repo}`;
+  const gh = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(v.repo || "") && v.repo.replace(/\.git$/, "");
   const menu = h("div", { class: "menu", hidden: true, role: "listbox" },
     list.versions.map((o) => h("a", { class: "menu-row", role: "option", href: `/m/${model}/${o.commit}`,
         "aria-selected": o.commit === v.commit, title: o.message },
       h("span", { class: "mono" }, icon("commit"), short(o.commit)),
       h("span", { class: "chips" }, refChips(o, o.commit === list.latest)),
-      h("span", { class: "muted" }, day(o.uploaded_at)),
+      h("span", { class: "muted" }, day(o.committed_at || o.synced_at)),
       h("span", { class: "msg" }, o.message))));
   const picker = h("button", { class: "picker", "aria-haspopup": "listbox", "aria-expanded": "false",
       title: `${plural(list.versions.length, "version")} — switch`,
@@ -146,14 +151,42 @@ async function showModel(token, model, ver) {
     [h("span", { class: "sep" }, "/"), h("a", { class: "model", href: `/m/${model}` }, icon("box"), model),
      h("span", { class: "sep" }, "/"), h("span", { class: "pickwrap" }, picker, menu)],
     [refChips(v, isLatest),
-     h("span", { class: "barlink muted", title: `published ${new Date(v.uploaded_at).toLocaleString()}` },
-       icon("clock"), day(v.uploaded_at)),
+     h("span", { class: "barlink muted", title: `committed ${new Date(v.committed_at || v.synced_at).toLocaleString()}` +
+         (v.built_at ? `\nbuilt ${new Date(v.built_at).toLocaleString()}` : "") },
+       icon("clock"), day(v.committed_at || v.synced_at)),
      gh && link(`${gh}/commit/${v.commit}`, "commit", "commit", v.message),
      gh && v.pr && link(`${gh}/pull/${v.pr}`, "pr", "pull request"),
      gh && link(`${gh}/tree/${v.commit}/models/${model}`, "code", "source"),
      v.run_url && link(v.run_url, "play", "CI run")],
-    h("a", { class: "btn primary", href: `/files/${model}/${v.commit}.zip`, title: "Everything in one zip" },
+    ready && h("a", { class: "btn primary", href: `/files/${model}/${v.commit}.zip`, title: "Everything in one zip" },
       icon("download"), h("span", { class: "label" }, "Download all")));
+
+  if (!ready) {
+    // Opening the version started its build (GET of the version does); look again until
+    // it is done, then draw the page for real.
+    document.body.classList.remove("fixed");
+    if (v.status === "failed") {
+      show(h("h1", {}, "Build failed"),
+        h("p", { class: "muted" }, "The registry could not build ", h("code", {}, model), " from commit ",
+          h("code", {}, short(v.commit)), ". A new CI run for the commit makes it try again."),
+        h("pre", { class: "links" }, v.log || ""));
+    } else {
+      show(h("div", { class: "building" }, h("div", { class: "spinner", "aria-hidden": "true" }),
+        h("h1", {}, "Building from source…"),
+        h("p", { class: "muted" }, "Nobody has opened ", h("code", {}, model), " at ", h("code", {}, short(v.commit)),
+          " before. The registry is exporting it from its git snapshot now; this page shows it as soon as it is done."),
+        h("p", { class: "muted" }, "Usually well under a minute — a few minutes after the Python dependencies changed.")));
+      const poll = async () => {
+        if (stale(token)) return;
+        const now = await api(`/api/models/${model}/versions/${v.commit}`).catch(() => v);
+        if (stale(token)) return;
+        if (now.status === "ready" || now.status === "failed") route();
+        else setTimeout(poll, BUILD_POLL_MS);
+      };
+      setTimeout(poll, BUILD_POLL_MS);
+    }
+    return;
+  }
 
   const parts = Object.entries(v.parts);
   const sketches = Object.entries(v.sketches);

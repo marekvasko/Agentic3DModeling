@@ -1,101 +1,110 @@
-"""Model registry: versioned storage + download + web viewer for CI-built models.
+"""Model registry: builds models from git snapshots on demand; web viewer + downloads.
 
-One *version* = the exports of one model at one git commit. Plain files on disk, no
-database:
+CI does not upload anything. After its tests pass it sends a *sync* event naming the
+repository, branch and commit; the registry fetches that commit and records a new
+version for each affected model. The files of a version (STL, STEP, sketches, renders,
+viewer scenes) are built from the snapshot the first time someone opens the version or
+downloads from it, and are kept in a file-system cache from then on.
 
-    $REGISTRY_DATA/models/<model>/<commit sha>/
-        meta.json            commit, ref, PR, tag, message, upload time, file list
-        bundle.zip           everything a user prints/cuts (no viewer data)
-        files/               <part>.stl|.step, manifest.json, sketches/, renders/, viewer/
+    $REGISTRY_DATA/repo.git                        bare git repository: every synced commit
+    $REGISTRY_DATA/models/<model>/<sha>/meta.json  a version: commit, branch, PR, tag, ...
+    $REGISTRY_DATA/cache/                          builds, Python environments (disposable)
 
-HTTP API (JSON), all reads are public, writes need ``Authorization: Bearer $REGISTRY_TOKEN``:
+HTTP API (JSON); reads are public, writes need ``Authorization: Bearer $REGISTRY_TOKEN``:
 
+    POST   /api/sync                                  the deploy event (see SyncRequest)
     GET    /api/models[?commit=<sha>]                 models with their newest version
     GET    /api/models/<model>                        all versions, newest first
-    GET    /api/models/<model>/versions/<ver>         one version (meta + files)
-    PUT    /api/models/<model>/versions/<sha>         upload a .tar.gz (see tools/publish.py)
+    GET    /api/models/<model>/versions/<ver>         one version; starts its build
     DELETE /api/models/<model>/versions/<sha>
     GET    /files/<model>/<ver>/<path>                a file; ``?download=1`` forces save
-    GET    /files/<model>/<ver>.zip                   bundle.zip
+    GET    /files/<model>/<ver>.zip                   everything printable in one zip
 
+``/files/...`` requests of a version that is not built yet wait for the build.
 ``<ver>`` is a full commit sha, a unique prefix of one (>= 7 chars), a git tag the
-version was published with, or ``latest`` (newest commit from the default branch,
-else newest commit).
+version was synced with, or ``latest`` (newest commit from the default branch, else
+newest commit).
 """
 from __future__ import annotations
 
+import asyncio
 import hmac
 import os
 import re
 import shutil
-import tarfile
-import tempfile
 import threading
-import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
-from pydantic import TypeAdapter, ValidationError
 
 from registry_server.schemas import (
     CommitSha,
     DeleteResult,
     Error,
-    FileEntry,
     Health,
     ModelEntry,
     ModelList,
     ModelName,
     ModelVersions,
-    PartInfo,
-    PublishInfo,
-    SketchInfo,
-    UploadResult,
+    SyncRequest,
+    SyncResult,
     Version,
+    VersionRecord,
     VersionRef,
+)
+from registry_server.sources import (
+    MODEL_RE,
+    Builder,
+    Builds,
+    GitError,
+    Repo,
+    UvBuilder,
+    same_repo,
 )
 
 STATIC = Path(__file__).parent / "static"
-MODEL_RE = re.compile(r"[a-z0-9][a-z0-9_]{0,63}")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
-MAX_UPLOAD = int(os.environ.get("REGISTRY_MAX_UPLOAD_MB", "300")) * 1024 * 1024
-MAX_UNPACKED = 4 * MAX_UPLOAD
-MAX_FILES = 2000
-NOT_IN_BUNDLE = ("viewer/",)
-SKETCH_PREFIX = "sketch:"   # manifest.json keys of 2D sketches (tools/build.py)
-# Names end up in URLs, in a shell command the UI offers to copy, and on disk: keep them
-# to a boring alphabet. Applies to part / sketch names and every path segment uploaded.
-NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")
-# Uploaded files are never trusted as pages of this site, whatever their type.
+# Built files are never trusted as pages of this site, whatever their type.
 FILE_HEADERS = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox",
-                # A commit can be re-published (CI re-run), so nothing is cached blindly;
-                # clients revalidate with the ETag that FileResponse sends.
+                # A version can be rebuilt (cache dropped, failed build retried), so
+                # nothing is cached blindly; clients revalidate with FileResponse's ETag.
                 "Cache-Control": "no-cache"}
-MANIFEST = TypeAdapter(dict[str, PartInfo | SketchInfo])
 NOT_FOUND = {404: {"model": Error}}
+BUILD_ERRORS = {**NOT_FOUND, 500: {"model": Error, "description": "the build failed"}}
 WRITE_ERRORS = {401: {"model": Error, "description": "missing or wrong token"},
-                503: {"model": Error, "description": "uploads disabled (no token configured)"}}
-bearer = HTTPBearer(auto_error=False, description="the registry upload token")
+                503: {"model": Error, "description": "writes disabled (no token configured)"}}
+bearer = HTTPBearer(auto_error=False, description="the registry token")
 
 
 def create_app(data_dir: Path | None = None, token: str | None = None,
-               default_branch: str | None = None) -> FastAPI:
-    data = Path(data_dir or os.environ.get("REGISTRY_DATA", "/data"))
-    token = token if token is not None else os.environ.get("REGISTRY_TOKEN", "")
-    default_branch = default_branch or os.environ.get("REGISTRY_DEFAULT_BRANCH", "main")
-    models_dir = data / "models"
+               default_branch: str | None = None, repo_url: str | None = None,
+               builder: Builder | None = None, prebuild: bool | None = None) -> FastAPI:
+    env = os.environ.get
+    data = Path(data_dir or env("REGISTRY_DATA", "/data"))
+    token = token if token is not None else env("REGISTRY_TOKEN", "")
+    default_branch = default_branch or env("REGISTRY_DEFAULT_BRANCH", "main")
+    # The one repository this registry tracks. Unset: the first sync decides.
+    repo_url = repo_url or env("REGISTRY_REPO", "")
+    prebuild = prebuild if prebuild is not None else env("REGISTRY_PREBUILD", "") == "1"
+    models_dir, cache = data / "models", data / "cache"
     models_dir.mkdir(parents=True, exist_ok=True)
-    for stale in models_dir.glob("*/.*-*"):      # leftovers of an upload cut short
+    for stale in models_dir.glob("*/.*-*"):      # leftovers of the upload-based registry
         shutil.rmtree(stale, ignore_errors=True)
+    for old in models_dir.glob("*/*/files"):     # uploaded builds: now built from source
+        shutil.rmtree(old, ignore_errors=True)
+        (old.parent / "bundle.zip").unlink(missing_ok=True)
+    repo = Repo(data / "repo.git", url=repo_url, git_token=env("REGISTRY_GIT_TOKEN", ""))
+    builds = Builds(cache, repo,
+                    builder or UvBuilder(cache, int(env("REGISTRY_BUILD_TIMEOUT", "1800"))),
+                    workers=int(env("REGISTRY_BUILD_WORKERS", "1")))
     locks: dict[str, threading.Lock] = {}        # one writer per model
-    meta_cache: dict[Path, tuple[int, Version]] = {}
+    meta_cache: dict[Path, tuple[int, VersionRecord]] = {}
 
     app = FastAPI(title="3D model registry", docs_url="/api/docs", redoc_url=None,
                   openapi_url="/api/openapi.json", description=__doc__)
@@ -110,20 +119,21 @@ def create_app(data_dir: Path | None = None, token: str | None = None,
         return resp
 
     # ---- storage helpers -------------------------------------------------------
-    def read_meta(meta: Path) -> Version | None:
+    def read_meta(meta: Path) -> VersionRecord | None:
         """Parsed meta.json, cached until the file changes; None if unreadable."""
         try:
             mtime = meta.stat().st_mtime_ns
             hit = meta_cache.get(meta)
             if hit is None or hit[0] != mtime:
-                hit = meta_cache[meta] = (mtime, Version.model_validate_json(meta.read_text()))
+                hit = meta_cache[meta] = (
+                    mtime, VersionRecord.model_validate_json(meta.read_text()))
             return hit[1]
         except (OSError, ValueError):
             meta_cache.pop(meta, None)
             return None
 
-    def versions(model: str) -> list[Version]:
-        """Newest first by commit date (upload date when unknown / equal)."""
+    def records(model: str) -> list[VersionRecord]:
+        """Newest first by commit date (sync date when unknown / equal)."""
         d = models_dir / model
         out = []
         if MODEL_RE.fullmatch(model) and d.is_dir():
@@ -131,27 +141,47 @@ def create_app(data_dir: Path | None = None, token: str | None = None,
                 meta = read_meta(v / "meta.json") if SHA_RE.fullmatch(v.name) else None
                 if meta is not None:
                     out.append(meta)
-        return sorted(out, key=lambda m: (m.committed_at or m.uploaded_at, m.uploaded_at),
+        return sorted(out, key=lambda m: (m.committed_at or m.synced_at, m.synced_at),
                       reverse=True)
 
-    def resolve(model: str, ver: str) -> Version:
-        vs = versions(model)
+    def resolve(model: str, ver: str) -> VersionRecord:
+        vs = records(model)
         if not vs:
             raise HTTPException(404, "no such model")
         if ver == "latest":
             return next((v for v in vs if v.ref == default_branch), vs[0])
-        hit = [v for v in vs if v.tag == ver][:1]     # a tag names one version (see store)
+        hit = [v for v in vs if v.tag == ver][:1]     # a tag names one version (see sync)
         if not hit and re.fullmatch(r"[0-9a-f]{7,40}", ver):
             hit = [v for v in vs if v.commit.startswith(ver)]
         if len(hit) != 1:
             raise HTTPException(404, "no such version" if not hit else "ambiguous version")
         return hit[0]
 
+    def version(rec: VersionRecord) -> Version:
+        """A version record together with the state of its build."""
+        built = builds.result(rec)
+        if built is None:
+            return Version(**rec.model_dump(),
+                           status="building" if builds.building(rec) else "pending")
+        return Version(**rec.model_dump(), **built.model_dump(exclude={"seconds"}))
+
+    async def built_dir(rec: VersionRecord) -> Path:
+        """The cache entry of a version, building it first if there is none yet."""
+        job = builds.ensure(rec)
+        if job is not None:
+            # shield: a client that hangs up must not cancel the build for the others
+            await asyncio.shield(asyncio.wrap_future(job))
+        result = builds.result(rec)
+        if result is None or result.status != "ready":
+            raise HTTPException(500, f"the build of {rec.model}@{rec.commit[:10]} failed; "
+                                     f"see /m/{rec.model}/{rec.commit} for the log")
+        return builds.dir(rec)
+
     def require_token(
         cred: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
     ) -> None:
         if not token:
-            raise HTTPException(503, "uploads are disabled: REGISTRY_TOKEN is not set")
+            raise HTTPException(503, "writes are disabled: REGISTRY_TOKEN is not set")
         given = cred.credentials if cred else ""
         if not hmac.compare_digest(given.encode(), token.encode()):
             raise HTTPException(401, "invalid token", {"WWW-Authenticate": "Bearer"})
@@ -161,53 +191,60 @@ def create_app(data_dir: Path | None = None, token: str | None = None,
     def list_models(
         commit: Annotated[str | None, Query(
             pattern=r"^[0-9a-f]{7,40}$",
-            description="only models published at this commit (sha or prefix)")] = None,
+            description="only models with a version at this commit (sha or prefix)")] = None,
     ) -> ModelList:
         """All models, each with its newest version."""
         out = []
         for d in sorted(models_dir.iterdir()):
-            vs = versions(d.name)
+            vs = records(d.name)
             if commit:
                 shown = [v for v in vs if v.commit.startswith(commit)]
             else:
                 shown = [v for v in vs if v.ref == default_branch] or vs
             if shown:
-                out.append(ModelEntry(name=d.name, versions=len(vs), latest=shown[0].summary()))
+                out.append(ModelEntry(name=d.name, versions=len(vs),
+                                      latest=version(shown[0]).summary()))
         return ModelList(models=out, default_branch=default_branch)
 
     @app.get("/api/models/{model}", tags=["models"], responses=NOT_FOUND)
     def list_versions(model: ModelName) -> ModelVersions:
         """All versions of a model, newest first."""
-        vs = versions(model)
+        vs = records(model)
         if not vs:
             raise HTTPException(404, "no such model")
         return ModelVersions(name=model, latest=resolve(model, "latest").commit,
-                             versions=[v.summary() for v in vs])
+                             versions=[version(v).summary() for v in vs])
 
     @app.get("/api/models/{model}/versions/{ver}", tags=["models"], responses=NOT_FOUND)
     def get_version(model: ModelName, ver: VersionRef) -> Version:
-        """One version: where it came from, its parts, sketches and files."""
-        return resolve(model, ver)
+        """One version: where it comes from and, once built, its parts, sketches and files.
+
+        Asking for a version that is not built yet starts its build (`status` goes from
+        `pending` to `building`); ask again until it is `ready` or `failed`.
+        """
+        rec = resolve(model, ver)
+        builds.ensure(rec)
+        return version(rec)
 
     @app.api_route("/files/{model}/{ver}.zip", methods=["GET", "HEAD"], tags=["files"],
                    response_class=FileResponse,
-                   responses={**NOT_FOUND, 200: {"content": {"application/zip": {}}}})
-    def get_bundle(model: ModelName, ver: VersionRef) -> FileResponse:
-        """Everything printable / cuttable of a version as one zip."""
-        v = resolve(model, ver)
-        return FileResponse(models_dir / model / v.commit / "bundle.zip",
+                   responses={**BUILD_ERRORS, 200: {"content": {"application/zip": {}}}})
+    async def get_bundle(model: ModelName, ver: VersionRef) -> FileResponse:
+        """Everything printable / cuttable of a version as one zip (built if need be)."""
+        rec = resolve(model, ver)
+        return FileResponse(await built_dir(rec) / "bundle.zip",
                             media_type="application/zip", headers=FILE_HEADERS,
-                            filename=f"{model}-{v.commit[:10]}.zip")
+                            filename=f"{model}-{rec.commit[:10]}.zip")
 
     @app.api_route("/files/{model}/{ver}/{path:path}", methods=["GET", "HEAD"], tags=["files"],
-                   response_class=FileResponse, responses=NOT_FOUND)
-    def get_file(
+                   response_class=FileResponse, responses=BUILD_ERRORS)
+    async def get_file(
         model: ModelName, ver: VersionRef, path: str,
         download: Annotated[bool, Query(description="send as attachment")] = False,
     ) -> FileResponse:
-        """One file of a version (STL, STEP, DXF, SVG, PNG, viewer JSON)."""
-        v = resolve(model, ver)
-        root = (models_dir / model / v.commit / "files").resolve()
+        """One file of a version (STL, STEP, DXF, SVG, PNG, viewer JSON), built if need be."""
+        rec = resolve(model, ver)
+        root = (await built_dir(rec) / "files").resolve()
         try:
             f = (root / path).resolve()
             found = f.is_relative_to(root) and f.is_file()
@@ -219,106 +256,67 @@ def create_app(data_dir: Path | None = None, token: str | None = None,
                             headers=FILE_HEADERS)
 
     # ---- write API -------------------------------------------------------------
-    @app.put(
-        "/api/models/{model}/versions/{commit}", tags=["publish"],
-        dependencies=[Depends(require_token)],
-        responses={**WRITE_ERRORS, 413: {"model": Error}},
-        openapi_extra={"requestBody": {"required": True, "content": {"application/gzip": {
-            "schema": {"type": "string", "format": "binary"}}},
-            "description": "tar.gz: exports at the root, renders under `renders/`"}})
-    async def upload(model: ModelName, commit: CommitSha,
-                     info: Annotated[PublishInfo, Query()], request: Request) -> UploadResult:
-        """Publish (or replace) the version of a model built from a commit."""
-        mdir = models_dir / model
-        mdir.mkdir(parents=True, exist_ok=True)
-        tmp = Path(tempfile.mkdtemp(prefix=".upload-", dir=mdir))
+    @app.post("/api/sync", tags=["sync"], dependencies=[Depends(require_token)],
+              responses={**WRITE_ERRORS, 409: {"model": Error, "description": "another "
+                         "repository than the one this registry tracks"}})
+    def sync(req: SyncRequest) -> SyncResult:
+        """Take a snapshot of a commit and give its affected models a new version.
+
+        Nothing is built here: a version is built when it is first viewed or downloaded.
+        """
+        tracked = repo.url()
+        if tracked and not same_repo(tracked, req.repo):
+            raise HTTPException(409, f"this registry tracks {tracked}")
+        if not tracked and not req.repo.startswith("https://"):
+            raise HTTPException(422, "repo must be an https:// clone URL")
         try:
-            size = 0
-            with (tmp / "upload.tar.gz").open("wb") as fh:
-                async for chunk in request.stream():
-                    size += len(chunk)
-                    if size > MAX_UPLOAD:
-                        raise HTTPException(413, "upload too large")
-                    fh.write(chunk)
-            # Unpacking and zipping can take seconds: keep the event loop (and with it
-            # every other request and the health check) free meanwhile.
-            count = await run_in_threadpool(store, model, commit, info, tmp)
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-            try:
-                mdir.rmdir()            # only succeeds if nothing was stored
-            except OSError:
-                pass
-        return UploadResult(model=model, commit=commit, files=count, url=f"/m/{model}/{commit}")
+            repo.fetch(req.commit, req.repo)
+            message, committed_at = repo.commit_info(req.commit)
+            trees = repo.models(req.commit)
+        except GitError as e:
+            raise HTTPException(422, f"cannot get {req.commit[:10]} from {req.repo}: {e}") from e
 
-    def store(model: str, commit: str, info: PublishInfo, tmp: Path) -> int:
-        """Turn the uploaded archive in ``tmp`` into the version directory."""
-        mdir, archive, files = models_dir / model, tmp / "upload.tar.gz", tmp / "files"
-        files.mkdir()
-        try:
-            _extract(archive, files)
-        except (tarfile.TarError, OSError, ValueError) as e:
-            raise HTTPException(422, f"bad archive: {e}") from e
-        archive.unlink()
+        if req.models is not None:
+            if missing := sorted(set(req.models) - set(trees)):
+                raise HTTPException(422, f"no such model in {req.commit[:10]}: "
+                                         f"{', '.join(missing)}")
+            affected = sorted(set(req.models))
+        else:   # every model whose sources differ from its newest version on this branch
+            affected = []
+            for name, tree in trees.items():
+                last = next((v for v in records(name) if v.ref == req.branch), None)
+                if last is None or last.tree != tree:
+                    affected.append(name)
 
-        listing = sorted(
-            (FileEntry(path=p.relative_to(files).as_posix(), size=p.stat().st_size)
-             for p in files.rglob("*") if p.is_file()), key=lambda e: e.path)
-        if not listing:
-            raise HTTPException(422, "archive contains no files")
-        manifest: dict[str, PartInfo | SketchInfo] = {}
-        if (files / "manifest.json").is_file():
-            try:
-                manifest = MANIFEST.validate_json((files / "manifest.json").read_bytes())
-            except ValidationError as e:
-                raise HTTPException(422, f"bad manifest.json: {e}") from e
-        for name in manifest:
-            if not NAME_RE.fullmatch(name.removeprefix(SKETCH_PREFIX)):
-                raise HTTPException(422, f"bad part / sketch name in manifest.json: {name!r}")
-        paths = {e.path for e in listing}
-        with locks.setdefault(model, threading.Lock()):
-            final = mdir / commit
-            previous = read_meta(final / "meta.json")
-            version = Version(
-                **info.model_dump(exclude={"tag"}), model=model, commit=commit,
-                # A re-run of a branch build must not drop the release tag of this commit.
-                tag=info.tag or (previous.tag if previous else None),
-                uploaded_at=datetime.now(timezone.utc),
-                parts={k: v for k, v in manifest.items() if isinstance(v, PartInfo)},
-                sketches={k.removeprefix(SKETCH_PREFIX): v for k, v in manifest.items()
-                          if isinstance(v, SketchInfo)},
-                files=listing,
-                scenes=sorted((p[7:-5] for p in paths
-                               if p.startswith("viewer/") and p.endswith(".json")),
-                              key=lambda s: (s != "assembly", s)),
-                thumbnail=next((p for p in (f"renders/{model}_iso.png", f"renders/{model}.png")
-                                if p in paths), None),
-            )
-            with zipfile.ZipFile(tmp / "bundle.zip", "w", zipfile.ZIP_DEFLATED,
-                                 strict_timestamps=False) as z:
-                for e in listing:
-                    if not e.path.startswith(NOT_IN_BUNDLE):
-                        z.write(files / e.path, f"{model}/{e.path}")
-            (tmp / "meta.json").write_text(version.model_dump_json(indent=1))
+        for name in affected:
+            mdir = models_dir / name
+            with locks.setdefault(name, threading.Lock()):
+                previous = read_meta(mdir / req.commit / "meta.json")
+                rec = VersionRecord(
+                    model=name, commit=req.commit, repo=req.repo, ref=req.branch, pr=req.pr,
+                    # A re-run of a branch build must not drop the release tag of the commit.
+                    tag=req.tag or (previous.tag if previous else None),
+                    message=message, committed_at=committed_at, run_url=req.run_url,
+                    synced_at=datetime.now(timezone.utc), tree=trees[name],
+                    build_key=repo.build_key(req.commit, name))
+                # A tag names exactly one version: a moved tag leaves its old commit.
+                if rec.tag:
+                    for other in records(name):
+                        if other.tag == rec.tag and other.commit != req.commit:
+                            (mdir / other.commit / "meta.json").write_text(
+                                other.model_copy(update={"tag": None}).model_dump_json(indent=1))
+                (mdir / req.commit).mkdir(parents=True, exist_ok=True)
+                tmp = mdir / req.commit / ".meta.json.tmp"
+                tmp.write_text(rec.model_dump_json(indent=1))
+                tmp.replace(mdir / req.commit / "meta.json")
+            builds.forget_failure(rec)      # CI asked again: give a failed build another go
+            if prebuild:
+                builds.ensure(rec)
+        url = f"/m/{affected[0]}/{req.commit}" if len(affected) == 1 else f"/?commit={req.commit}"
+        return SyncResult(commit=req.commit, models=affected, url=url if affected else "/",
+                          unchanged=sorted(set(trees) - set(affected)))
 
-            # A tag names exactly one version: a moved tag leaves its old commit.
-            if version.tag:
-                for other in versions(model):
-                    if other.tag == version.tag and other.commit != commit:
-                        meta = mdir / other.commit / "meta.json"
-                        meta.write_text(other.model_copy(update={"tag": None})
-                                        .model_dump_json(indent=1))
-            # Re-publishing a commit (CI re-run) replaces the previous upload.
-            if final.exists():
-                old = Path(tempfile.mkdtemp(prefix=".old-", dir=mdir))
-                final.rename(old / "v")
-                tmp.rename(final)
-                shutil.rmtree(old, ignore_errors=True)
-            else:
-                tmp.rename(final)
-        return len(listing)
-
-    @app.delete("/api/models/{model}/versions/{commit}", tags=["publish"],
+    @app.delete("/api/models/{model}/versions/{commit}", tags=["sync"],
                 dependencies=[Depends(require_token)], responses={**WRITE_ERRORS, **NOT_FOUND})
     def delete(model: ModelName, commit: CommitSha) -> DeleteResult:
         """Remove one version (and the model, when it was its last version)."""
@@ -345,23 +343,3 @@ def create_app(data_dir: Path | None = None, token: str | None = None,
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app
-
-
-def _extract(archive: Path, dest: Path) -> None:
-    """Unpack an uploaded tar.gz: regular files only, bounded size, no path escapes."""
-    total = count = 0
-    with tarfile.open(archive, "r:gz") as tar:
-        for m in tar:
-            if m.isdir():
-                continue
-            if not m.isfile():
-                raise ValueError(f"{m.name}: only regular files are allowed")
-            count += 1
-            total += m.size
-            if count > MAX_FILES or total > MAX_UNPACKED:
-                raise ValueError("archive too large")
-            if not all(NAME_RE.fullmatch(seg) for seg in m.name.strip("/").split("/")):
-                raise ValueError(f"{m.name!r}: file names may only use A-Z a-z 0-9 _ . -")
-            # the 'data' filter rejects '..' escapes and special files, and makes
-            # absolute names relative to dest
-            tar.extract(m, dest, filter="data")

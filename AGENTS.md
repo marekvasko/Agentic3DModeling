@@ -33,10 +33,10 @@ models/<model_name>/          # snake_case, one directory per model (= one issue
     REQUIREMENTS.md           # requirements table, assumptions, open questions
     references/               # user-provided photos, DXF/SVG drawings, notes (optional)
     README.md                 # print settings, assembly/BOM, hardware (optional but encouraged)
-tools/                        # shared build/render/check helpers (+ publish.py, viewer.py)
-registry_server/              # hosted model registry: API + web viewer (docs/registry.md)
+tools/                        # shared build/render/check helpers (+ sync.py, viewer.py)
+registry_server/              # hosted model registry: builds from git, web viewer (docs/registry.md)
 compose.yaml                  # deploys the registry behind Traefik
-exports/  renders/            # generated, git-ignored; CI publishes them as artifacts
+exports/  renders/            # generated, git-ignored; the registry builds them per commit
 ```
 
 `model.py` contract:
@@ -167,35 +167,39 @@ uv run pytest models/<name> -x            # one model
 uv run python -m tools.render <name>      # renders -> renders/<name>/
 uv run python -m tools.build [<name>...]  # STL+STEP+sketches(DXF/SVG/PNG)+manifest -> exports/<name>/
 uv run python -m tools.sketch show <f.dxf|f.svg>  # import a reference drawing, render PNG
-uv run python -m tools.publish [<name>...]  # upload exports to the registry (REGISTRY_URL, REGISTRY_TOKEN)
+python -m tools.sync [<name>...]          # tell the registry to snapshot HEAD (REGISTRY_URL, REGISTRY_TOKEN)
 uv run ruff check .
 ```
 
 ## 8. CI (`.github/workflows/ci.yml`)
 
-CI builds **only what changed** (`tools/changed.py`), to keep runs and artifacts small:
+CI builds **only what changed** (`tools/changed.py`), to keep runs small:
 
-| Trigger | Tests | Exports (STL/STEP/DXF/SVG/PNG) |
+| Trigger | Tests | Build + registry version |
 |---|---|---|
 | PR / push touching `models/<name>/` | that model + `tools/` | that model only |
 | PR / push touching shared code (`tools/`, `pyproject.toml`, `uv.lock`, workflow) | **all** models | changed models only |
 | Docs-only change | `tools/` only | none |
-| Tag `v*` (release) | all | **all** models, zipped per model, attached to the GitHub Release |
+| Tag `v*` (release) | all | **all** models; their STEP files are attached to the GitHub Release |
 | Manual run (`workflow_dispatch`, input `models`) | chosen models | chosen models (`all` = every model) |
 
-Each run uploads a single artifact `exports-<sha>` (exports + renders, kept 14 days).
-A second job (`publish`) then uploads every exported model to the **model registry**
-(<https://models-3d-registry.spis-ai.com>, `docs/registry.md`) as one version tagged by
-the commit sha, and records it as a GitHub deployment (`model-registry` environment), so
-the PR / commit gets a *View deployment* link to the 3D view and downloads.
-Users download printable files from the registry, the PR's Actions run or a Release —
-never commit STL/STEP to git. To release: `git tag v0.X.0 && git push origin v0.X.0`.
+CI's build runs `tools.build` (the command the registry runs) as a check; the only
+artifact it keeps is `step-<sha>`: the STEP files of the built models (14 days).
+A second job (`deploy`) then sends the **model registry**
+(<https://models-3d-registry.spis-ai.com>, `docs/registry.md`) a sync event — repository
+URL, branch, commit, affected models — and records it as a GitHub deployment
+(`model-registry` environment), so the PR / commit gets a *View deployment* link. The
+registry fetches that commit itself, gives each affected model a new version (other
+models are left as they are) and builds it from source, without tests, when it is first
+viewed or downloaded; builds are cached on its disk.
+Users download printable files from the registry (STL, STEP, sketches, renders), or STEP
+files from the PR's Actions run or a Release — never commit STL/STEP to git. To release: `git tag v0.X.0 && git push origin v0.X.0`.
 
 ## 9. Printer integration (how to go from export to print)
 
 Exports are slicer-agnostic. Integration options, in increasing automation:
 
-1. **Manual** — download `exports-*` artifact, open STL (or STEP for exact geometry,
+1. **Manual** — download from the registry, open STL (or STEP for exact geometry,
    supported by PrusaSlicer ≥2.6 / OrcaSlicer / Bambu Studio), slice, print.
 2. **Slicer CLI** — headless slicing with a committed profile, e.g.
    `prusa-slicer --export-gcode --load profiles/<printer>.ini -o out.gcode part.stl`
