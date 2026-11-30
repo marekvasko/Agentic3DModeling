@@ -6,6 +6,7 @@ Minimal-plastic dry box for one filament spool (default Prusament). See `REQUIRE
 ![sections](docs/sections.png)
 ![cartridge](docs/cartridge.png)
 ![cartridge renders](docs/cartridge_renders.png)
+![lid](docs/lid.png)
 
 For another spool width change `Params.spool_w` (overall spool width in mm) and rebuild:
 the box depth, rollers, axles, port height and cartridge length follow.

@@ -157,9 +157,12 @@ class Params:
     slot_play: float = 0.15      # J-slot larger than the lug, each side (axial and along the wall)
     detent_h: float = 0.4        # bump on the slot floor the lug clicks over
     detent_w: float = 1.6        # bump length along the wall
-    lid_slots: int = 8           # radial vent slots in the lid
-    lid_slot_r0: float = 4.0     # lid slots start at this radius ...
-    lid_slot_inset: float = 6.0  # ... and stop this far inside the plug ring
+    # lid vents: concentric ring slots (cart_slot_w wide) between solid rings held by tabs
+    lid_vent_r0: float = 4.0     # inner radius of the innermost ring slot (solid centre)
+    lid_bar_w: float = 2.0       # solid ring between two ring slots
+    lid_vent_inset: float = 0.7  # outermost slot stays this far inside the plug ring
+    lid_tabs: int = 6            # tabs that hold each solid ring (staggered ring to ring)
+    lid_tab_w: float = 2.0       # tab width
     silica_density: float = 0.7  # g/cm3 bulk, for the capacity estimate
 
     petg_density: float = 1.27   # g/cm3, for the mass estimate
@@ -564,6 +567,14 @@ def cartridge_on(p: Params, unlocked: bool = False, lift: float = 0.0) -> Part:
     return Pos(0, 0, p.back_t + lift) * Rot(0, 0, p.lock_angle if unlocked else 0.0) * cartridge(p)
 
 
+def lid_vent_radii(p: Params) -> list[float]:
+    """Inner radii of the lid's concentric ring slots."""
+    r_max = p.lid_r - p.lid_ring_t - p.lid_vent_inset
+    pitch = p.cart_slot_w + p.lid_bar_w
+    n = int((r_max - p.lid_vent_r0 - p.cart_slot_w) / pitch + 1e-9) + 1
+    return [p.lid_vent_r0 + i * pitch for i in range(n)]
+
+
 def lid_slot_layout(p: Params) -> dict[str, float]:
     """J-slot for a lug locked at angle 0, before mirroring (``cartridge_lid`` and
     ``mount_ring`` mirror the finished part so that both lock clockwise): angles in deg,
@@ -587,9 +598,13 @@ def cartridge_lid(p: Params) -> Part:
     r, t, rp = p.cart_od / 2, p.cart_wall, p.lid_r
     lid = Pos(0, 0, t / 2) * Cylinder(r, t)
     lid += Pos(0, 0, t + p.lid_plug_h / 2) * (Cylinder(rp, p.lid_plug_h) - Cylinder(rp - p.lid_ring_t, p.lid_plug_h))
-    slot_len = rp - p.lid_ring_t - p.lid_slot_inset - p.lid_slot_r0
-    for k in range(p.lid_slots):
-        lid -= Rot(0, 0, 360.0 * k / p.lid_slots) * Pos(p.lid_slot_r0 + slot_len / 2, 0, t / 2) * Box(slot_len, p.cart_slot_w, 3 * t)
+    step = 360.0 / p.lid_tabs
+    for i, ra in enumerate(lid_vent_radii(p)):
+        tab = math.degrees(p.lid_tab_w / (ra + p.cart_slot_w / 2))      # tab width in deg
+        start = step / 2 if i % 2 else 0.0                              # stagger the tabs
+        for k in range(p.lid_tabs):
+            lid -= _arc_block(ra, ra + p.cart_slot_w, -t, 2 * t,
+                              start + k * step + tab / 2, start + (k + 1) * step - tab / 2)
     s = lid_slot_layout(p)
     rl = r - t - p.lug_r                       # tip radius of the lugs
     r0, r1 = rl - p.slot_play, rp + 0.5        # blind groove: the ring stays whole behind it

@@ -272,6 +272,32 @@ def test_r4_beads_stay_in():
     assert 0.2 <= P.lid_fit <= 0.5               # lid turns freely, no gap a bead gets through
 
 
+def test_r4_lid_vents_are_concentric_rings_on_tabs(parts):
+    lid = parts["cartridge_lid"]
+    radii = M.lid_vent_radii(P)
+    assert len(radii) >= 3
+    assert P.lid_tabs in (6, 8) and P.lid_tab_w >= 1.6 and P.lid_bar_w >= 1.6
+    w, t = P.cart_slot_w, P.cart_wall
+    disc = lid & Pos(0, 0, t / 2) * Cylinder(P.cart_od / 2, t)
+    open_area = math.pi * (P.cart_od / 2) ** 2 - disc.volume / t
+    expect = 0.0
+    for ra in radii:
+        # each ring slot is cart_slot_w wide (no wider: beads stay in) ...
+        mid = Pos(0, 0, t / 2) * (Cylinder(ra + w - 0.05, t / 2) - Cylinder(ra + 0.05, t / 2))
+        solid = _ivol(lid, mid)
+        # ... and is interrupted only by the tabs
+        tabs = P.lid_tabs * P.lid_tab_w * (w - 0.1) * t / 2
+        assert solid == pytest.approx(tabs, rel=0.08), f"ring slot at r={ra}"
+        expect += math.pi * ((ra + w) ** 2 - ra**2) - P.lid_tabs * P.lid_tab_w * w
+        # solid ring outside it is whole
+        bar = Pos(0, 0, t / 2) * (Cylinder(ra + w + P.lid_bar_w - 0.05, t / 2) - Cylinder(ra + w + 0.05, t / 2))
+        if ra != radii[-1]:
+            assert _ivol(lid, bar) == pytest.approx(bar.volume, rel=1e-3)
+    assert open_area == pytest.approx(expect, rel=0.05)
+    assert radii[-1] + w <= P.lid_r - P.lid_ring_t - 0.5      # clear of the plug ring
+    assert open_area >= 150.0                                 # mm2 of vent in the lid
+
+
 def test_r4_lid_is_a_spin_lock(parts):
     body = parts["cartridge"]
     # dropped in at the entry position, the lid goes on and comes off freely
