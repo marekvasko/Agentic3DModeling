@@ -1,5 +1,9 @@
 *
 !registry_server/
+!pyproject.toml
+!uv.lock
+!tools/
+tools/test_*.py
 registry_server/static/vendor/
 **/__pycache__/
 registry_server/test_*.py

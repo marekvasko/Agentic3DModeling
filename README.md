@@ -22,10 +22,11 @@ uv run python -m tools.build          # -> exports/<model>/*.stl|*.step, renders
 
 ## Getting printable files
 
-Browse and download everything CI has built at the **model registry**:
+Browse and download every model at the **model registry**:
 <https://models-3d-registry.spis-ai.com> — 3D view, STL / STEP / DXF / SVG per part, a
-zip per version, and a version switcher (one version per model per commit).
-`…/files/<model>/latest/<part>.stl` always points at the build of the newest `main` commit.
+zip per version, and a version switcher (one version per model per commit). The registry
+builds a version from its git commit the first time it is opened or downloaded, and keeps
+the result. `…/files/<model>/latest/<part>.stl` always points at the newest `main` commit.
 
 [![Model page: 3D viewer with scene tabs](docs/registry-viewer.png)](https://models-3d-registry.spis-ai.com)
 
@@ -33,22 +34,25 @@ zip per version, and a version switcher (one version per model per commit).
 |---|
 | ![Drawer with part table, downloads and slicer buttons](docs/registry-drawer.png) |
 
-The same files are also in every PR's [Actions run](../../actions) (`exports-…`
-artifact), and complete sets are attached to each [Release](../../releases) (created by
-pushing a `v*` tag). See AGENTS.md §9 for slicer-CLI and printer integration.
+The STEP files are also in every PR's [Actions run](../../actions) (`step-…` artifact)
+and attached to each [Release](../../releases) (created by pushing a `v*` tag). See
+AGENTS.md §9 for slicer-CLI and printer integration.
 
-## How CI publishes
+## How CI and the registry work together
 
 `.github/workflows/ci.yml` has two jobs:
 
-1. **build** — lint, test, export the models that changed (STL, STEP, sketches, renders,
-   viewer data) and upload them as the `exports-<sha>` artifact.
-2. **publish** — download that artifact and run `python -m tools.publish`, which uploads
-   each model to the registry as a version tagged with the commit sha. The job records a
+1. **build** — lint, test and build the models that changed. Its only artifact is their
+   STEP files (`step-<sha>`).
+2. **deploy** — run `python -m tools.sync`, which tells the registry the repository URL,
+   branch, commit and the models that commit affects. Nothing is uploaded: the registry
+   fetches the commit with git, gives each affected model a new version, and builds it
+   (export only, no tests) when somebody first opens or downloads it. The job records a
    GitHub deployment, so the PR / commit shows a **View deployment** link to the model.
 
-`publish` runs only if the repository variable `REGISTRY_URL` is set and a model was
-built; it never runs for PRs from forks. Without a registry everything else still works.
+`deploy` runs only if the repository variable `REGISTRY_URL` is set and the commit
+affects a model; it never runs for PRs from forks. Without a registry everything else
+still works.
 
 ## Host your own registry
 
@@ -59,8 +63,11 @@ HTTPS. Fork this repository, then:
 
 ```bash
 cp .env.example .env
-sed -i "s/^REGISTRY_TOKEN=.*/REGISTRY_TOKEN=$(openssl rand -hex 32)/" .env   # the upload secret
+sed -i "s/^REGISTRY_TOKEN=.*/REGISTRY_TOKEN=$(openssl rand -hex 32)/" .env   # the secret CI presents
 ```
+
+Set `REGISTRY_REPO` in `.env` to the https URL of your fork: the registry builds models
+from that repository and no other.
 
 Then pick one:
 
@@ -94,17 +101,22 @@ gh variable set REGISTRY_URL --body "https://<your registry URL>"
 grep '^REGISTRY_TOKEN=' .env | cut -d= -f2 | gh secret set REGISTRY_TOKEN
 ```
 
-**3. Fill it.** Actions → CI → *Run workflow* → `models: all`. From then on every PR and
-every push to `main` that changes a model publishes it.
+**3. Fill it.** With `REGISTRY_REPO` set, a new registry imports every model version
+from the repository's git history when it starts (or on demand:
+`python -m tools.sync --history`). From then on every PR and every push to `main` that
+changes a model gives that model a new version.
 
-To try it without CI: `uv run python -m tools.build example_bracket`, then
-`REGISTRY_URL=… REGISTRY_TOKEN=… uv run python -m tools.publish example_bracket`.
+To try it without CI: `REGISTRY_URL=… REGISTRY_TOKEN=… python -m tools.sync example_bracket`
+(the current commit must be pushed).
 
-Good to know: downloads are public for anyone who has the URL, uploads need the token;
-all data lives in the Docker volume `models-3d-registry_registry-data` (back it up);
-update with `git pull` and the same `docker compose … up -d --build` command you started it
-with. API, URL scheme and internals:
-[docs/registry.md](docs/registry.md).
+Good to know: downloads are public for anyone who has the URL; the token lets its holder
+make the registry build (= run) code from your repository, so treat it like CI access.
+The image contains the whole build toolchain (installed from `uv.lock` when the image is
+built, about 2 GB); the running registry only needs to reach the git host and never
+installs anything. After a dependency change, rebuild the image. All data lives in the Docker volume `models-3d-registry_registry-data`;
+all of it can be recreated from git. Update with `git pull` and the
+same `docker compose … up -d --build` command you started it with. API, URL scheme and
+internals: [docs/registry.md](docs/registry.md).
 
 ## Requesting a model
 
