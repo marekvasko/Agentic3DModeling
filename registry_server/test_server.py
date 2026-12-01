@@ -87,6 +87,7 @@ class FakeBuilder:
         (d / "sketches/drill.dxf").write_text("0")
         (d / "viewer/bracket.json").write_text("{}")
         (d / "viewer/assembly.json").write_text("{}")
+        (d / "buildtree.json").write_text('{"format": 1}')
         (r / f"{model}_iso.png").write_bytes(b"\x89PNG")
         return "exported"
 
@@ -196,6 +197,8 @@ def test_download_builds_and_serves_from_cache(client, up, builder, data):
     names = set(z.namelist())
     assert {"demo/bracket.stl", "demo/bracket.step", "demo/sketches/drill.dxf"} <= names
     assert not any(n.startswith("demo/viewer/") for n in names)  # viewer data is not a deliverable
+    assert "demo/buildtree.json" not in names                    # nor is the build tree
+    assert client.get(f"/files/demo/{up.first}/buildtree.json").json() == {"format": 1}
     assert builder.calls == ["demo:demo v1"]        # one build served all of the above
     assert not list((data / "cache" / "tmp").iterdir())
 

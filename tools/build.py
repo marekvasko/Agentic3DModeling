@@ -7,6 +7,7 @@ Usage:
 
 Output: exports/<model>/<part>.stl|.step, exports/<model>/sketches/<name>.svg|.dxf|.png,
         exports/<model>/viewer/<scene>.json (web viewer scenes, see tools/viewer.py),
+        exports/<model>/buildtree.json (what build() did, step by step: tools/buildtree.py),
         renders/<model>/*.png
 """
 from __future__ import annotations
@@ -17,14 +18,23 @@ from pathlib import Path
 
 from build123d import export_step, export_stl
 
-from tools.registry import ROOT, load_model, model_names
+from tools.buildtree import trace_build
+from tools.registry import MODELS_DIR, ROOT, load_model, model_names
+
+BUILD_TREE = "buildtree.json"
 
 
 def export_model(name: str, out: Path) -> dict:
     mod = load_model(name)
-    parts = mod.build()
+    # build() runs under a profile hook that records its calls; the model is not changed
+    parts, tree, _step_shapes = trace_build(mod.build, [MODELS_DIR])
     d = out / name
     d.mkdir(parents=True, exist_ok=True)
+    if tree is not None:
+        (d / BUILD_TREE).write_text(json.dumps(tree, separators=(",", ":")))
+        print(f"  {name}: build tree with {tree['steps']} steps")
+    else:
+        (d / BUILD_TREE).unlink(missing_ok=True)     # not the tree of an earlier build
     manifest = {}
     for part, shape in parts.items():
         stl, step = d / f"{part}.stl", d / f"{part}.step"

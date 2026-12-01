@@ -35,6 +35,14 @@ the one toolchain baked into its image and never installs anything at run time, 
 model that needs another package cannot be built there. `test_model.py` may use the
 check tooling.
 
+**Model code uses build123d's algebra mode**: shapes are made, placed and combined with
+expressions (`Box(...)`, `Pos(...) * shape`, `a + b`, `a - b`, `extrude(sketch, h)`,
+`fillet(edges, r)`), split into functions that return shapes. Do not use builder mode
+(`with BuildPart() as bp:` / `BuildSketch` / `BuildLine`). The registry's build tree
+(`docs/registry.md`) is captured from the calls `build()` makes; in builder mode shapes
+are passed on inside the builder, so the steps of a part cannot be linked and its tree
+is nearly empty.
+
 ## 3. Repository layout
 
 ```
@@ -231,6 +239,7 @@ Exports are slicer-agnostic. Integration options, in increasing automation:
 
 - Don't commit generated STL/STEP/G-code.
 - Don't hard-code dimensions outside `Params`.
+- Don't write models in builder mode (`with BuildPart()`); use algebra mode (§2).
 - Don't import external packages in `model.py` (build123d + stdlib + repo helpers only)
   and don't add dependencies for a model.
 - Don't merge without a looked-at render and green CI.

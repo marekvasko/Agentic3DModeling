@@ -31,6 +31,8 @@ const ICONS = {
   pen: '<path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.620-.620l.838-2.872a2 2 0 0 1 .506-.854z"/>',
   link: '<path d="M10 13a5 5 0 0 0 7.540.540l3-3a5 5 0 0 0-7.070-7.070l-1.720 1.710"/><path d="M14 11a5 5 0 0 0-7.540-.540l-3 3a5 5 0 0 0 7.070 7.070l1.710-1.710"/>',
   braces: '<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.100.900 2 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.100.900-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/>',
+  tree: '<path d="M21 12h-8"/><path d="M21 6H8"/><path d="M21 18h-8"/><path d="M3 6v4c0 1.1.9 2 2 2h3"/><path d="M3 10v6c0 1.1.9 2 2 2h3"/>',
+  close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   list: '<path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/>',
 };
 const icon = (name) => {
@@ -145,7 +147,7 @@ async function showModel(token, model, ver) {
     picker.setAttribute("aria-expanded", open);
   };
   document.onclick = (e) => { if (!menu.contains(e.target)) toggleMenu(false); };
-  document.onkeydown = (e) => { if (e.key === "Escape") { toggleMenu(false); setDrawer(false); } };
+  document.onkeydown = (e) => { if (e.key === "Escape") { toggleMenu(false); setDrawer(false); closeCover(); } };
   const link = (href, ic, label, title) => h("a", { class: "barlink", href, title }, icon(ic), label);
   setBar(
     [h("span", { class: "sep" }, "/"), h("a", { class: "model", href: `/m/${model}` }, icon("box"), model),
@@ -202,10 +204,31 @@ async function showModel(token, model, ver) {
 
   const viewerBox = h("div", { class: "viewer" });
   const tabs = h("div", { class: "tabs", role: "tablist", "aria-label": "3D scene" });
+  // The build tree (what build() did, step by step) sits beside the canvas; it follows
+  // the scene: a part's scene shows the steps that part is made of.
+  let scene = null;
+  const treeBox = h("aside", { class: "btree", hidden: true, "aria-label": "Build tree" });
+  const tree = has.has("buildtree.json") && buildTree(treeBox, v, gh, () => setTree(false),
+    () => { setTree(false, false); treeBtn.hidden = true; });
+  const setTree = (open, remember = true) => {
+    treeBox.hidden = !open;
+    treeBtn.setAttribute("aria-pressed", String(open));
+    if (remember) try { localStorage.setItem("buildtree", open ? "1" : "0"); } catch { /* private mode */ }
+    if (open) tree.show(scene);
+    window.dispatchEvent(new Event("resize"));     // the canvas gets the room that is left
+  };
+  const treeBtn = tree && h("button", { class: "treebtn", "aria-pressed": "false", "aria-label": "Build tree",
+      title: "What the model's build() did, step by step", onclick: () => setTree(treeBox.hidden) },
+    icon("tree"), h("span", { class: "label" }, "Build tree"));
+  // On a narrow window the tree lies over the canvas: get it out of the way (without
+  // forgetting that it was wanted) when the model is what is asked for.
+  const closeCover = () => { if (tree && !treeBox.hidden && treeNarrow.matches) setTree(false, false); };
   const showScene = (name) => {
+    scene = name;
     for (const b of tabs.children) b.setAttribute("aria-selected", b.dataset.scene === name);
     history.replaceState(null, "", `#${name}`);
     setDrawer(false);
+    if (tree && !treeBox.hidden) tree.show(name);
     renderScene(viewerBox, fileUrl(v, `viewer/${name}.json`));
   };
   tabs.append(...v.scenes.map((s) => h("button", { role: "tab", "data-scene": s, onclick: () => showScene(s) }, s)));
@@ -252,7 +275,10 @@ async function showModel(token, model, ver) {
   document.body.classList.add("fixed");
 
   show(
-    v.scenes.length ? h("div", { class: "viewer-frame" }, tabs, viewerBox) : h("p", { class: "muted" }, "This version has no 3D viewer data."),
+    v.scenes.length
+      ? h("div", { class: "viewer-frame" }, h("div", { class: "tabbar" }, tabs, treeBtn),
+          h("div", { class: "viewer-row" }, viewerBox, treeBox))
+      : h("p", { class: "muted" }, "This version has no 3D viewer data."),
     scrim, drawer);
   setDrawer(!v.scenes.length);
   more.append(...clean([
@@ -261,7 +287,7 @@ async function showModel(token, model, ver) {
       h("div", { class: "tablewrap" }, h("table", {},
         h("tr", {}, ["Part", "Size X × Y × Z (mm)", "Volume", "Download", "Open in"].map((t) => h("th", {}, t))),
         parts.map(([name, p]) => h("tr", {},
-          h("td", {}, v.scenes.includes(name) ? h("a", { href: `#${name}`, onclick: (e) => { e.preventDefault(); showScene(name); } }, name) : name),
+          h("td", {}, v.scenes.includes(name) ? h("a", { href: `#${name}`, onclick: (e) => { e.preventDefault(); closeCover(); showScene(name); } }, name) : name),
           h("td", { class: "num" }, p.bbox_mm.join(" × ")),
           h("td", { class: "num" }, `${p.volume_cm3} cm³`),
           h("td", { class: "actions" }, dl(p.stl, "STL"), dl(p.step, "STEP")),
@@ -313,8 +339,218 @@ async function showModel(token, model, ver) {
   if (v.scenes.length) {
     let wanted = "";
     try { wanted = decodeURIComponent(location.hash.slice(1)); } catch { /* malformed hash */ }
+    // Open unless it was closed before. On a narrow window it would cover the model, so
+    // there it only opens when asked for - also when a wide window is made narrow (or a
+    // tablet is turned) while the tree is open; back on a wide one it returns.
+    const treeWanted = () => { try { return localStorage.getItem("buildtree") !== "0"; } catch { return true; } };
+    if (tree) {
+      if (treeWanted() && !treeNarrow.matches) setTree(true, false);
+      treeNarrow.onchange = () => setTree(!treeNarrow.matches && treeWanted(), false);
+    }
     showScene(v.scenes.includes(wanted) ? wanted : v.scenes[0]);
   }
+}
+
+// ---- build tree -----------------------------------------------------------------
+// buildtree.json (tools/buildtree.py): the calls of the model's build() in evaluation
+// order. "function" nodes are functions of the model's source, the other kinds are the
+// build123d steps they made. Rows are created when their parent is opened, so a tree of
+// thousands of steps costs nothing until it is looked at.
+// Narrower windows show the tree over the canvas, on demand (style.css has the same width).
+const treeNarrow = matchMedia("(max-width: 999px)");
+const TREE_AUTO_OPEN_ROWS = 40;
+const TREE_MAX_INDENT = 10;    // levels; deeper rows are not indented further
+const STEP_KINDS = ["function", "create", "boolean", "transform", "operation"];
+const KIND_GLYPH = { function: "ƒ", create: "■", boolean: "◆", transform: "↗", operation: "●" };
+const BOOLEAN_GLYPH = { fuse: "+", cut: "−", intersect: "∩" };
+const num = (x) => String(+x.toFixed(x < 10 ? 2 : 1));
+const resultText = (r) => r && [
+  r.type,
+  r.bbox && `${r.bbox.filter((x, i) => i < 2 || x > 0).map(num).join(" × ")} mm`,
+  r.volume != null && (r.volume >= 1000 ? `${num(r.volume / 1000)} cm³` : `${num(r.volume)} mm³`),
+  r.area != null && `${num(r.area)} mm²`,
+].filter(Boolean).join(" · ");
+
+const TREE_FORMAT = 1;         // the buildtree.json this page reads; fields it does not know are ignored
+
+function buildTree(box, v, gh, close, unsupported) {
+  let data = null, loading = null, keep = null, shown = null, selected = null, current = null;
+  const byId = new Map(), parentOf = new Map(), rows = new Map();
+  const scope = h("span", { class: "bt-scope" });
+  const note = h("p", { class: "bt-note", role: "status" });
+  const list = h("div", { class: "bt-list", role: "tree", "aria-label": "Build tree" });
+  const say = (text = "") => { note.textContent = text; };
+  const kidsOf = (n) => (n.children || []).filter((c) => !keep || keep.has(c.id));
+  const kindOf = (n) => (STEP_KINDS.includes(n.kind) ? n.kind : "operation");
+  const glyph = (n) => (n.kind === "boolean" && Object.hasOwn(BOOLEAN_GLYPH, n.name) ? BOOLEAN_GLYPH[n.name] : KIND_GLYPH[kindOf(n)]);
+  // Link to the line on GitHub; only for a plain path inside the repository.
+  const source = (n) => {
+    const segs = typeof n.file === "string" ? n.file.split("/") : [];
+    if (!gh || !Number.isInteger(n.line) || !segs.length || segs.some((seg) => !seg || seg === "." || seg === "..")) return null;
+    return `${gh}/blob/${v.commit}/${segs.map(encodeURIComponent).join("/")}#L${n.line}`;
+  };
+
+  const setOpen = (id, open) => {
+    const r = rows.get(id);
+    if (!r || !r.kids.length) return;
+    if (open && !r.sub.childElementCount) r.sub.append(...r.kids.map((c) => row(c, r.depth + 1)));
+    r.sub.hidden = !open;
+    r.head.setAttribute("aria-expanded", String(open));
+  };
+  // One row is in the tab order (the tree is one tab stop; arrow keys move inside it).
+  const setCurrent = (id, focus) => {
+    rows.get(current)?.head.setAttribute("tabindex", "-1");
+    current = id;
+    const head = rows.get(id)?.head;
+    head?.setAttribute("tabindex", "0");
+    if (focus) head?.focus({ preventScroll: true });
+  };
+  // Make a node's row exist (open the functions it is in), scroll to it and flash it.
+  const reveal = (id) => {
+    const path = [];
+    for (let p = parentOf.get(id); p; p = parentOf.get(p.id)) path.unshift(p.id);
+    for (const p of path) setOpen(p, true);
+    const r = rows.get(id);
+    if (!r) return;
+    setCurrent(id, true);
+    r.head.scrollIntoView({ block: "center", behavior: "smooth" });
+    r.head.classList.remove("flash");
+    void r.head.offsetWidth;            // restart the animation
+    r.head.classList.add("flash");
+  };
+  const select = (id) => {
+    const was = selected;
+    if (was != null) {
+      rows.get(was)?.head.setAttribute("aria-selected", "false");
+      rows.get(was)?.detail.replaceChildren();
+    }
+    selected = was === id ? null : id;
+    if (selected == null) return;
+    const n = byId.get(id), r = rows.get(id), href = source(n);
+    const from = (n.inputs || []).filter((i) => byId.has(i) && (!keep || keep.has(i)));
+    r.head.setAttribute("aria-selected", "true");
+    r.detail.append(...clean([
+      n.src && h("code", { class: "bt-src" }, n.src),
+      h("div", {}, [resultText(n.result), n.ms != null && `${n.ms} ms`].filter(Boolean).join(" · ")),
+      from.length > 0 && h("div", {}, "made from ", from.map((i) =>
+        h("button", { class: "bt-ref", title: "Show this step", onclick: () => reveal(i) }, `#${i} ${byId.get(i).name}`))),
+      href && h("a", { href, target: "_blank", rel: "noopener" }, icon("code"),
+        ` ${n.file}:${n.line}`, n.kind === "function" ? " (definition)" : ""),
+    ]));
+  };
+  const onKey = (e, n) => {
+    if (e.target !== e.currentTarget) return;       // a key on the chevron is the chevron's
+    const r = rows.get(n.id), open = r.kids.length > 0 && !r.sub.hidden;
+    const visible = () => [...list.querySelectorAll(".bt-row")].filter((el) => el.offsetParent);
+    const go = (el) => { if (el) { setCurrent(+el.dataset.id, true); el.scrollIntoView({ block: "nearest" }); } };
+    const step = (by) => { const all = visible(); go(all[all.indexOf(r.head) + by]); };
+    const keys = {
+      Enter: () => select(n.id),
+      " ": () => select(n.id),
+      ArrowDown: () => step(1),
+      ArrowUp: () => step(-1),
+      ArrowRight: () => (open ? step(1) : setOpen(n.id, true)),
+      ArrowLeft: () => (open ? setOpen(n.id, false) : go(rows.get(parentOf.get(n.id)?.id)?.head)),
+      Home: () => go(visible()[0]),
+      End: () => go(visible().at(-1)),
+    };
+    if (!Object.hasOwn(keys, e.key) || e.ctrlKey || e.metaKey || e.altKey) return;
+    e.preventDefault();
+    keys[e.key]();
+  };
+
+  function row(n, depth) {
+    const kids = kidsOf(n);
+    const toggle = (e) => { e.stopPropagation(); setOpen(n.id, sub.hidden); };
+    const head = h("div", { class: `bt-row ${kindOf(n)}`, style: `--d:${Math.min(depth, TREE_MAX_INDENT)}`,
+        role: "treeitem", "aria-level": depth + 1, "aria-selected": "false", "aria-expanded": kids.length ? "false" : null,
+        tabindex: "-1", "data-id": n.id,
+        title: [n.src, resultText(n.result)].filter(Boolean).join("\n"),
+        onclick: () => { setCurrent(n.id); select(n.id); },
+        onkeydown: (e) => onKey(e, n) },
+      kids.length ? h("button", { class: "bt-twist", "aria-label": "Show or hide the steps inside", tabindex: "-1", onclick: toggle }, icon("chevron"))
+                  : h("span", { class: "bt-twist" }),
+      h("span", { class: `bt-kind ${kindOf(n)}`, title: kindOf(n), "aria-hidden": "true" }, glyph(n)),
+      h("span", { class: "bt-id" }, `#${n.id}`),
+      h("span", { class: "bt-name" }, String(n.name ?? "")),
+      h("span", { class: "bt-args" }, n.args ? `(${n.args})` : n.kind === "function" ? "()" : ""),
+      h("span", { class: "bt-dim" }, n.result?.bbox ? n.result.bbox.filter((x, i) => i < 2 || x > 0).map(num).join(" × ") : ""));
+    if (n.kind === "function") head.ondblclick = toggle;
+    const detail = h("div", { class: "bt-detail", style: `--d:${Math.min(depth, TREE_MAX_INDENT)}` });
+    const sub = h("div", { class: "bt-kids", role: "group", hidden: true });
+    rows.set(n.id, { head, detail, sub, kids, depth });
+    return h("div", { class: "bt-item", role: "none" }, head, detail, sub);
+  }
+
+  const expandAll = (open) => {
+    if (!data || !rows.size) return;                // still loading, or nothing to show
+    if (open) for (let todo = [data.root]; todo.length;) { const n = todo.pop(); setOpen(n.id, true); todo.push(...kidsOf(n)); }
+    else {
+      for (const id of rows.keys()) setOpen(id, id === data.root.id);
+      setCurrent(data.root.id);                     // the row that had the focus may be hidden now
+    }
+  };
+  const draw = (name) => {
+    const ids = data.parts[name]?.nodes;
+    keep = Array.isArray(ids) ? new Set(ids) : null;
+    rows.clear();
+    selected = current = null;
+    let steps = 0;
+    for (const [id, n] of byId) if (n.kind !== "function" && (!keep || keep.has(id))) steps++;
+    scope.textContent = `${keep ? name : "all parts"} · ${plural(steps, "step")}`;
+    list.replaceChildren(row(data.root, 0));
+    setCurrent(data.root.id);
+    // open level by level while the tree still fits a screen or so
+    let level = [data.root], count = 1;
+    while (level.length) {
+      const next = level.flatMap(kidsOf);
+      if (!next.length || count + next.length > TREE_AUTO_OPEN_ROWS) break;
+      for (const n of level) setOpen(n.id, true);
+      count += next.length;
+      level = next;
+    }
+    if (count === 1) setOpen(data.root.id, true);
+    list.scrollTop = 0;
+  };
+  // One request, however often the scene changes while it is on its way. Resolves to
+  // false for a file written by newer tools than this page knows.
+  const load = () => (loading ||= api(fileUrl(v, "buildtree.json")).then((loaded) => {
+    if (loaded.format !== TREE_FORMAT || !loaded.root || !loaded.parts) return false;
+    for (const todo = [[loaded.root, null]]; todo.length;) {
+      const [n, parent] = todo.pop();
+      byId.set(n.id, n);
+      parentOf.set(n.id, parent);
+      for (const c of n.children || []) todo.push([c, n]);
+    }
+    data = loaded;
+    return true;
+  }).catch((e) => { loading = null; throw e; }));   // a failed load is tried again next time
+
+  box.replaceChildren(
+    h("header", { class: "bt-head" }, h("strong", {}, "Build tree"), scope, h("span", { class: "bt-actions" },
+      h("button", { class: "bt-btn", title: "Open every function", onclick: () => expandAll(true) }, "expand"),
+      h("button", { class: "bt-btn", title: "Close all but the first level", onclick: () => expandAll(false) }, "collapse"),
+      h("button", { class: "bt-btn", title: "Hide the build tree", "aria-label": "Hide the build tree", onclick: close }, icon("close")))),
+    note, list);
+
+  return {
+    async show(name) {
+      if (shown === name) return;
+      shown = name;
+      if (!data) {
+        say("Loading…");
+        try {
+          if (!await load()) { shown = null; return unsupported(); }
+        } catch (e) {
+          shown = null;
+          return say(`The build tree could not be loaded: ${e.message}`);
+        }
+        if (shown !== name) return;                 // the scene changed meanwhile: that call draws
+      }
+      draw(name);
+      say(data.truncated ? "The build was too long to record in full; the tree stops early." : "");
+    },
+  };
 }
 
 // ---- 3D viewer (three-cad-viewer) ---------------------------------------------
@@ -403,7 +639,7 @@ async function route() {
   const token = ++routeToken;
   sceneToken++;
   disposeViewer();
-  window.onresize = document.onclick = document.onkeydown = null;
+  window.onresize = document.onclick = document.onkeydown = treeNarrow.onchange = null;
   document.body.classList.remove("fixed");
   setDrawer = () => {};
   const m = location.pathname.match(/^\/m\/([a-z0-9_]+)(?:\/([^/]+))?\/?$/);
