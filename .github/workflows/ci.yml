@@ -1,10 +1,11 @@
 name: CI
 
-# Pushes / PRs: test + export ONLY the models that changed (shared code changes run
-# every model's tests but still export only changed models). Tags v*: rebuild and
-# export ALL models and attach them to a GitHub Release. See AGENTS.md §8.
-# Every exported model is then published to the model registry (docs/registry.md),
-# tagged by its commit, and linked from the PR / commit as a GitHub deployment.
+# Pushes / PRs: test + build ONLY the models that changed (shared code changes run
+# every model's tests but still build only changed models). Tags v*: build ALL models
+# and attach their STEP files to a GitHub Release. See AGENTS.md §8.
+# CI keeps one artifact: the STEP files. Everything else people look at or download is
+# built by the model registry from the same commit (docs/registry.md): the `deploy` job
+# only tells it which commit to check out and which models that commit affects.
 
 on:
   push:
@@ -76,31 +77,36 @@ jobs:
       - name: Tests (framework + selected models)
         run: uv run pytest -n auto tools registry_server ${{ steps.sel.outputs.test_paths }}
 
-      - name: Export STL + STEP + sketches and render
+      # The same command the registry runs for a model, so a commit that passes here
+      # also builds there.
+      - name: Build (export + render) the selected models
         if: steps.sel.outputs.any_build == 'true'
         run: uv run python -m tools.build ${{ steps.sel.outputs.build }}
 
       - uses: actions/upload-artifact@v4
         if: steps.sel.outputs.any_build == 'true'
         with:
-          name: exports-${{ github.sha }}
-          path: |
-            exports/
-            renders/
+          name: step-${{ github.sha }}
+          path: exports/*/*.step      # -> <model>/<part>.step
+          if-no-files-found: ignore   # sketch-only models have none
           retention-days: 14
 
-      - name: Release (all models)
+      - name: Release (STEP files of all models)
         if: env.IS_RELEASE == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd exports && for d in */; do zip -qr "../${d%/}.zip" "$d" -x "*/viewer/*"; done && cd ..
-          gh release create "${GITHUB_REF_NAME}" *.zip --generate-notes
+          mkdir release
+          for f in exports/*/*.step; do
+            cp "$f" "release/$(basename "$(dirname "$f")")-$(basename "$f")"
+          done
+          gh release create "${GITHUB_REF_NAME}" release/*.step --generate-notes
 
-  # Upload the exports to the model registry: one version per model, tagged by commit.
-  # Needs repo variable REGISTRY_URL and secret REGISTRY_TOKEN; skipped for fork PRs
-  # (no secrets there) and when no model was built.
-  publish:
+  # The deploy event: tell the model registry which commit to check out and which models
+  # it affects. The registry fetches the commit itself and builds on demand; nothing is
+  # uploaded. Needs repo variable REGISTRY_URL and secret REGISTRY_TOKEN; skipped for
+  # fork PRs (no secrets there) and when the commit affects no model.
+  deploy:
     needs: build
     if: >-
       needs.build.outputs.any_build == 'true' && vars.REGISTRY_URL != '' &&
@@ -112,28 +118,26 @@ jobs:
       deployments: write
     environment:
       name: model-registry
-      url: ${{ steps.publish.outputs.url }}
+      url: ${{ steps.sync.outputs.url }}
     steps:
       - uses: actions/checkout@v4
         with:
-          # the commit the version is tagged with (PR head, not the merge commit)
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: exports-${{ github.sha }}
-      - name: Publish to the model registry
-        id: publish
+          sparse-checkout: tools
+      - name: Sync the model registry
+        id: sync
         env:
           REGISTRY_URL: ${{ vars.REGISTRY_URL }}
           REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
           MODELS: ${{ needs.build.outputs.models }}
+          REPO: ${{ github.server_url }}/${{ github.repository }}
+          # the commit the registry checks out (PR head, not GitHub's merge commit)
           COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-          # branch the commit was built from; empty for a tag build, which is not
-          # necessarily on main and must not become "latest"
-          REF: ${{ github.head_ref || (github.ref_type == 'branch' && github.ref_name) || '' }}
+          # branch the commit is on; empty for a tag build, which is not necessarily
+          # on main and must not become "latest"
+          BRANCH: ${{ github.head_ref || (github.ref_type == 'branch' && github.ref_name) || '' }}
           PR: ${{ github.event.pull_request.number }}
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          python -m tools.publish $MODELS --commit "$COMMIT" --ref "$REF" \
+          python -m tools.sync $MODELS --repo "$REPO" --commit "$COMMIT" --branch "$BRANCH" \
             --pr "$PR" --tag "$TAG" --run-url "$RUN_URL"
