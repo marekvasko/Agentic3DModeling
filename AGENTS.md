@@ -21,13 +21,16 @@ requirements, visually verified by render, reviewed via PR, and exported by CI t
 | Env / deps | `uv` (`uv sync`, `uv run ...`) |
 | Lint | `ruff` |
 
-New dependencies MUST be open source, added to `pyproject.toml` via `uv add`, and
-justified in the PR.
+Agents MUST NOT add dependencies for a model. A new dependency is only ever for the
+shared tooling (`tools/`, `registry_server/`), needs the user's explicit approval first,
+and MUST be open source, added to `pyproject.toml` via `uv add`, and justified in the PR.
 
 **Model code is pure build123d.** A `model.py` MUST import nothing but the Python
 standard library, `build123d`, and this repository's own code (`tools.*`, other models
-via `tools.registry.load_model`) — no numpy, trimesh, CadQuery or any other package
-(`tools/test_models_pure.py` enforces it). The model registry builds every commit with
+via `tools.registry.load_model`) — no numpy, trimesh, CadQuery or any other package,
+whether or not it happens to be installed (`tools/test_models_pure.py` enforces it).
+Need something the helpers do not offer? Write it with build123d / the standard library,
+or propose a helper in `tools/` to the user. The model registry builds every commit with
 the one toolchain baked into its image and never installs anything at run time, so a
 model that needs another package cannot be built there. `test_model.py` may use the
 check tooling.
@@ -228,5 +231,7 @@ Exports are slicer-agnostic. Integration options, in increasing automation:
 
 - Don't commit generated STL/STEP/G-code.
 - Don't hard-code dimensions outside `Params`.
+- Don't import external packages in `model.py` (build123d + stdlib + repo helpers only)
+  and don't add dependencies for a model.
 - Don't merge without a looked-at render and green CI.
 - Don't claim a requirement is met without a test or an explicit render/print-only note.
