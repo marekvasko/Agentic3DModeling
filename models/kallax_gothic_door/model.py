@@ -46,9 +46,12 @@ from build123d import (
     Circle,
     Cylinder,
     Face,
+    GridLocations,
     Kind,
+    Locations,
     Part,
     Plane,
+    PolarLocations,
     Polygon,
     Pos,
     Rectangle,
@@ -273,49 +276,47 @@ def tracery_top(p: Params) -> float:
 
 
 # --------------------------------------------------------------------------------------
-# 2D helpers
+# 2D helpers: every shape is built at the origin and placed by the caller (AGENTS.md 3a)
 # --------------------------------------------------------------------------------------
 def _disk(x, y, r) -> Sketch:
+    """Disk by absolute centre: for one-off features only (the rose split, tests)."""
     return Pos(x, y) * Circle(r)
 
 
 def _rect(x0, y0, x1, y1) -> Sketch:
+    """Rectangle by absolute corners: for one-off regions bounded by layout coordinates
+    (split regions, the seam probe), never for a repeated feature."""
     return Pos((x0 + x1) / 2, (y0 + y1) / 2) * Rectangle(abs(x1 - x0), abs(y1 - y0))
 
 
-def _pointed(cx, half, rho, ys) -> Sketch:
-    """Pointed-arch region above ys: intersection of two disks of radius rho whose
-    boundaries are vertical at x = cx +- half on the springing line."""
-    left = _disk(cx - half + rho, ys, rho)
-    right = _disk(cx + half - rho, ys, rho)
-    return left & right & _rect(cx - half - 1, ys, cx + half + 1, ys + 2 * rho)
+def _pointed(half, rho, overshoot) -> Sketch:
+    """Pointed-arch region above the X axis (the springing line), centred on the origin:
+    intersection of two disks of radius rho whose boundaries are vertical at x = +-half
+    on the springing line."""
+    disk_a, disk_b = GridLocations(2 * (rho - half), 0, 2, 1) * Circle(rho)
+    above = Rectangle(2 * (half + overshoot), 2 * rho, align=(Align.CENTER, Align.MIN))
+    return disk_a & disk_b & above
 
 
-def _apex_y(half, rho, ys):
-    return ys + math.sqrt(rho**2 - (rho - half) ** 2)
+def _apex_y(half, rho):
+    """Apex height of :func:`_pointed` above its springing line."""
+    return math.sqrt(rho**2 - (rho - half) ** 2)
 
 
-def _ring(x, y, r, w) -> Sketch:
-    return _disk(x, y, r + w / 2) - _disk(x, y, r - w / 2)
+def _ring(r, w) -> Sketch:
+    """Circular bar of width w on a centre-line of radius r, centred on the origin."""
+    return Circle(r + w / 2) - Circle(r - w / 2)
 
 
-def _line_stroke(x0, y0, x1, y1, w) -> Sketch:
-    ln = math.hypot(x1 - x0, y1 - y0)
-    ang = math.degrees(math.atan2(y1 - y0, x1 - x0))
-    return Pos((x0 + x1) / 2, (y0 + y1) / 2) * Rot(0, 0, ang) * Rectangle(ln, w)
-
-
-def _foils(x, y, r_clear, n, phase_deg, rf_frac=0.5) -> Sketch:
-    """Cusp material for an n-foil inside a circle of clear radius r_clear."""
+def _foils(r_clear, n, phase_deg, rf_frac, overlap) -> Sketch:
+    """Cusp material for an n-foil inside a circle of clear radius r_clear, centred on
+    the origin. It reaches `overlap` into the surrounding ring so that the two fuse
+    over an area, not along a coincident boundary."""
     rf = r_clear * rf_frac
     a = r_clear - rf
-    lobes = None
-    for i in range(n):
-        t = math.radians(phase_deg + 360 * i / n)
-        d = _disk(x + a * math.cos(t), y + a * math.sin(t), rf)
-        lobes = d if lobes is None else lobes + d
     assert rf >= a, "foils must cover the centre (rf_frac >= 0.5)"
-    return _disk(x, y, r_clear + 0.01) - lobes
+    lobes = PolarLocations(a, n, phase_deg, rotate=False) * Circle(rf)
+    return Circle(r_clear + overlap) - lobes
 
 
 # --------------------------------------------------------------------------------------
@@ -339,6 +340,30 @@ def _oculus(cx, span, k, ys):
     return cx, ys + h, r
 
 
+def _roundel(p: Params, R, ys):
+    """Right-hand spandrel roundel (x, y, r): centre-line tangent to the frame top and
+    side edges and to the main arch centre-line (radius R), so the bars merge with full
+    overlap (never a zero-width touching point, which would make the solid
+    non-manifold). Solved by bisection on the radius."""
+    hx, hy = p.inner_w / 2, p.inner_h / 2
+    cxa = -(R - p.inner_w / 2)       # centre of the right-hand arc of the main arch
+    lo, hi = 1.0, 200.0
+    for _ in range(60):
+        rr = (lo + hi) / 2
+        if math.hypot(hx - rr - cxa, hy - rr - ys) - (R + rr) > 0:
+            lo = rr
+        else:
+            hi = rr
+    return hx - lo, hy - lo, lo
+
+
+def _twins(circle):
+    """A right-hand circle (x, y, r) and its mirror image about the door axis, left
+    one first."""
+    x, y, r = circle
+    return (-x, y, r), (x, y, r)
+
+
 def layout(p: Params) -> Layout:
     """Construction geometry of the ``"rose_two_lancets"`` layout."""
     span = p.inner_w
@@ -346,33 +371,29 @@ def layout(p: Params) -> Layout:
     rise = math.sqrt(R**2 - (R - span / 2) ** 2)
     ys = p.springing_y if p.springing_y is not None else p.inner_h / 2 - rise
     rose = _oculus(0.0, span, p.arch_k, ys)
-    oculi = tuple(_oculus(s * span / 4, span / 2, p.arch_k, ys) for s in (-1, 1))
-    # spandrel roundels: centre-line tangent to the frame top & side edges and to the
-    # main arch centre-line, so the bars merge with full overlap (never a zero-width
-    # touching point, which would make the solid non-manifold).
-    roundels = []
-    hx, hy = p.inner_w / 2, p.inner_h / 2
-    for s in (-1, 1):
-        # arch arc on side s is centred at (-s*(R - span/2), ys)
-        cxa = -s * (R - span / 2)
-        lo, hi = 1.0, 200.0
-        for _ in range(60):
-            rr = (lo + hi) / 2
-            qx, qy = s * (hx - rr), hy - rr
-            if math.hypot(qx - cxa, qy - ys) - (R + rr) > 0:
-                lo = rr
-            else:
-                hi = rr
-        roundels.append((s * (hx - lo), hy - lo, lo))
-    return Layout(ys, span, rose, oculi, tuple(roundels))
+    oculi = _twins(_oculus(span / 4, span / 2, p.arch_k, ys))
+    roundels = _twins(_roundel(p, R, ys))
+    return Layout(ys, span, rose, oculi, roundels)
 
 
-def _arch_band(cx, span, k, ys, w) -> Sketch:
-    """Bar region of a pointed arch whose centre-line springs at cx +- span/2."""
+def _centres(circles) -> Locations:
+    """The centres of layout circles ((x, y, r), ...) as a location pattern."""
+    return Locations(*[(x, y) for x, y, _ in circles])
+
+
+def _common_radius(circles) -> float:
+    """The radius mirrored layout circles share (they are one shape, placed twice)."""
+    r = circles[0][2]
+    assert all(math.isclose(c[2], r) for c in circles), "twin circles differ in radius"
+    return r
+
+
+def _arch_band(span, k, w, overshoot) -> Sketch:
+    """Bar region of a pointed arch whose centre-line springs at (+-span/2, 0)."""
     R = k * span
     half = span / 2
-    outer = _pointed(cx, half + w / 2, R + w / 2, ys)
-    inner = _pointed(cx, half - w / 2, R - w / 2, ys)
+    outer = _pointed(half + w / 2, R + w / 2, overshoot)
+    inner = _pointed(half - w / 2, R - w / 2, overshoot)
     return outer - inner
 
 
@@ -381,34 +402,35 @@ def strokes(p: Params) -> Sketch:
     L = layout(p)
     w1, w2 = p.bar_primary, p.bar_secondary
     hx, hy = p.inner_w / 2, p.inner_h / 2
-    ys, span, k = L.ys, L.span, p.arch_k
-    parts: list[Sketch] = []
-    # main arch + its jambs (half buried in the frame)
-    parts.append(_arch_band(0, span, k, ys, w1))
-    parts += [_rect(s * hx - w1 / 2, -hy - 1, s * hx + w1 / 2, ys) for s in (-1, 1)]
-    # two lancets + central mullion
-    for s in (-1, 1):
-        parts.append(_arch_band(s * span / 4, span / 2, k, ys, w1))
-    parts.append(_rect(-w1 / 2, -hy - 1, w1 / 2, ys))
-    # four sub-lancets + sub-mullions
-    for s in (-1, 1):
-        for t in (-1, 1):
-            parts.append(_arch_band(s * span / 4 + t * span / 8, span / 4, k, ys, w2))
-        parts.append(_rect(s * span / 4 - w2 / 2, -hy - 1, s * span / 4 + w2 / 2, ys))
-    # oculi in the lancet heads
-    for x, y, r in L.oculi:
-        parts.append(_ring(x, y, r, w2))
-    # rose window
-    x, y, r = L.rose
-    parts.append(_ring(x, y, r, w1))
-    parts += _rose_strokes(p, x, y, r - w1 / 2)
-    # spandrel roundels
-    for x, y, r in L.roundels:
-        parts.append(_ring(x, y, r, w2))
-    out = parts[0]
-    for s_ in parts[1:]:
-        out = out + s_
-    return out & _rect(-hx - 1, -hy - 1, hx + 1, hy + 1)
+    span, k, o = L.span, p.arch_k, p.cut_overshoot
+    # every arch springs from the line y = ys and every mullion hangs from it, down to
+    # (past) the bottom of the field; jambs are half buried in the frame
+    spring = Pos(0, L.ys)
+    drop = L.ys + hy + o
+    mullion1 = Rectangle(w1, drop, align=(Align.CENTER, Align.MAX))
+    mullion2 = Rectangle(w2, drop, align=(Align.CENTER, Align.MAX))
+    halves = GridLocations(span / 2, 0, 2, 1)       # the two lancets
+    quarters = GridLocations(span / 4, 0, 4, 1)     # the four sub-lancets
+    rose_x, rose_y, rose_r = L.rose
+    rose = Pos(rose_x, rose_y)
+    bars = (
+        [spring * _arch_band(span, k, w1, o)]                          # main arch
+        + spring * GridLocations(span / 2, 0, 3, 1) * mullion1         # jambs, mullion
+        + spring * halves * _arch_band(span / 2, k, w1, o)             # lancets
+        + spring * quarters * _arch_band(span / 4, k, w2, o)           # sub-lancets
+        + spring * halves * mullion2                                   # sub-mullions
+        + _centres(L.oculi) * _ring(_common_radius(L.oculi), w2)       # oculi
+        + [rose * _ring(rose_r, w1)]                                   # rose window
+        + rose * _rose_strokes(p, rose_r - w1 / 2)
+        + _centres(L.roundels) * _ring(_common_radius(L.roundels), w2)  # roundels
+    )
+    return (Sketch() + bars) & Rectangle(2 * (hx + o), 2 * (hy + o))
+
+
+def _rose_phase(p: Params) -> float:
+    """Angle (deg) of the first spoke: no spoke on the vertical axis (the x = 0 seam of
+    a quarters split)."""
+    return 90 + 180 / p.rose_spokes
 
 
 def _rose_geometry(p: Params, x, y, rc):
@@ -417,22 +439,26 @@ def _rose_geometry(p: Params, x, y, rc):
     r_tip = rc  # petal tips end on the ring's inner edge (they merge into the ring)
     r_hub = p.rose_hub_frac * (rc + p.bar_primary / 2)
     r_end = p.rose_head_frac * rc
-    phase = 90 + 180 / n   # no spoke on the vertical axis (x = 0 seam of a quarters split)
-    angles = [math.radians(phase + 360 * i / n) for i in range(n)]
+    angles = [math.radians(_rose_phase(p) + 360 * i / n) for i in range(n)]
     return n, r_hub, r_end, r_tip, angles
 
 
-def _petal_arcs(x, y, a0, a1, r_end, r_tip):
-    """Two arcs of a pointed petal between spokes at angles a0 < a1.
+def _polar(r, a) -> tuple[float, float]:
+    """Point at radius r, angle a (rad) from the origin."""
+    return r * math.cos(a), r * math.sin(a)
+
+
+def _petal_arcs(a0, a1, r_end, r_tip):
+    """Two arcs of a pointed petal between spokes at angles a0 < a1 (rad), rose centre
+    on the origin.
 
     Each arc starts tangent to its spoke at radius r_end and meets the other at the tip
     (radius r_tip, mid angle). Returns [(cx, cy, rho), (cx, cy, rho)].
     """
-    am = (a0 + a1) / 2
-    tip = (x + r_tip * math.cos(am), y + r_tip * math.sin(am))
+    tip = _polar(r_tip, (a0 + a1) / 2)
     arcs = []
     for a, sgn in ((a0, 1), (a1, -1)):
-        A = (x + r_end * math.cos(a), y + r_end * math.sin(a))
+        A = _polar(r_end, a)
         nrm = (-math.sin(a) * sgn, math.cos(a) * sgn)   # tangential, into the petal
         dx, dy = tip[0] - A[0], tip[1] - A[1]
         rho = (dx * dx + dy * dy) / (2 * (dx * nrm[0] + dy * nrm[1]))
@@ -440,67 +466,66 @@ def _petal_arcs(x, y, a0, a1, r_end, r_tip):
     return arcs
 
 
-def _rose_strokes(p: Params, x, y, rc) -> list[Sketch]:
-    n, r_hub, r_end, r_tip, angles = _rose_geometry(p, x, y, rc)
+def _rose_petal(p: Params, rc, r_end, r_tip) -> Sketch:
+    """One pointed petal head of the rose (centre on the origin), lying along +X
+    between the spokes at -half and +half of the spoke pitch."""
     w2 = p.bar_secondary
-    out = [_ring(x, y, r_hub, w2)]
-    for a in angles:
-        out.append(_line_stroke(x + r_hub * math.cos(a), y + r_hub * math.sin(a),
-                                x + (r_end + p.spoke_overlap) * math.cos(a),
-                                y + (r_end + p.spoke_overlap) * math.sin(a), w2))
-    for i in range(n):
-        a0, a1 = angles[i], angles[i] + 2 * math.pi / n
-        (c0x, c0y, rho0), (c1x, c1y, rho1) = _petal_arcs(x, y, a0, a1, r_end, r_tip)
-        outer = _disk(c0x, c0y, rho0 + w2 / 2) & _disk(c1x, c1y, rho1 + w2 / 2)
-        inner = _disk(c0x, c0y, rho0 - w2 / 2) & _disk(c1x, c1y, rho1 - w2 / 2)
-        # keep only the outer (tip) side of the chord between the spoke ends
-        wedge = Polygon((x, y),
-                        (x + 3 * rc * math.cos(a0), y + 3 * rc * math.sin(a0)),
-                        (x + 3 * rc * math.cos((a0 + a1) / 2),
-                         y + 3 * rc * math.sin((a0 + a1) / 2)),
-                        (x + 3 * rc * math.cos(a1), y + 3 * rc * math.sin(a1)),
-                        align=None)
-        ea = (x + r_end * math.cos(a0), y + r_end * math.sin(a0))
-        eb = (x + r_end * math.cos(a1), y + r_end * math.sin(a1))
-        chord_cut = Polygon((x, y), ea, eb, align=None)
-        band = (outer - inner) & (wedge - chord_cut)
-        out.append(band)
-    return out
+    half = math.pi / p.rose_spokes
+    (c0x, c0y, rho0), (c1x, c1y, rho1) = _petal_arcs(-half, half, r_end, r_tip)
+    outer = Pos(c0x, c0y) * Circle(rho0 + w2 / 2) & Pos(c1x, c1y) * Circle(rho1 + w2 / 2)
+    inner = Pos(c0x, c0y) * Circle(rho0 - w2 / 2) & Pos(c1x, c1y) * Circle(rho1 - w2 / 2)
+    # keep only the petal's own sector, on the outer (tip) side of the chord between
+    # the spoke ends; the sector reaches well beyond the rose (3 x its clear radius)
+    far = 3 * rc
+    keep = Polygon(_polar(r_end, -half), _polar(far, -half), _polar(far, 0),
+                   _polar(far, half), _polar(r_end, half), align=None)
+    return (outer - inner) & keep
+
+
+def _rose_strokes(p: Params, rc) -> list[Sketch]:
+    """Bars inside a rose of clear radius rc centred on the origin: hub ring, radial
+    spokes, one pointed petal head between each pair of spokes."""
+    n, r_hub, r_end, r_tip, _ = _rose_geometry(p, 0, 0, rc)
+    w2 = p.bar_secondary
+    spoke = Rectangle(r_end + p.spoke_overlap - r_hub, w2, align=(Align.MIN, Align.CENTER))
+    return (
+        [_ring(r_hub, w2)]
+        + PolarLocations(r_hub, n, _rose_phase(p)) * spoke
+        + PolarLocations(0, n, _rose_phase(p) + 180 / n) * _rose_petal(p, rc, r_end, r_tip)
+    )
+
+
+def _sub_lancet_cusps(p: Params, sub) -> Sketch:
+    """Cusp material of one trefoil sub-lancet head (centre-line span `sub`), centred
+    on the origin with the springing line on the X axis."""
+    w2, o = p.bar_secondary, p.cut_overshoot
+    half_c = sub / 2 - w2 / 2          # clear half width of the light
+    rho_c = p.arch_k * sub - w2 / 2    # intrados radius
+    head = _pointed(half_c, rho_c, o)
+    # top foil: a smaller pointed lens sharing the apex, left unclipped below its
+    # own springing so it overlaps the side foils -> two cusps per side
+    f = p.sub_trefoil_top
+    h_t, r_t = f * half_c, f * rho_c
+    y_t = (1 - f) * _apex_y(half_c, rho_c)
+    top_a, top_b = Pos(0, y_t) * GridLocations(2 * (r_t - h_t), 0, 2, 1) * Circle(r_t)
+    rf = p.sub_trefoil_side * half_c
+    side_foils = GridLocations(2 * (half_c - rf), 0, 2, 1) * Circle(rf)
+    return head - [top_a & top_b, *side_foils]
 
 
 def cusps(p: Params) -> Sketch | None:
     """Cusp material (foils) added inside lights: trefoil sub-lancet heads, quatrefoil
     oculi, trefoil spandrel roundels."""
     L = layout(p)
-    _w1, w2 = p.bar_primary, p.bar_secondary
-    span, k, ys = L.span, p.arch_k, L.ys
-    parts = []
-    for x, y, r in L.oculi:
-        parts.append(_foils(x, y, r - w2 / 2, 4, 45, p.oculus_foil_frac))
-    for x, y, r in L.roundels:
-        parts.append(_foils(x, y, r - w2 / 2, 3, 90, p.roundel_foil_frac))
-    # trefoil heads of the sub-lancets
-    for s in (-1, 1):
-        for t in (-1, 1):
-            cx = s * span / 4 + t * span / 8
-            sub = span / 4
-            half_c = sub / 2 - w2 / 2          # clear half width of the light
-            rho_c = k * sub - w2 / 2           # intrados radius
-            head = _pointed(cx, half_c, rho_c, ys)
-            apex = _apex_y(half_c, rho_c, ys)
-            # top foil: a smaller pointed lens sharing the apex, left unclipped below its
-            # own springing so it overlaps the side foils -> two cusps per side
-            f = p.sub_trefoil_top
-            h_t, r_t = f * half_c, f * rho_c
-            y_t = apex - f * (apex - ys)
-            top_foil = _disk(cx - h_t + r_t, y_t, r_t) & _disk(cx + h_t - r_t, y_t, r_t)
-            rf = p.sub_trefoil_side * half_c
-            side = _disk(cx - half_c + rf, ys, rf) + _disk(cx + half_c - rf, ys, rf)
-            parts.append(head - top_foil - side)
-    out = parts[0]
-    for s_ in parts[1:]:
-        out = out + s_
-    return out
+    w2, o = p.bar_secondary, p.cut_overshoot
+    oculus = _foils(_common_radius(L.oculi) - w2 / 2, 4, 45, p.oculus_foil_frac, o)
+    roundel = _foils(_common_radius(L.roundels) - w2 / 2, 3, 90, p.roundel_foil_frac, o)
+    sub_lancets = Pos(0, L.ys) * GridLocations(L.span / 4, 0, 4, 1)
+    return Sketch() + (
+        _centres(L.oculi) * oculus
+        + _centres(L.roundels) * roundel
+        + sub_lancets * _sub_lancet_cusps(p, L.span / 4)
+    )
 
 
 # --------------------------------------------------------------------------------------
@@ -542,15 +567,20 @@ def front_elevation(p: Params | None = None) -> Sketch:
     sketch (its holes are the lights), so the approved 2D layout and the part can't drift.
     """
     p = p or Params()
-    hx, hy = p.inner_w / 2, p.inner_h / 2
-    field_ = _rect(-hx, -hy, hx, hy)
-    open_ = field_ - tracery(p).material
+    open_ = Rectangle(p.inner_w, p.inner_h) - tracery(p).material
     glazed = [f for f in open_.faces() if f.area >= p.min_light_area]
     # round the acute tips of the lights (r = light_tip_r): no knife-edge corners for
     # the nozzle to trace and no degenerate near-tangent vertices for the offsets
     r = p.light_tip_r
     glazed = [g for f in glazed for g in offset(offset(f, -r, kind=Kind.ARC), r,
                                                   kind=Kind.ARC).faces()]
+    # Deviation from AGENTS.md 3a rule 2 (one boolean for many operands), on purpose:
+    # the lights are cut one at a time. `Rectangle(...) - glazed` gives the same region
+    # (same area, same edge count) but its hole wires start at other vertices, and the
+    # draft prisms `_light_cutters` builds from those wires then come out differently:
+    # the moulded front gains 1173 mm3 of uncut material and fails the height-field test
+    # (measured for this refactor). Revisit together with the profile spike (true arcs /
+    # sweep), which replaces the draft-prism stack.
     out = Rectangle(p.door_w, p.door_h)
     for f in glazed:
         out = out - f
