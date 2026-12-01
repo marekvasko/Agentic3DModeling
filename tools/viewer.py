@@ -21,14 +21,22 @@ REF_COLOR, REF_ALPHA = "#9aa0a6", 0.35
 ASSEMBLY = "assembly"
 
 
-def scene(objs: dict, first_color: int = 0) -> dict:
-    """Viewer scene for named shapes; ``ref_*`` entries are drawn translucent grey."""
+def scene(objs: dict, first_color: int = 0,
+          styles: dict[str, tuple[str, float]] | None = None) -> dict:
+    """Viewer scene for named shapes; ``ref_*`` entries are drawn translucent grey.
+
+    ``styles``: ``{name: (colour, opacity)}`` for entries that get a look of their own.
+    """
     from ocp_tessellate.convert import tessellate_group, to_ocpgroup
     from ocp_tessellate.utils import numpy_to_buffer_json
 
     names = list(objs)
     colors, alphas = [], []
     for i, n in enumerate(names):
+        if styles and n in styles:
+            colors.append(styles[n][0])
+            alphas.append(styles[n][1])
+            continue
         ref = n.startswith("ref_")
         colors.append(REF_COLOR if ref else PALETTE[(first_color + i) % len(PALETTE)])
         alphas.append(REF_ALPHA if ref else 1.0)

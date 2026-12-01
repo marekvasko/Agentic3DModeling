@@ -31,9 +31,27 @@ def test_wall_thickness():
 
 
 def test_holes(part):
+    p = M.Params()
     circles = [e for e in part.edges() if e.geom_type.name == "CIRCLE"
-               and math.isclose(e.radius, 4.5 / 2, abs_tol=1e-3)]
-    assert len(circles) == 4  # 2 holes x 2 rims
+               and math.isclose(e.radius, p.hole_d / 2, abs_tol=1e-3)]
+    assert len(circles) == 8  # 2 legs x 2 holes x 2 rims
+    # rows are centred on the leg, hole_pitch apart, hole_from_corner along the leg
+    xs = sorted({round(e.arc_center.X, 3) for e in circles})
+    assert xs == [-p.hole_pitch / 2, p.hole_pitch / 2]
+    base_rims = [e for e in circles if math.isclose(e.arc_center.Z, 0, abs_tol=1e-6)]
+    wall_rims = [e for e in circles if math.isclose(e.arc_center.Y, 0, abs_tol=1e-6)]
+    assert len(base_rims) == len(wall_rims) == 2
+    assert all(math.isclose(e.arc_center.Y, p.hole_from_corner, abs_tol=1e-6) for e in base_rims)
+    assert all(math.isclose(e.arc_center.Z, p.hole_from_corner, abs_tol=1e-6) for e in wall_rims)
+
+
+def test_hole_row_follows_params():
+    p = M.Params(hole_count=3, hole_pitch=10.0)
+    part = M.build(p)["bracket"]
+    circles = [e for e in part.edges() if e.geom_type.name == "CIRCLE"
+               and math.isclose(e.radius, p.hole_d / 2, abs_tol=1e-3)]
+    assert sorted({round(e.arc_center.X, 3) for e in circles}) == [-10.0, 0.0, 10.0]
+    assert_valid_solid(part)
 
 
 def test_printable(part):
@@ -52,8 +70,8 @@ def test_side_profile_matches_reference(part):
     from tools.sketch import import_reference, section_2d
 
     ref = import_reference(MODELS_DIR / "example_bracket/references/side_profile.dxf")
-    # cut beside the holes; plane local X = model Y (depth), local Y = model Z (height)
-    profile = section_2d(part, Plane.YZ.offset(10))
+    # cut between the holes; plane local X = model Y (depth), local Y = model Z (height)
+    profile = section_2d(part, Plane.YZ)
     assert_iou_at_least(profile, ref, 0.98)  # fillet is the only intended deviation
 
 
@@ -62,6 +80,6 @@ def test_drill_template():
 
     tpl = M.sketches()["drill_template"]
     assert bbox2d(tpl) == pytest.approx((30, 40))
-    hole = tpl.faces()[0].inner_wires()
-    assert len(hole) == 1
+    holes = tpl.faces()[0].inner_wires()
+    assert len(holes) == M.Params().hole_count
     assert_min_feature_width(tpl, 1.2)
