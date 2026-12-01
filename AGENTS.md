@@ -100,11 +100,15 @@ part -= Pos(cx, cy, cz) * GridLocations(p.vent_pitch, 0, p.vent_count, 1) * slot
 | left/right or top/bottom twins | `shape + mirror(shape, Plane.YZ)`, or a 2 × 1 / 2 × 2 `GridLocations` |
 
 - Move or turn a whole pattern by multiplying from the left:
-  `Pos(...) * Rot(...) * GridLocations(...) * shape`.
+  `Pos(...) * Rot(...) * GridLocations(...) * shape`. A moved pattern is a plain
+  `list[Location]` and `locations * shape` a plain list of shapes: that list *is* the
+  pattern. A *layout function* returns the pattern or such a list.
+- Derived layout coordinates (`row_x = p.length / 2 - p.inset - p.peg_d / 2`) are fine;
+  what is banned is arithmetic per instance.
 - A function that returns positions for the tests (`pins()`, `vent_xs()`) is fine, and
   so is computing a *count* (`n = int(span // pitch) + 1`). The geometry then uses
   `Locations(*points)` / `GridLocations(pitch, 0, n, 1)`, not a loop over the points.
-- Use the same pattern object for the 3D feature and for its 2D sketch (drill template,
+- Use the same layout function for the 3D feature and for its 2D sketch (drill template,
   layout), so the two cannot drift apart.
 - A loop is right only when the instances differ in **shape**, not just in position.
   Then collect the shapes in a list and combine them once (rule 2).
@@ -112,30 +116,43 @@ part -= Pos(cx, cy, cz) * GridLocations(p.vent_pitch, 0, p.vent_count, 1) * slot
 **2. One boolean for many operands.** `part - [a, b, c]`, `part + shapes`,
 `Sketch() + shapes`, `part.cut(*cutters)`. Do not fold a list one element at a time
 (`out = out + s` in a loop): it is several times slower and gives the same result.
-A pattern times a shape is already such a list.
+A pattern times a shape is already such a list, and `locs_a * s1 + locs_b * s2` joins
+two of them (list concatenation, no boolean yet): the operand list for one cut or fuse.
 
 **3. Build at the origin, then place.** Size a primitive by its dimensions, choose its
 reference point with `align=`, position it with `Pos` / `Rot` / a pattern. Helpers that
 take absolute corner coordinates (`_box(x0, x1, y0, y1, z0, z1)`) are acceptable for a
-one-off feature bounded by layout coordinates, never for a repeated one.
+one-off feature bounded by layout coordinates, never for a repeated one. Write the
+placement as `Pos(...) * pattern * shape`; a shape moved *before* it is patterned
+(`pattern * (Pos(...) * shape)`) is only the same thing for a shift along the pattern's
+axis (lifting a hole to the top face) - with `PolarLocations` any other shift ends up
+somewhere else.
 
 **4. Chamfers and fillets are operations on edges.** `chamfer(edges, length)` /
 `fillet(edges, radius)` with the edges picked by selectors
-(`part.edges().filter_by(Axis.X).group_by(Axis.Z)[-1]`, `sort_by`). Do not cut a chamfer
-with a rotated box. If OCCT cannot fillet a particular edge set, say so in a comment at
+(`part.edges().filter_by(Axis.X).group_by(Axis.Z)[-1]`, `sort_by`). Pick the narrowest
+set: "every edge at this height" also catches the rims of holes and slots, so take one
+face's outline (`part.faces().sort_by(Axis.Z)[-1].outer_wire().edges()`) or chamfer the
+outline before the holes are cut. Do not cut a chamfer with a rotated box. If OCCT cannot fillet a particular edge set, say so in a comment at
 the fallback.
 
 **5. Draft and flare with `extrude(sketch, h, taper=angle)`**, not a `loft` between two
 hand-sized copies of the same outline.
 
 **6. Cutter overshoot is a parameter.** A cutter that must stick out of the face it cuts
-uses one `Params` field (`cut_overshoot`), not bare `0.01` / `0.1` / `+ 1` literals.
+uses one `Params` field (`cut_overshoot`), not bare lengths (`0.01`, `0.1`, `1.0`)
+added to its size. (A count such as `n + 1` is not an overshoot.) The ready-made hole
+objects bring their own overshoot on the mouth side; give them
+`depth = thickness + cut_overshoot`.
 
 **7. Use the ready-made objects when the feature is one of them**: `CounterBoreHole` /
 `CounterSinkHole` for screw heads, `SlotOverall` / `SlotCenterToCenter` for rounded
 slots, `RectangleRounded`, `RegularPolygon`; true arcs (`RadiusArc`, `CenterArc` →
 `make_face`) instead of arcs sampled into polygon points, unless the construction needs
-the segments (comment why).
+the segments (comment why). When a sketch reused for the 3D part already holds the
+through hole, still cut the complete `CounterSinkHole` / `CounterBoreHole` at the same
+layout function with the same `Params` diameter: cutting the bore twice is intended,
+hand-building the cone to avoid it is not.
 
 ## 4. Workflow — from user references to merged model
 
