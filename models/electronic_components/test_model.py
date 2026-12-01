@@ -14,6 +14,11 @@ MODULES = [P.xiao, P.radar, P.display, P.bme]
 DOCS = Path(__file__).parent / "docs"
 
 
+def _r(xy):
+    """A point rounded for set comparison."""
+    return (round(xy[0], 6), round(xy[1], 6))
+
+
 @pytest.fixture(scope="module")
 def cat():
     return M.catalogue(P)
@@ -88,6 +93,13 @@ def test_r6_perfboard_grid(cat):
     x0, y0 = b.hole_xy(0, 0)
     x1, y1 = b.hole_xy(b.cols - 1, b.rows - 1)
     assert (x0, y0) == pytest.approx((-x1, -y1))                 # centred grid
+    grid = [(loc.position.X, loc.position.Y) for loc in b.grid_holes()]   # as modelled
+    assert len(grid) == b.cols * b.rows
+    assert set(map(_r, grid)) == {_r(b.hole_xy(c, r)) for c in range(b.cols) for r in range(b.rows)}
+    mounts = [(loc.position.X, loc.position.Y) for loc in b.mount_holes()]
+    assert len(mounts) == 4
+    assert all(b.w / 2 - abs(x) == pytest.approx(b.mount_inset)
+               and b.l / 2 - abs(y) == pytest.approx(b.mount_inset) for x, y in mounts)
     full = cat["perfboard_40x60"]
     assert len(full.faces().sort_by()[0].inner_wires()) == 14 * 20 + 4
     snapped = M.perfboard(b, snap_rows=(0, 18))
@@ -141,6 +153,9 @@ def test_r8_outline_sketches():
         assert bbox2d(sk[c.name]) == pytest.approx((c.w, c.l), abs=0.01)
         holes = sk[c.name].faces()[0].inner_wires()
         assert len(holes) == len(c.pins()) + len(c.holes())
+    # the exported board outline is the sketch the 3D board is extruded from
+    assert sk["perfboard_40x60"].area * P.board.t == pytest.approx(
+        M.perfboard(P.board).volume, rel=1e-9)
 
 
 def test_r9_every_component_is_sourced_and_drawn(cat):

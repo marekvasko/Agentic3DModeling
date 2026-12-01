@@ -45,7 +45,8 @@ def _table(ax, c):
     rows = []
     for f in dataclasses.fields(c):
         v = getattr(c, f.name)
-        if f.name in ("name", "header") or not isinstance(v, (int, float)):
+        # cut_overshoot is a modelling aid, not a dimension of the bought part
+        if f.name in ("name", "header", "cut_overshoot") or not isinstance(v, (int, float)):
             continue
         rows.append(f"{f.name:<24}{v:>8g}")
     src = M.SOURCES.get(c.name, "")
@@ -168,13 +169,13 @@ def draw_perfboard(c, out: Path) -> Path:
     fig, (top, tab) = plt.subplots(1, 2, figsize=(9, 6), dpi=150,
                                    gridspec_kw={"width_ratios": [3, 1.6]})
     top.add_patch(Rectangle((-c.w / 2, -c.l / 2), c.w, c.l, fc=PCB, ec="black", lw=0.8))
-    for col in range(c.cols):
-        for row in range(c.rows):
-            top.add_patch(Circle(c.hole_xy(col, row), c.hole_d / 2, fc="white", ec=PIN, lw=0.8))
-    for sx in (-1, 1):
-        for sy in (-1, 1):
-            top.add_patch(Circle((sx * (c.w / 2 - c.mount_inset), sy * (c.l / 2 - c.mount_inset)),
-                                 c.mount_d / 2, fc="white", ec="black", lw=0.6))
+    # the same layout functions as the 3D board, so the drawing cannot drift from it
+    for loc in c.grid_holes():
+        top.add_patch(Circle((loc.position.X, loc.position.Y), c.hole_d / 2, fc="white",
+                             ec=PIN, lw=0.8))
+    for loc in c.mount_holes():
+        top.add_patch(Circle((loc.position.X, loc.position.Y), c.mount_d / 2, fc="white",
+                             ec="black", lw=0.6))
     x0, y0 = c.hole_xy(0, 0)
     x1, y1 = c.hole_xy(c.cols - 1, c.rows - 1)
     _dim(top, -c.w / 2, c.w / 2, -c.l / 2 - 7, f"w {c.w:g}")
