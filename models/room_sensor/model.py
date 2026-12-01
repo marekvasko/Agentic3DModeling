@@ -26,7 +26,6 @@ pins land on perfboard holes chosen by ``*_col`` / ``*_row``.
 """
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
@@ -43,7 +42,6 @@ from build123d import (
     Sketch,
     chamfer,
     extrude,
-    loft,
 )
 
 from tools.registry import load_model
@@ -147,6 +145,9 @@ class Params:
     bead_z: float = 1.0          # bead centre below the tray rim
     window_margin: float = 0.5   # window larger than the active area, per side
     window_flare: float = 45.0   # window widens towards the front at this angle (deg)
+    window_flare_start: float = 0.01     # ... starting this far behind the cover's inside
+                                 # face (a dimension: the window is 2 x this x tan(flare)
+                                 # wider at the inside face than the straight opening)
     ring_t: float = 1.0          # light-block ring round the window, wall thickness
     ring_gap: float = 0.4        # ring to LCD glass
     radar_wall: float = 1.0      # cover thickness in front of the radar (<= lambda/8)
@@ -162,6 +163,11 @@ class Params:
 
     # --- USB opening
     usb_play: float = 0.4        # opening larger than the USB-C shell, per side
+
+    # --- modelling (neither changes the solid)
+    cut_overshoot: float = 1.0   # cutters stick out of the faces they cut by this
+    fuse_overlap: float = 0.01   # added features sink into the body they join by this
+                                 # (keep it well below the thinnest wall they sink into)
 
 
 @dataclass(frozen=True)
@@ -497,20 +503,21 @@ def base(p: Params | None = None) -> Part:
     p = p or Params()
     L = layout(p)
     bm = p.parts.bme
+    ov, lap = p.cut_overshoot, p.fuse_overlap
     part = _outer(p, L, 0, L.z_fi)
-    part -= _box(L.x_lo, L.x_hi, L.ym0, L.ym1, L.z_pocket, L.z_fi + 1)        # main cavity
-    part -= _box(L.px0, L.px1, L.py0, L.ym1, p.back_t, L.z_pocket + 1)        # battery
+    part -= _box(L.x_lo, L.x_hi, L.ym0, L.ym1, L.z_pocket, L.z_fi + ov)       # main cavity
+    part -= _box(L.px0, L.px1, L.py0, L.ym1, p.back_t, L.z_pocket + ov)       # battery
     ly0, ly1 = lead_space(p, L)        # + lead space; a block behind the battery's end
     if ly1 - ly0 >= p.carrier_t:
-        part += _box(-p.stop_block_w / 2, p.stop_block_w / 2, ly0, ly1 + 0.01, p.back_t - 0.01,
+        part += _box(-p.stop_block_w / 2, p.stop_block_w / 2, ly0, ly1 + lap, p.back_t - lap,
                      L.z_pocket)
     # flat wall for the antenna: the right-hand carrier ledge is cut back to two end posts
     ay0, ay1, _, _ = antenna_zone(p, L)
-    part -= _box(L.px1 - 0.01, L.x_hi, ay0, ay1, p.back_t, L.z_pocket + 1)
-    part -= _box(L.x_lo, L.x_hi, L.y_bay0, L.y_bay1, p.back_t, L.z_fi + 1)    # sensor bay
+    part -= _box(L.px1 - ov, L.x_hi, ay0, ay1, p.back_t, L.z_pocket + ov)
+    part -= _box(L.x_lo, L.x_hi, L.y_bay0, L.y_bay1, p.back_t, L.z_fi + ov)   # sensor bay
     # USB-C slot, open to the rim so the board drops in from the front
     ux0, ux1, uz0, uz1 = usb_opening(p, L)
-    part -= _box(ux0, ux1, L.ym1 - 0.1, L.height + 0.1, uz0, uz1 + 1)
+    part -= _box(ux0, ux1, L.ym1 - ov, L.height + ov, uz0, uz1 + ov)
     # snap grooves
     for x0, x1, y0, y1, s in lips(p, L):
         xw = L.x_lo if s < 0 else L.x_hi
@@ -518,17 +525,17 @@ def base(p: Params | None = None) -> Part:
                            p.bead + p.groove_play)
     # sensor bay vents (bridged slots): both side walls and the end wall the sensor faces
     vz0, vz1 = side_vent_z(p, L)
-    part -= _box(L.ox0 - 0.1, L.ox1 + 0.1, L.y_bay0, L.y_bay0 + p.side_vent_h, vz0, vz1)
+    part -= _box(L.ox0 - ov, L.ox1 + ov, L.y_bay0, L.y_bay0 + p.side_vent_h, vz0, vz1)
     ez0, ez1 = end_vent_z(p, L)
     for x in _vent_xs(p, L):
-        part -= _box(x - p.vent_w / 2, x + p.vent_w / 2, -0.1, p.wall + 0.1, ez0, ez1)
+        part -= _box(x - p.vent_w / 2, x + p.vent_w / 2, -ov, p.wall + ov, ez0, ez1)
     # partition: slot for the BME280 header pins (open to the rim)
     sx0, sx1, sz0 = pin_slot(p, L)
-    part -= _box(sx0, sx1, L.y_bay1 - 0.1, L.ym0 + 0.1, sz0, L.z_fi + 1)
+    part -= _box(sx0, sx1, L.y_bay1 - ov, L.ym0 + ov, sz0, L.z_fi + ov)
     # back-wall vents under the bay (first layers on the bed: plain holes)
     by0, by1 = back_vent_y(p, L)
     for x in back_vent_xs(p, L):
-        part -= _box(x - p.vent_w / 2, x + p.vent_w / 2, by0, by1, -0.1, p.back_t + 0.1)
+        part -= _box(x - p.vent_w / 2, x + p.vent_w / 2, by0, by1, -ov, p.back_t + ov)
     # BME280 rails: the PCB slides in from the front, sensor facing the end-wall vents
     y_face = L.bme_y - bm.t                     # sensor-side face of the PCB
     z_end = L.bme_z + bm.l / 2                  # front edge of the PCB
@@ -537,16 +544,16 @@ def base(p: Params | None = None) -> Part:
         xe = p.bme_x + s * (bm.w / 2 + p.bme_fit)
         web = sorted((xe, xe + s * p.bme_rail_t))
         lip = sorted((xe + s * p.bme_rail_t, xe - s * (p.bme_fit + p.bme_lip_w)))
-        part += _box(web[0], web[1], y_face - p.bme_fit - p.bme_lip_t, L.y_bay1 + 0.01,
-                     p.back_t - 0.01, z_end)
+        part += _box(web[0], web[1], y_face - p.bme_fit - p.bme_lip_t, L.y_bay1 + lap,
+                     p.back_t - lap, z_end)
         part += _box(lip[0], lip[1], y_face - p.bme_fit - p.bme_lip_t, y_face - p.bme_fit,
-                     p.back_t - 0.01, z_lip)
+                     p.back_t - lap, z_lip)
     # rib on the partition behind the PCB's rear half: stops it tilting off the lips
     z_rear = L.bme_z - bm.l / 2
     part += _box(p.bme_x - p.back_rib_w / 2, p.bme_x + p.back_rib_w / 2, L.bme_y + p.bme_fit,
-                 L.y_bay1 + 0.01, p.back_t - 0.01, z_rear + p.back_rib_l)
+                 L.y_bay1 + lap, p.back_t - lap, z_rear + p.back_rib_l)
     # pry notch under the cover, bottom wall
-    part -= _box(-p.pry_w / 2, p.pry_w / 2, -0.1, p.wall / 2, L.z_fi - p.pry_h, L.z_fi + 1)
+    part -= _box(-p.pry_w / 2, p.pry_w / 2, -ov, p.wall / 2, L.z_fi - p.pry_h, L.z_fi + ov)
     return part
 
 
@@ -556,29 +563,30 @@ def carrier(p: Params | None = None) -> Part:
     L = layout(p)
     pb = p.parts.board
     s = p.slide
+    ov, lap = p.cut_overshoot, p.fuse_overlap
     part = _box(L.x_lo + s, L.x_hi - s, L.ym0 + s, L.ym1 - s, L.z_pocket, L.z_car)
     bx0, bx1 = L.board_x - pb.w / 2, L.board_x + pb.w / 2
     # seat rails under the board's long margins
-    part += _box(L.x_lo + s, bx0 + p.rail_w, L.by0, L.by1, L.z_car - 0.01, L.z_b0)
-    part += _box(bx1 - p.rail_w, L.x_hi - s, L.by0, L.by1, L.z_car - 0.01, L.z_b0)
+    part += _box(L.x_lo + s, bx0 + p.rail_w, L.by0, L.by1, L.z_car - lap, L.z_b0)
+    part += _box(bx1 - p.rail_w, L.x_hi - s, L.by0, L.by1, L.z_car - lap, L.z_b0)
     # fence on the right of the board (the tray wall is the fence on the left)
-    part += _box(bx1 + p.fit, L.x_hi - s, L.by0, L.by1, L.z_car - 0.01, L.z_b1)
+    part += _box(bx1 + p.fit, L.x_hi - s, L.by0, L.by1, L.z_car - lap, L.z_b1)
     # fence on the right of the board (the tray wall is the fence on the left)
-    part += _box(bx1 + p.fit, L.x_hi - s, L.by0, L.by1, L.z_car - 0.01, L.z_b1)
+    part += _box(bx1 + p.fit, L.x_hi - s, L.by0, L.by1, L.z_car - lap, L.z_b1)
     # display rest = lower end stop of the board
     rx0, rx1, ry0, ry1 = rest_wall(p, L)
-    part += _box(rx0, rx1, ry0, ry1, L.z_car - 0.01, L.z_mod - p.slide)
+    part += _box(rx0, rx1, ry0, ry1, L.z_car - lap, L.z_mod - p.slide)
     # antenna on the right-hand wall: the carrier edge steps back from the film, and the
     # rail / fence open up for the solder blob and the first run of the coax
     a = p.parts.antenna
     ay0, ay1, _, _ = antenna_zone(p, L)
-    part -= _box(L.x_hi - a.t - p.antenna_carrier_clear, L.x_hi + 1, ay0 - s, ay1 + s,
-                 L.z_pocket - 1, L.z_mod)
+    part -= _box(L.x_hi - a.t - p.antenna_carrier_clear, L.x_hi + ov, ay0 - s, ay1 + s,
+                 L.z_pocket - ov, L.z_mod)
     nx0, ny0, ny1, nz0 = feed_notch(p, L)
-    part -= _box(nx0, L.x_hi + 1, ny0, ny1, nz0, L.z_mod)
+    part -= _box(nx0, L.x_hi + ov, ny0, ny1, nz0, L.z_mod)
     # battery lead notch, top right (open to the edge: the leads slip in sideways)
     lx0, lx1, ly0, ly1 = lead_notch(p, L)
-    part -= _box(lx0, lx1 + 1, ly0, ly1 + 1, L.z_pocket - 1, L.z_mod)
+    part -= _box(lx0, lx1 + ov, ly0, ly1 + ov, L.z_pocket - ov, L.z_mod)
     return part
 
 
@@ -587,12 +595,13 @@ def cover(p: Params | None = None) -> Part:
     p = p or Params()
     L = layout(p)
     bm, di = p.parts.bme, L.display.c
+    ov, lap = p.cut_overshoot, p.fuse_overlap
     plate = _outer(p, L, L.z_fi, L.depth)
     part = chamfer(plate.edges().group_by(Axis.Z)[-1], p.front_chamfer)
     # snap lips with beads
     zb = L.z_fi - p.bead_z
     for x0, x1, y0, y1, s in lips(p, L):
-        part += _box(x0, x1, y0, y1, L.z_fi - p.lip_h, L.z_fi + 0.01)
+        part += _box(x0, x1, y0, y1, L.z_fi - p.lip_h, L.z_fi + lap)
         xf = x0 if s < 0 else x1
         part += _diamond_y(xf, zb, y0, y1, p.bead) & _box(
             min(xf, xf + s * p.bead), max(xf, xf + s * p.bead), y0, y1, zb - p.bead,
@@ -600,41 +609,39 @@ def cover(p: Params | None = None) -> Part:
     # board hold-down rib on the board's free left margin, beside the XIAO
     x0 = L.x_lo + p.slide
     part += _box(x0, x0 + p.hold_w, L.display.y1 + p.hold_clear, L.ym1 - p.lip_end_inset,
-                 L.z_b1 + p.hold_gap, L.z_fi + 0.01)
+                 L.z_b1 + p.hold_gap, L.z_fi + lap)
     for tx0, tx1, ty0, ty1 in locating_tabs(p, L):
-        part += _box(tx0, tx1, ty0, ty1, L.z_fi - p.lip_h, L.z_fi + 0.01)
+        part += _box(tx0, tx1, ty0, ty1, L.z_fi - p.lip_h, L.z_fi + lap)
     # light-block ring down to the LCD glass (also keeps the display from lifting)
     wx0, wx1, wy0, wy1 = window(p, L)
     z_glass = L.z_mod + di.top_h
     part += _box(wx0 - p.ring_t, wx1 + p.ring_t, wy0 - p.ring_t, wy1 + p.ring_t,
-                 z_glass + p.ring_gap, L.z_fi + 0.01)
-    part -= _box(wx0, wx1, wy0, wy1, L.z_mod, L.depth + 1)
-    grow = (p.front_t + 0.02) * math.tan(math.radians(p.window_flare))
-    wc = Pos((wx0 + wx1) / 2, (wy0 + wy1) / 2)
-    part -= loft([
-        Pos(0, 0, L.z_fi - 0.01) * wc * Rectangle(wx1 - wx0, wy1 - wy0),
-        Pos(0, 0, L.depth + 0.01) * wc * Rectangle(wx1 - wx0 + 2 * grow, wy1 - wy0 + 2 * grow),
-    ])
+                 z_glass + p.ring_gap, L.z_fi + lap)
+    part -= _box(wx0, wx1, wy0, wy1, L.z_mod, L.depth + ov)
+    # flare towards the front: the window outline extruded with a negative taper
+    part -= Pos((wx0 + wx1) / 2, (wy0 + wy1) / 2, L.z_fi - p.window_flare_start) * extrude(
+        Rectangle(wx1 - wx0, wy1 - wy0), p.window_flare_start + p.front_t + ov,
+        taper=-p.window_flare)
     # thin wall in front of the radar
     r = L.radar
     part -= _box(r.x0 - p.radar_margin, min(r.x1 + p.radar_margin, L.x_hi - p.slide),
                  r.y0 - p.radar_margin, min(r.y1 + p.radar_margin, L.ym1 - p.slide),
-                 L.z_fi - 0.01, L.depth - p.radar_wall)
+                 L.z_fi - ov, L.depth - p.radar_wall)
     # BME280 retaining finger: stops the breakout sliding forward
     y_mid = L.bme_y - bm.t / 2
     part += _box(p.bme_x - p.stop_w / 2, p.bme_x + p.stop_w / 2, y_mid - p.stop_t / 2, y_mid + p.stop_t / 2,
-                 L.bme_z + bm.l / 2 + p.fit, L.z_fi + 0.01)
+                 L.bme_z + bm.l / 2 + p.fit, L.z_fi + lap)
     # tongue closing the pin slot above the pins (keeps warm air out of the bay)
     sx0, sx1, _ = pin_slot(p, L)
     z_pins = L.bme_pin_zc + bm.header.pin_w / 2 + p.pin_slot_play
     part += _box(sx0 + p.slide, sx1 - p.slide, L.y_bay1 + 2 * p.slide, L.ym0 + p.tongue_extra,
-                 z_pins, L.z_fi + 0.01)
+                 z_pins, L.z_fi + lap)
     # vents in front of the sensor bay
     for x in _vent_xs(p, L):
         if abs(x - p.bme_x) < p.stop_w / 2 + p.vent_w:
             continue
         part -= _box(x - p.vent_w / 2, x + p.vent_w / 2, L.y_bay0 + p.front_vent_inset, L.y_bay1 - p.front_vent_inset,
-                     L.z_fi - 0.01, L.depth + 1)
+                     L.z_fi - ov, L.depth + ov)
     return part
 
 
