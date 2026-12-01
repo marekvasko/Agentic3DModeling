@@ -448,17 +448,23 @@ LOCK = '[[package]]\nname = "build123d"\nversion = "{}"\n\n[[package]]\nname = "
 def test_toolchain_builder_runs_the_installed_toolchain_only(tmp_path):
     """The real builder: the image's Python runs the checkout's tools.build, nothing else."""
     src, out, lock = tmp_path / "src", tmp_path / "out", tmp_path / "image.lock"
-    (src / "tools").mkdir(parents=True)
-    (src / "tools" / "__init__.py").write_text("")
-    (src / "tools" / "build.py").write_text(
-        "import os, sys, pathlib\n"
-        "assert 'REGISTRY_TOKEN' not in os.environ\n"
-        "d = pathlib.Path(sys.argv[sys.argv.index('--out') + 1]) / sys.argv[1]\n"
-        "d.mkdir(parents=True); (d / 'p.stl').write_text('x'); print('built', sys.argv[1])\n")
+    image = tmp_path / "image"      # the image's tools, not the commit's, do the build
+    for root, body in ((image, (
+            "import os, sys, pathlib\n"
+            "assert 'REGISTRY_TOKEN' not in os.environ\n"
+            "text = (pathlib.Path(os.environ['MODELS_DIR']) / sys.argv[1] / 'model.py').read_text()\n"
+            "d = pathlib.Path(sys.argv[sys.argv.index('--out') + 1]) / sys.argv[1]\n"
+            "d.mkdir(parents=True); (d / 'p.stl').write_text(text); print('built', sys.argv[1])\n")),
+            (src, "raise SystemExit('the tools of the commit must not run')")):
+        (root / "tools").mkdir(parents=True)
+        (root / "tools" / "__init__.py").write_text("")
+        (root / "tools" / "build.py").write_text(body)
+    (src / "models" / "demo").mkdir(parents=True)
+    (src / "models" / "demo" / "model.py").write_text("x")
     lock.write_text(LOCK.format("0.9.1"))
     os.environ["REGISTRY_TOKEN"] = "must-not-leak"
     try:
-        b = sources.ToolchainBuilder(tmp_path / "cache", lock=str(lock))
+        b = sources.ToolchainBuilder(tmp_path / "cache", lock=str(lock), tools=str(image))
         assert b(src, "demo", out).strip() == "built demo"
     finally:
         del os.environ["REGISTRY_TOKEN"]
@@ -472,9 +478,12 @@ def test_toolchain_builder_runs_the_installed_toolchain_only(tmp_path):
     (src / "uv.lock").write_text(LOCK.format("0.10.0"))
     assert b.differences(src) == ["build123d 0.9.1 (commit pins 0.10.0)"]
     lock.write_text(LOCK.format("0.10.0"))
-    assert sources.ToolchainBuilder(tmp_path / "cache", lock=str(lock)).id != b.id
+    newer = sources.ToolchainBuilder(tmp_path / "cache", lock=str(lock), tools=str(image))
+    assert newer.id != b.id
 
-    (src / "tools" / "build.py").write_text("raise SystemExit('no such model')")
+    (image / "tools" / "build.py").write_text("raise SystemExit('no such model')")
+    assert sources.ToolchainBuilder(tmp_path / "cache", lock=str(lock),
+                                    tools=str(image)).id != newer.id    # tools changed
     with pytest.raises(BuildError, match="no such model"):
         b(src, "demo", out)
 

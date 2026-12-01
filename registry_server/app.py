@@ -111,6 +111,7 @@ def create_app(data_dir: Path | None = None, token: str | None = None,
                     builder or ToolchainBuilder(
                         cache, python=env("REGISTRY_TOOLCHAIN_PYTHON", ""),
                         lock=env("REGISTRY_TOOLCHAIN_LOCK", ""),
+                        tools=env("REGISTRY_TOOLCHAIN_TOOLS", ""),
                         timeout=int(env("REGISTRY_BUILD_TIMEOUT", "1800"))),
                     workers=int(env("REGISTRY_BUILD_WORKERS", "1")))
     locks: dict[str, threading.Lock] = {}        # one writer per model

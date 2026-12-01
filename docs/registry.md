@@ -19,7 +19,7 @@ browser / slicer / script ──first view or download of a version──▶   �
    records a version for each affected model. This takes a second or two; nothing is built.
 2. **Build on demand.** The first time somebody opens a version, or downloads a file of
    it, the registry checks the snapshot out and runs `python -m tools.build <model>` in
-   it, with the toolchain installed in the registry image — exports and renders only,
+   its models, with the toolchain and `tools/` installed in the registry image — exports and renders only,
    no tests (CI ran them before it sent the event). The page shows *Building from source…* meanwhile; a `/files/…` request simply waits.
 3. **Cache.** The result is stored on disk and served from there from then on.
 
@@ -101,8 +101,8 @@ It fetches every branch and tag and registers a version for every commit that ch
 model: the first-parent history of `main` (a merged PR counts as its merge commit), then
 the commits other branches have on top of `main`, and for every tag a version of every
 model (as a release build in CI does). Versions that already exist are left alone, so it
-is safe to repeat. As everywhere, nothing is built until it is opened — and commits from
-before a model could be built with `python -m tools.build` will show *Build failed*.
+is safe to repeat. As everywhere, nothing is built until it is opened. Old commits are
+built with the current `tools/`, so they get the same outputs as new ones.
 
 A registry that starts **empty with `REGISTRY_REPO` set** does this by itself at
 start-up (`REGISTRY_IMPORT=0` turns that off). Imported versions carry no PR number or
@@ -147,16 +147,19 @@ cache). No database; everything is under the `/data` volume:
 /data/cache/builds`); nothing prunes it automatically yet.
 
 **How a build runs** (`sources.py`): `git archive <sha>` into a temporary directory →
-`/opt/toolchain/venv/bin/python -m tools.build <model>` in it → output validated, zipped
-and moved into the cache. Builds run one at a time (`REGISTRY_BUILD_WORKERS`). The cache
-key is a hash of the model name, the git trees of `models/` and `tools/`, and the
-image's toolchain, so commits that agree on the sources — a PR head and its squash
+`/opt/toolchain/venv/bin/python -m tools.build <model>`, run with the image's own copy
+of `tools/` on the snapshot's `models/` (`MODELS_DIR`) → output validated, zipped and
+moved into the cache. Builds run one at a time (`REGISTRY_BUILD_WORKERS`). The cache
+key is a hash of the model name, the git tree of `models/`, and the image's toolchain
+(package versions and `tools/`), so commits that agree on the sources — a PR head and its squash
 merge, a release tag, a docs-only commit — share one build, and an image with a new
 toolchain rebuilds everything (on demand).
 
 **Toolchain.** The image is built with the Python environment of this repository's
 `uv.lock` (`uv sync --locked --no-dev` in `registry_server/Dockerfile`, into
-`/opt/toolchain`, read-only for the registry's user). That is the only time anything is
+`/opt/toolchain`, read-only for the registry's user) and with a copy of `tools/`. Only
+`models/` is taken from a commit: the exporter is always the image's, so a version from
+before, say, the 3D-viewer export existed still gets viewer scenes. That is the only time anything is
 installed: `uv` is not in the image, and the running registry never creates, syncs or
 changes an environment. It only *compares*: when a commit's own `uv.lock` pins a package
 to another version than the image has, the build still runs with the image's toolchain
@@ -190,7 +193,7 @@ Settings (`.env`, template `.env.example`):
 | `REGISTRY_PREBUILD` | off | `1`: build at sync time instead of on first view |
 | `REGISTRY_IMPORT` | `1` | `0`: do not import the history when starting empty |
 | `REGISTRY_BUILD_WORKERS` / `REGISTRY_BUILD_TIMEOUT` | `1` / `1800` s | parallel builds / limit per build |
-| `REGISTRY_TOOLCHAIN_PYTHON` / `REGISTRY_TOOLCHAIN_LOCK` | set by the image | the toolchain's interpreter and the `uv.lock` it was installed from (unset: the registry's own Python, for local development) |
+| `REGISTRY_TOOLCHAIN_PYTHON` / `_LOCK` / `_TOOLS` | set by the image | the toolchain's interpreter, the `uv.lock` it was installed from, the directory holding `tools/` (unset: the registry's own Python and checkout, for local development) |
 
 Deployment is described step by step in the README (*Host your own registry*). Two
 compose files:

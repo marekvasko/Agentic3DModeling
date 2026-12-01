@@ -48,10 +48,10 @@ MANIFEST = TypeAdapter(dict[str, PartInfo | SketchInfo])
 SKETCH_PREFIX = "sketch:"   # manifest.json keys of 2D sketches (tools/build.py)
 NOT_IN_BUNDLE = ("viewer/",)
 LOG_TAIL = 6000             # characters of build output kept
-# What of a commit a build depends on; commits that agree on these share one cache entry
+# What of a commit a build depends on; commits that agree on it share one cache entry
 # (a PR head and its squash merge, a release tag, a docs commit). The other input is the
-# toolchain of the image, which Builds adds to the key.
-BUILD_INPUTS = ("models", "tools")
+# toolchain of the image (packages + tools/), which Builds adds to the key.
+BUILD_INPUTS = ("models",)
 CACHE_FORMAT = "v1"         # bump to drop every cached build after a layout change
 RETRY_FAILED_AFTER = 600    # seconds until a failed build is tried again on request
 
@@ -215,21 +215,29 @@ class ToolchainBuilder:
     """Export a model with the toolchain that is installed in the registry image.
 
     The image is built with the Python environment of this repository's ``uv.lock``
-    (registry_server/Dockerfile); at run time the registry never installs, updates or
-    syncs anything. A build is ``<toolchain python> -m tools.build <model>`` in the
-    checkout - no tests: CI ran them before it asked for the sync. Model code needs
-    nothing but build123d (AGENTS.md), so one toolchain builds every commit; where a
-    commit's own ``uv.lock`` pins other versions than the image has, the build still
-    runs and the differences are reported with it.
+    and with a copy of ``tools/`` (registry_server/Dockerfile); at run time the registry
+    never installs, updates or syncs anything. A build is ``<toolchain python> -m
+    tools.build <model>`` with the image's tools and the checkout's ``models/`` - no
+    tests: CI ran them before it asked for the sync. Only the models come from the
+    commit, so every version, however old, gets what the current tools export (viewer
+    scenes, sketches, renders). Model code needs nothing but build123d and those tools
+    (AGENTS.md), so one toolchain builds every commit; where a commit's own ``uv.lock``
+    pins other versions than the image has, the build still runs and the differences
+    are reported with it.
     """
 
-    def __init__(self, cache: Path, python: str = "", lock: str = "", timeout: int = 1800):
+    def __init__(self, cache: Path, python: str = "", lock: str = "", tools: str = "",
+                 timeout: int = 1800):
         self.cache, self.timeout = cache, timeout
         self.python = python or sys.executable
         self.versions = lock_versions(Path(lock)) if lock else {}
+        # the directory that holds the ``tools`` package; default: this repository
+        self.root = Path(tools) if tools else Path(__file__).resolve().parent.parent
+        code = [(f.name, hashlib.sha256(f.read_bytes()).hexdigest())
+                for f in sorted((self.root / "tools").glob("*.py"))]
         # part of every build's cache key: another toolchain, another build
-        self.id = hashlib.sha256(
-            json.dumps([self.python, sorted(self.versions.items())]).encode()).hexdigest()[:16]
+        self.id = hashlib.sha256(json.dumps(
+            [self.python, sorted(self.versions.items()), code]).encode()).hexdigest()[:16]
 
     def differences(self, src: Path) -> list[str]:
         """Packages the commit pins to another version than the image's toolchain has."""
@@ -246,11 +254,11 @@ class ToolchainBuilder:
         home.mkdir(parents=True, exist_ok=True)
         env = {"PATH": os.environ.get("PATH", ""), "HOME": str(home), "MPLBACKEND": "Agg",
                "MPLCONFIGDIR": str(home / "matplotlib"), "LANG": "C.UTF-8",
-               "PYTHONDONTWRITEBYTECODE": "1"}
+               "PYTHONDONTWRITEBYTECODE": "1", "MODELS_DIR": str(src / "models")}
         cmd = [self.python, "-m", "tools.build", model,
                "--out", str(out / "exports"), "--renders", str(out / "renders")]
         try:
-            p = subprocess.run(cmd, cwd=src, env=env, text=True, check=False,
+            p = subprocess.run(cmd, cwd=self.root, env=env, text=True, check=False,
                                errors="replace", stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, timeout=self.timeout)
         except subprocess.TimeoutExpired as e:
