@@ -211,11 +211,33 @@ async function showModel(token, model, ver) {
   let scene = null;
   const treeBox = h("aside", { class: "btree", hidden: true, "aria-label": "Build tree" });
   // Step view: a step selected in the tree replaces the scene with what that step kept,
-  // removed and added (steps.zip, tools/steps.py). The bar over the canvas names the
-  // step, walks to its neighbours and leads back to the scene - also when the tree is
-  // closed, or covers the canvas on a narrow window.
-  const stepBar = h("div", { class: "stepbar", hidden: true });
-  const showStep = (n, at) => {
+  // removed and added (steps.zip, tools/steps.py), drawn among the results of the earlier
+  // steps that are still there, so the picture stays where it is from step to step. The
+  // bar over the canvas names the step, walks to its neighbours and leads back to the
+  // scene - also when the tree is closed, or covers the canvas on a narrow window. Its
+  // arrows come first and the bar is anchored on that side, so they stay under the
+  // pointer while the text beside them changes.
+  const sb = {
+    prev: h("button", { class: "sb-btn", title: "Previous step (←)", "aria-label": "Previous step", onclick: () => tree.stepBy(-1) }, icon("prev")),
+    next: h("button", { class: "sb-btn", title: "Next step (→)", "aria-label": "Next step", onclick: () => tree.stepBy(1) }, icon("next")),
+    name: h("span", { class: "sb-name" }), count: h("span", { class: "sb-count" }),
+    legend: h("span", { class: "sb-legend" }), status: h("span", { class: "sb-status", role: "status" }),
+    scene: h("span", {}),
+  };
+  const stepBar = h("div", { class: "stepbar", hidden: true, role: "group", "aria-label": "Build step shown",
+      onkeydown: (e) => {
+        const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+        if (!by || e.ctrlKey || e.metaKey || e.altKey) return;
+        e.preventDefault();
+        tree.stepBy(by);
+      } },
+    sb.prev, sb.next, sb.name, sb.count, sb.legend, sb.status,
+    h("button", { class: "sb-btn sb-back", title: "Leave the step view", onclick: () => tree.deselect() }, icon("close"), sb.scene));
+  let stepIndex = null, stepToken = 0;
+  const frames = new WeakMap();      // steps of a scene -> the box that holds all their results
+  const loadIndex = () => (stepIndex ||= api(fileUrl(v, "steps/index.json")).catch(() => ({})));
+  const showStep = async (n, at) => {
+    const token = ++stepToken;
     viewerBox.classList.remove("stale");
     if (!n) {
       stepBar.hidden = true;
@@ -223,24 +245,35 @@ async function showModel(token, model, ver) {
       return;
     }
     const fn = n.kind === "function", id = fn ? n.output : n.id;
-    const status = h("span", { class: "sb-status", role: "status" }, "loading…");
-    const legend = h("span", { class: "sb-legend" });
     stepBar.hidden = false;
-    stepBar.replaceChildren(...clean([
-      h("button", { class: "sb-btn", title: "Previous step", "aria-label": "Previous step", disabled: at.index === 0, onclick: () => tree.stepBy(-1) }, icon("prev")),
-      h("button", { class: "sb-btn", title: "Next step", "aria-label": "Next step", disabled: at.index === at.total - 1, onclick: () => tree.stepBy(1) }, icon("next")),
-      h("span", { class: "sb-name" }, fn ? `result of ${n.name}()` : `#${n.id} ${n.name}`),
-      at.index >= 0 && h("span", { class: "sb-count" }, `${at.index + 1} / ${at.total}`),
-      legend, status,
-      h("button", { class: "sb-btn sb-back", title: "Leave the step view", onclick: () => tree.deselect() }, icon("close"), h("span", {}, scene))]));
-    const fail = (text) => { status.textContent = text; viewerBox.classList.add("stale"); };
+    sb.prev.disabled = at.index === 0;
+    sb.next.disabled = at.index === at.total - 1;
+    sb.name.textContent = fn ? `result of ${n.name}()` : `#${n.id} ${n.name}`;
+    sb.count.textContent = at.index >= 0 ? `${at.index + 1} / ${at.total}` : "";
+    sb.scene.textContent = scene;
+    sb.status.textContent = "loading…";
+    const fail = (text) => { sb.status.textContent = text; sb.legend.replaceChildren(); viewerBox.classList.add("stale"); };
     if (!Number.isInteger(id)) return fail("this function returned no shape a step made");
-    renderScene(viewerBox, fileUrl(v, `steps/${id}.json`), { keep: true, plain: fn,
+    const index = await loadIndex();
+    if (token !== stepToken) return;
+    const boxes = index.boxes || {}, drawn = new Set(index.steps || []);
+    // The frame holds every state of the part itself. Tools can be far larger (a slab
+    // that trims the part) and would make the part small, so they do not count.
+    if (!frames.has(at.scope)) {
+      frames.set(at.scope, unionBox(at.bodies.map((i) => boxes[i])) || unionBox(at.scope.map((i) => boxes[i])));
+    }
+    const before = at.context.filter((c) => drawn.has(c.id));
+    const context = before.slice(-STEP_CONTEXT_MAX).map((c) => ({
+      url: fileUrl(v, `steps/${c.id}.json`), name: `#${c.id} ${c.name}`, color: CONTEXT_COLORS[c.id % CONTEXT_COLORS.length] }));
+    renderScene(viewerBox, fileUrl(v, `steps/${id}.json`), { keep: true, plain: fn, context, frame: frames.get(at.scope),
       done: (names, error) => {
+        if (token !== stepToken) return;
         if (error) return fail(error.status === 404 ? "no 3D view for this step" : `3D view failed: ${error.message}`);
-        status.textContent = "";
-        legend.replaceChildren(...clean(fn ? [] : STEP_LEGEND.map(([key, label]) =>
-          names.some((name) => name.split("_")[0] === key) && h("span", { class: `sb-chip ${key}` }, label))));
+        sb.status.textContent = before.length > context.length ? `${before.length - context.length} earlier shapes not drawn` : "";
+        sb.legend.replaceChildren(...clean([
+          fn ? [] : STEP_LEGEND.map(([key, label]) =>
+            names.some((name) => name.split("_")[0] === key) && h("span", { class: `sb-chip ${key}` }, label)),
+          context.length > 0 && h("span", { class: "sb-chip earlier", title: "Results of earlier steps that no step has used yet" }, "built before")]));
       } });
   };
   const tree = has.has("buildtree.json") && buildTree(treeBox, v, gh, () => setTree(false),
@@ -411,13 +444,20 @@ const resultText = (r) => r && [
 
 const TREE_FORMAT = 1;         // the buildtree.json this page reads; fields it does not know are ignored
 // what a step scene can hold besides the unchanged material: [object name, legend text]
-const STEP_LEGEND = [["removed", "removed"], ["added", "added"], ["before", "before"], ["input", "inputs"]];
+const STEP_LEGEND = [["result", "this step"], ["removed", "removed"], ["added", "added"], ["before", "before"], ["input", "inputs"]];
 
-// onStep(node | null, {index, total}): the step whose 3D view is wanted (null: none);
-// left out when the version has no step scenes.
+// onStep(node | null, {index, total, scope, bodies, context}): the step whose 3D view is
+// wanted (null: none), its place among the steps of the scene (scope: their ids; bodies:
+// those that are states of the part itself), and the earlier steps whose results are
+// still there; left out when the version has no step scenes.
+const STEP_CONTEXT_MAX = 150;  // earlier shapes drawn with a step; the newest ones if there are more
+// not blue, green or red: those say "this step", "added" and "removed"
+const CONTEXT_COLORS = ["#d6a57a", "#c79bd1", "#d6c56f", "#7fc7c2", "#b9a38f", "#b7b0e0"];
+const CONTEXT_ALPHA = 0.55, CONTEXT_ALPHA_FLAT = 0.2;    // solids; sketches and other faces
 function buildTree(box, v, gh, close, unsupported, onStep) {
   let data = null, loading = null, keep = null, shown = null, selected = null, current = null;
   let order = [];                // ids of the steps of the scene shown, in build order
+  let bodies = [];               // ... of those, the states of the part(s) themselves (not the tools)
   const byId = new Map(), parentOf = new Map(), rows = new Map();
   const scope = h("span", { class: "bt-scope" });
   const note = h("p", { class: "bt-note", role: "status" });
@@ -468,7 +508,10 @@ function buildTree(box, v, gh, close, unsupported, onStep) {
       rows.get(was)?.detail.replaceChildren();
     }
     selected = was === id ? null : id;
-    if (onStep) onStep(selected == null ? null : byId.get(id), { index: order.indexOf(id), total: order.length });
+    if (onStep) {
+      onStep(selected == null ? null : byId.get(id),
+        { index: order.indexOf(id), total: order.length, scope: order, bodies, context: selected == null ? [] : before(id) });
+    }
     if (selected == null) return;
     const n = byId.get(id), r = rows.get(id), href = source(n);
     const from = (n.inputs || []).filter((i) => byId.has(i) && (!keep || keep.has(i)));
@@ -526,6 +569,20 @@ function buildTree(box, v, gh, close, unsupported, onStep) {
     return h("div", { class: "bt-item", role: "none" }, head, detail, sub);
   }
 
+  // The results that are still there when a step (or a function's last step) is made:
+  // those of the earlier steps of the scene that no step up to it has used.
+  const before = (id) => {
+    const n = byId.get(id), at = n.kind === "function" ? n.output : id;
+    if (!Number.isInteger(at) || !order.includes(at)) return [];
+    const live = new Set();
+    for (const s of order) {
+      if (s > at) break;
+      for (const i of byId.get(s).inputs || []) live.delete(i);
+      live.add(s);
+    }
+    live.delete(at);
+    return [...live].map((i) => ({ id: i, name: String(byId.get(i).name ?? "") }));
+  };
   // Walk the steps in build order; from a function (or nothing) to the nearest step.
   const stepBy = (by) => {
     if (!data || !order.length) return;
@@ -553,6 +610,14 @@ function buildTree(box, v, gh, close, unsupported, onStep) {
     let steps = 0;
     for (const [id, n] of byId) if (n.kind !== "function" && (!keep || keep.has(id))) steps++;
     order = [...byId.keys()].filter((id) => byId.get(id).kind !== "function" && (!keep || keep.has(id))).sort((a, b) => a - b);
+    // A part's own states: from its last step back along what each step worked on.
+    bodies = [];
+    for (const part of keep ? [data.parts[name]] : Object.values(data.parts)) {
+      for (let n = byId.get(part?.result), seen = new Set(); n && !seen.has(n.id); n = byId.get(n.target)) {
+        seen.add(n.id);
+        bodies.push(n.id);
+      }
+    }
     scope.textContent = `${keep ? name : "all parts"} · ${plural(steps, "step")}`;
     list.replaceChildren(row(data.root, 0));
     setCurrent(data.root.id);
@@ -623,19 +688,54 @@ function buildTree(box, v, gh, close, unsupported, onStep) {
 // ---- 3D viewer (three-cad-viewer) ---------------------------------------------
 let viewer = null, display = null, sceneToken = 0, currentShapes = null, resizeTimer = null;
 let currentBox = null;         // bounding box of what the viewer shows
-const sceneCache = new Map();  // url -> scene data, of the step scenes looked at last
-const SCENE_CACHE = 16;
+const sceneCache = new Map();  // url -> {data, size}: the step scenes used last, oldest first
+let sceneCacheSize = 0;
+const SCENE_CACHE_CHARS = 120e6;
 const PLAIN = ["kept", "added", "result"];   // the objects of a step scene that are its result
 const PLAIN_COLOR = "#b0b8c8";
+const STEP_RESULT_COLOR = "#2f6fe0";
 
 function disposeViewer() {
   try { viewer?.dispose(); } catch (e) { console.warn(e); }
   viewer = display = currentShapes = currentBox = null;
 }
 
+// Scene data of a URL; remember: keep it for the next steps (they share most of it).
+async function getScene(url, remember) {
+  const hit = sceneCache.get(url);
+  if (hit) {
+    sceneCache.delete(url);
+    sceneCache.set(url, hit);
+    return hit.data;
+  }
+  if (!remember) return api(url);
+  const r = await fetch(url);
+  if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status });
+  const text = await r.text(), data = JSON.parse(text);
+  sceneCache.set(url, { data, size: text.length });
+  sceneCacheSize += text.length;
+  for (const [old, entry] of sceneCache) {
+    if (sceneCacheSize <= SCENE_CACHE_CHARS || old === url) break;
+    sceneCache.delete(old);
+    sceneCacheSize -= entry.size;
+  }
+  return data;
+}
+
+// The box around boxes given as [xmin, ymin, zmin, xmax, ymax, zmax]; null for none.
+function unionBox(boxes) {
+  const all = boxes.filter((b) => Array.isArray(b) && b.length === 6 && b.every(Number.isFinite));
+  if (!all.length) return null;
+  const m = (f, i) => f(...all.map((b) => b[i]));
+  return { xmin: m(Math.min, 0), ymin: m(Math.min, 1), zmin: m(Math.min, 2),
+           xmax: m(Math.max, 3), ymax: m(Math.max, 4), zmax: m(Math.max, 5) };
+}
+const sameBox = (a, b) => !!a && !!b && ["xmin", "ymin", "zmin", "xmax", "ymax", "zmax"].every((k) => a[k] === b[k]);
+
 // Is box b near enough to box a that a camera looking at a still shows b well?
 function sameView(a, b) {
   if (!a || !b) return false;
+  if (sameBox(a, b)) return true;
   const axes = ["x", "y", "z"];
   const diag = (bb) => Math.hypot(...axes.map((k) => bb[`${k}max`] - bb[`${k}min`]));
   const apart = Math.hypot(...axes.map((k) => (a[`${k}max`] + a[`${k}min`] - b[`${k}max`] - b[`${k}min`]) / 2));
@@ -646,34 +746,49 @@ function sameView(a, b) {
 // keep: a step of the scene being shown - the old picture stays until the new one is
 //   there, and the camera stays where it is if the new one is about the same place;
 // plain: draw a step scene as its result only, in one colour;
-// done(names of the objects drawn | null, error): how it went (only with keep).
-async function renderScene(box, url, { keep = false, plain = false, done } = {}) {
+// context: [{url, name, color}] step scenes whose results are drawn along, translucent;
+// frame: the box the viewer is to take as the scene's, whatever is drawn (the same one
+//   for every step of a part, so the camera never has a reason to move);
+// done(names of the step's own objects | null, error): how it went (only with keep).
+async function renderScene(box, url, { keep = false, plain = false, context = [], frame = null, done } = {}) {
   const token = ++sceneToken;
   if (!keep || !viewer) {
     disposeViewer();
     box.replaceChildren(h("div", { class: "state" }, "Loading 3D view…"));
   }
   try {
-    const cached = sceneCache.get(url);
-    const [tcv, data] = await Promise.all([import(VIEWER_JS), cached || api(url)]);
+    const [tcv, data, ...around] = await Promise.all([import(VIEWER_JS), getScene(url, keep),
+      ...context.map((c) => getScene(c.url, true).catch(() => null))]);     // a step can do without one of them
     if (token !== sceneToken) return;
-    if (keep && !cached) {
-      sceneCache.set(url, data);
-      if (sceneCache.size > SCENE_CACHE) sceneCache.delete(sceneCache.keys().next().value);
-    }
     const view = keep && viewer ? { camera: viewer.getCameraLocationSettings(), box: currentBox } : null;
     const names = [];
+    const result = (shapes) => (Array.isArray(shapes.parts) ? shapes.parts.filter((p) => PLAIN.includes(p.name)) : []);
     currentShapes = () => {
       const shapes = tcv.decodeInstancedFormat(structuredClone(data));
-      if (plain && Array.isArray(shapes.parts)) {
-        shapes.parts = shapes.parts.filter((p) => PLAIN.includes(p.name));
+      if (plain) {
+        shapes.parts = result(shapes);
         for (const p of shapes.parts) Object.assign(p, { color: PLAIN_COLOR, alpha: 1 });
       }
       names.splice(0, names.length, ...(shapes.parts || []).map((p) => String(p.name)));
+      // what this step made stands out from what was built before it
+      if (!plain) for (const p of shapes.parts || []) if (p.name === "result") p.color = STEP_RESULT_COLOR;
+      const earlier = { version: shapes.version, name: "built before", id: `${shapes.id}/built before`, loc: shapes.loc, parts: [] };
+      context.forEach((c, i) => {
+        if (!around[i]) return;
+        const parts = result(tcv.decodeInstancedFormat(structuredClone(around[i])));
+        parts.forEach((p, k) => {
+          const name = parts.length > 1 ? `${c.name} (${k + 1})` : c.name;
+          earlier.parts.push(Object.assign(p, { name, id: `${earlier.id}/${name}`, color: c.color,
+            alpha: p.subtype === "solid" ? CONTEXT_ALPHA : CONTEXT_ALPHA_FLAT }));
+        });
+      });
+      if (earlier.parts.length) shapes.parts.push(earlier);
+      if (frame) shapes.bb = { ...frame };
       return shapes;
     };
-    draw(box, tcv, view && sameView(view.box, data.shapes?.bb) ? view.camera : null);
-    currentBox = data.shapes?.bb || null;
+    const bb = frame || data.shapes?.bb || null;
+    draw(box, tcv, view && sameView(view.box, bb) ? view.camera : null);
+    currentBox = bb;
     done?.(names, null);
   } catch (e) {
     if (token !== sceneToken) return;

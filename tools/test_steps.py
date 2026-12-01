@@ -123,6 +123,10 @@ def test_export_packs_one_scene_per_step(traced, tmp_path):
     index = export_steps(traced.tree, traced.shapes, out)
     steps = [n["id"] for n in iter_nodes(traced.tree) if n["kind"] != "function"]
     assert index["steps"] == steps and index["skipped"] == 0 and len(steps) == 4
+    assert set(index["boxes"]) == {str(i) for i in steps}
+    assert index["boxes"][str(steps[-1])] == [-15, -10, -5, 15, 10, 5]     # the finished plate
+    placed = next(n for n in iter_nodes(traced.tree) if n["name"] == "place")
+    assert index["boxes"][str(placed["id"])] == [2, -3, -15, 8, 3, 15]       # where it was put
     with zipfile.ZipFile(out) as z:
         assert sorted(z.namelist()) == sorted([INDEX, *(f"{i}.json.gz" for i in steps)])
         assert json.loads(z.read(INDEX)) == index

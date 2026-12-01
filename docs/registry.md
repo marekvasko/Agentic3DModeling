@@ -158,17 +158,25 @@ Selecting a step in the build tree shows that step in the 3D view instead of the
 | `removed` | red, translucent | what was in the step's target before and is gone after (the hole of a cut, not the whole tool) |
 | `added` | green | what is new after the step (the boss of a fuse, the fillet in an inside corner, all of an extrusion) |
 | `before` | grey, translucent | where a placed / moved shape was, or the sketch an extrusion started from |
-| `result` | as the part | a new object (`Box(...)`), or a step with no target to compare with; its inputs are then drawn grey (`input_<id>`) |
+| `result` | blue | a new object (`Box(...)`), a placed shape, or a step with no target to compare with; its inputs are then drawn grey (`input_<id>`) |
+| *built before* | one colour each, translucent | the results of the earlier steps that are still there: made, and not yet used by a later step (the body so far while a tool is made, the tools waiting for a cut) |
+
+So every picture holds all the solids that exist at that step, and only what the step
+changes moves. The frame is the same for all steps of a part - the box around every state
+of the part itself; tools do not count, since a slab that trims the part would make the
+part tiny - so the camera stays exactly where it was left from step to step.
 
 A bar over the canvas names the step, says which of these it shows, walks to the
-previous / next step of the scene (the tree's header has the same two buttons) and leads
-back to the scene. A part's steps end at the step that made the part. The camera stays
-where it is from step to step as long as the next step is in about the same place and of
-about the same size; a small tool shape somewhere else is fitted to the window instead.
-A function row shows the result of the function (its `output` step) in one colour.
-The viewer's own object list can hide `removed` / `added` / `kept` one by one.
+previous / next step of the scene and leads back to the scene. Its arrows stay in one
+place whatever the text beside them, so they can be clicked through; with the focus on
+the bar, ← and → do the same, and so do the two buttons in the tree's header. A part's
+steps end at the step that made the part. A function row shows the result of the
+function (its `output` step) in one colour. The viewer's own object list can hide
+`removed` / `added` / `kept` and each earlier solid (group *built before*) one by one.
+At most 150 earlier solids are drawn with a step (the newest); the bar says when there
+were more.
 
-![Step view: a cut step of room_sensor's cover, the removed slot in red](registry-step-view.png)
+![Step view: a vent cutter placed on room_sensor's cover - the cutter in blue, where it was made in grey, the cover so far translucent](registry-step-view.png)
 
 **Where the solids come from.** `tools/steps.py` makes them from the step shapes of the
 trace: `removed` = target − result, `added` = result − target, `kept` = what both have
@@ -177,7 +185,11 @@ kind than its result (sketch → solid) is all `added`. `tools/build.py` packs o
 per step (gzip) into `exports/<model>/steps.zip`; the registry sends a single step from it,
 still compressed, at
 `/files/<model>/<ver>/steps/<step id>.json` and leaves the archive out of the download
-zip. A version without `steps.zip` simply has no step view.
+zip. `steps/index.json` lists the steps that have a scene and the bounding box of each
+step's result (for the frame). The earlier solids of a step are not stored with it: the
+page works out from the tree's `inputs` which results are still there and draws them
+from their own step scenes, which it keeps from step to step, so walking the steps
+fetches one new scene at a time. A version without `steps.zip` simply has no step view.
 
 **Why they are cached with the build and not made when a step is looked at** (#23 asked
 for live solids if they are fast enough). Measured on the development machine:
@@ -191,7 +203,7 @@ for live solids if they are fast enough). Measured on the development machine:
 | all steps: time, `steps.zip` | 0.1 s, 0.04 MB | 1.1 s, 0.4 MB | 71 s, 45 MB |
 | whole build of the version in a local registry (renders included) | 2 s | 15 s | 128 s, 71 s of it for the step scenes |
 | a cached step from the registry: request | 2 ms | 2 ms | 7 ms; 15 ms for the largest (4.6 MB) |
-| ... until it is on screen (headless Chromium) | | | 0.1–0.2 s; 0.3–0.7 s for whole door fronts |
+| ... until it is on screen, earlier solids included (headless Chromium) | | | 0.2–0.9 s when walking; a few seconds for the first step of a door front |
 
 Making one step's solids is real time for nearly every step (nine steps of the door, the
 booleans on whole door fronts, take 3.7–7.5 s). Getting at the shapes is not: they only

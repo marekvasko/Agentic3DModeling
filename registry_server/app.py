@@ -21,6 +21,7 @@ HTTP API (JSON); reads are public, writes need ``Authorization: Bearer $REGISTRY
     DELETE /api/models/<model>/versions/<sha>
     GET    /files/<model>/<ver>/<path>                a file; ``?download=1`` forces save
     GET    /files/<model>/<ver>/steps/<id>.json       3D scene of one build step
+    GET    /files/<model>/<ver>/steps/index.json      the steps that have one, their boxes
     GET    /files/<model>/<ver>.zip                   everything printable in one zip
 
 ``/files/...`` requests of a version that is not built yet wait for the build.
@@ -284,6 +285,25 @@ def create_app(data_dir: Path | None = None, token: str | None = None,
                 return z.read(f"{step}.json.gz")
         except (OSError, KeyError, zipfile.BadZipFile):
             return None
+
+    def read_index(archive: Path) -> bytes | None:
+        try:
+            with zipfile.ZipFile(archive) as z:
+                return z.read("index.json")
+        except (OSError, KeyError, zipfile.BadZipFile):
+            return None
+
+    @app.api_route("/files/{model}/{ver}/steps/index.json", methods=["GET", "HEAD"],
+                   tags=["files"], response_class=Response, responses=BUILD_ERRORS)
+    async def get_step_index(model: ModelName, ver: VersionRef) -> Response:
+        """Which steps of the build tree have a 3D scene, and the bounding box of each
+        step's result (`[xmin, ymin, zmin, xmax, ymax, zmax]`, mm)."""
+        rec = resolve(model, ver)
+        archive = await built_dir(rec) / "files" / STEP_SCENES
+        data = await asyncio.to_thread(read_index, archive)
+        if data is None:
+            raise HTTPException(404, "this version has no step scenes")
+        return Response(data, media_type="application/json", headers=FILE_HEADERS)
 
     @app.api_route("/files/{model}/{ver}/steps/{step}.json", methods=["GET", "HEAD"],
                    tags=["files"], response_class=Response, responses=BUILD_ERRORS)

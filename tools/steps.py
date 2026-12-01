@@ -16,7 +16,16 @@ shape every step made. From those, this module makes one viewer scene per step
 ``kept`` + ``added`` is the step's result. The scenes are computed once per build and
 packed into ``exports/<model>/steps.zip``: ``<step id>.json.gz`` each (gzip, stored in
 the archive as it is, so the registry can send a member without touching it) plus
-``index.json``. Nothing of it goes into the download zip.
+``index.json``::
+
+    {"format": 1, "steps": [1, 2, ...],          # the steps that have a scene
+     "boxes": {"1": [xmin, ymin, zmin, xmax, ymax, zmax], ...},   # of each step's result
+     "skipped": 0, "seconds": 1.3}
+
+A viewer shows a step together with the results of the earlier steps that are still
+there (no later step has used them); it draws those from their own scenes (``kept`` +
+``added`` / ``result``) and uses ``boxes`` to keep one frame for all steps of a part.
+Nothing of the archive goes into the download zip.
 
 Why packed at build time and not made when a step is looked at: the shapes of the steps
 only exist while ``build()`` runs. Measured (see docs/registry.md, *Step view*): making
@@ -129,6 +138,16 @@ def step_objects(node: dict, shapes: dict[int, Any]) -> dict[str, Any]:
     return {k: v for k, v in objs.items() if v is not None}
 
 
+def result_box(shape) -> list[float] | None:
+    """Bounding box of a step's result: [xmin, ymin, zmin, xmax, ymax, zmax] in mm."""
+    try:
+        bb = shape.bounding_box()
+        box = [bb.min.X, bb.min.Y, bb.min.Z, bb.max.X, bb.max.Y, bb.max.Z]
+    except Exception:  # noqa: BLE001 - an empty or broken intermediate shape
+        return None
+    return [round(v, 3) for v in box] if all(abs(v) < 1e9 for v in box) else None
+
+
 def step_scene(node: dict, shapes: dict[int, Any]) -> dict | None:
     """Viewer scene of one step, None when the step has nothing to draw."""
     from tools.viewer import scene
@@ -148,6 +167,7 @@ def export_steps(tree: dict, shapes: dict[int, Any], out: Path,
     """
     started = time.monotonic()
     done: list[int] = []
+    boxes: dict[str, list[float]] = {}
     skipped = 0
     tmp = out.with_name(out.name + ".tmp")
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
@@ -167,7 +187,9 @@ def export_steps(tree: dict, shapes: dict[int, Any], out: Path,
             text = json.dumps(data, separators=(",", ":")).encode()
             z.writestr(f"{node['id']}.json.gz", gzip.compress(text, 6, mtime=0))
             done.append(node["id"])
-        index = {"format": FORMAT, "steps": done, "skipped": skipped,
+            if (box := result_box(shapes[node["id"]])) is not None:
+                boxes[str(node["id"])] = box
+        index = {"format": FORMAT, "steps": done, "boxes": boxes, "skipped": skipped,
                  "seconds": round(time.monotonic() - started, 1)}
         z.writestr(INDEX, json.dumps(index, separators=(",", ":")))
     tmp.replace(out)

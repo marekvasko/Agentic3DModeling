@@ -91,7 +91,7 @@ class FakeBuilder:
         (d / "buildtree.json").write_text('{"format": 1}')
         with zipfile.ZipFile(d / "steps.zip", "w") as z:
             z.writestr("4.json.gz", gzip.compress(b'{"step": 4}'))
-            z.writestr("index.json", '{"format": 1, "steps": [4]}')
+            z.writestr("index.json", '{"format": 1, "steps": [4], "boxes": {}}')
         (r / f"{model}_iso.png").write_bytes(b"\x89PNG")
         return "exported"
 
@@ -212,7 +212,9 @@ def test_download_builds_and_serves_from_cache(client, up, builder, data):
     plain = client.get(f"/files/demo/{up.first}/steps/4.json", headers={"Accept-Encoding": "identity"})
     assert plain.content == b'{"step": 4}' and "content-encoding" not in plain.headers
     assert client.head(f"/files/demo/{up.first}/steps/4.json").status_code == 200
-    for missing in ("5", "index", "-1", "../4"):
+    index = client.get(f"/files/demo/{up.first}/steps/index.json")
+    assert index.json() == {"format": 1, "steps": [4], "boxes": {}}
+    for missing in ("5", "nope", "-1", "../4"):
         assert client.get(f"/files/demo/{up.first}/steps/{missing}.json").status_code in (404, 422)
     assert builder.calls == ["demo:demo v1"]        # one build served all of the above
     assert not list((data / "cache" / "tmp").iterdir())
