@@ -117,8 +117,8 @@ follows from that:
 - generators, comprehensions and lambdas belong to the function they are written in;
 - model code written in build123d's *builder mode* (`with BuildPart() as bp:`) gets its
   steps listed, but without the links between them (the builder passes shapes on
-  internally), so a part's scene shows little more than the final `bp.part`. The models
-  here use algebra mode (`a + b`, `Pos(...) * shape`);
+  internally), so a part's scene shows little more than the final `bp.part`. Models
+  here are written in algebra mode (`a + b`, `Pos(...) * shape`; AGENTS.md §2);
 - only `build()` is recorded, not `assembly()` or `sketches()`;
 - what build123d does inside a step is not shown, and neither are selections
   (`.edges()`, `.filter_by()`, ...);
