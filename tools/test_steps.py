@@ -6,8 +6,9 @@ import json
 import zipfile
 
 import pytest
-from build123d import Box, Circle, Cylinder, Pos, extrude, fillet
+from build123d import Box, Circle, Compound, Cylinder, Pos, Rectangle, extrude, fillet
 
+from tools import steps
 from tools.buildtree import trace_build
 from tools.steps import ARCHIVE, INDEX, STYLES, export_steps, iter_nodes, step_objects, step_scene
 
@@ -82,6 +83,49 @@ def test_nothing_to_draw(block):
     assert step_objects(node(2, inputs=[1], target=2), {2: block}) == {"result": block}
 
 
+def test_sketch_booleans_are_compared_by_area():
+    plate, hole = Rectangle(20, 10), Circle(2)
+    objs = step_objects(node(3, inputs=[1, 2], target=1), {1: plate, 2: hole, 3: plate - hole})
+    assert set(objs) == {"kept", "removed"}
+    assert objs["removed"].area == pytest.approx(3.141592653589793 * 4, rel=1e-6)
+
+
+def test_step_that_leaves_nothing_shows_all_of_its_target_as_removed(block):
+    gone = block - Box(W * 2, D * 2, H * 2)
+    assert step_objects(node(3, inputs=[1, 2], target=1), {1: block, 3: gone}) == {"removed": block}
+    assert step_objects(node(3, inputs=[]), {3: gone}) == {}          # nothing there to show
+
+
+@pytest.mark.parametrize("failing", [("cut",), ("intersect",), ("cut", "intersect")])
+def test_a_boolean_that_fails_is_not_shown_as_a_difference(block, monkeypatch, failing):
+    real = steps._boolean
+
+    def flaky(op, a, b, dim, floor):
+        if op in failing:
+            raise steps.BooleanFailed("OCCT said no")
+        return real(op, a, b, dim, floor)
+
+    monkeypatch.setattr(steps, "_boolean", flaky)
+    moved = Pos(W / 2, 0, 0) * Box(W, D, H)                # removes and adds: needs all three
+    objs = step_objects(node(2, "operation", inputs=[1], target=1), {1: block, 2: moved})
+    assert objs == {"result": moved, "before": block}
+
+
+def test_boolean_tells_failure_from_no_difference(block):
+    assert steps._boolean("cut", block, block, 3, 1e-4) is None        # nothing left: not a failure
+    with pytest.raises(steps.BooleanFailed):
+        steps._boolean("cut", block, object(), 3, 1e-4)
+
+
+def test_assembly_compound_is_one_named_object(block):
+    pair = Compound(children=[Box(4, 4, 4), Pos(10, 0, 0) * Box(4, 4, 4)])
+    alone = step_scene(node(1, "create", inputs=[]), {1: pair})
+    assert [p["name"] for p in alone["shapes"]["parts"]] == ["result"]
+    placed = Pos(0, 0, 9) * pair
+    both = step_scene(node(2, "transform", inputs=[1], target=1), {1: pair, 2: placed})
+    assert {p["name"]: p.get("parts") for p in both["shapes"]["parts"]} == {"result": None, "before": None}
+
+
 def test_scene_is_viewer_data_with_the_step_colours(block):
     tool = Cylinder(HOLE_R, H * 3)
     scene = step_scene(node(3, inputs=[1, 2], target=1), {1: block, 2: tool, 3: block - tool})
@@ -144,9 +188,15 @@ def test_export_stops_when_the_time_is_up(traced, tmp_path):
         assert z.namelist() == [INDEX]
 
 
-def test_one_bad_step_does_not_cost_the_others(traced, tmp_path, monkeypatch):
-    from tools import steps
+def test_failed_export_leaves_no_file_behind(traced, tmp_path, monkeypatch):
+    (tmp_path / ARCHIVE).write_text("the archive of an earlier build")
+    monkeypatch.setattr(steps, "result_box", lambda shape: 1 / 0)       # outside the per-step guard
+    with pytest.raises(ZeroDivisionError):
+        export_steps(traced.tree, traced.shapes, tmp_path / ARCHIVE)
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith(ARCHIVE)] == [ARCHIVE]
 
+
+def test_one_bad_step_does_not_cost_the_others(traced, tmp_path, monkeypatch):
     real = steps.step_scene
     first = next(n["id"] for n in iter_nodes(traced.tree) if n["kind"] != "function")
 

@@ -161,15 +161,20 @@ Selecting a step in the build tree shows that step in the 3D view instead of the
 | `result` | blue | a new object (`Box(...)`), a placed shape, or a step with no target to compare with; its inputs are then drawn grey (`input_<id>`) |
 | *built before* | one colour each, translucent | the results of the earlier steps that are still there: made, and not yet used by a later step (the body so far while a tool is made, the tools waiting for a cut) |
 
-So every picture holds all the solids that exist at that step, and only what the step
-changes moves. The frame is the same for all steps of a part - the box around every state
+A result that several steps use (a body one step measures and a later one cuts) stays
+until the last of them. So every picture holds all the solids that exist at that step,
+and only what the step changes moves. The frame is the same for all steps of a part - the box around every state
 of the part itself; tools do not count, since a slab that trims the part would make the
 part tiny - so the camera stays exactly where it was left from step to step.
 
 A bar over the canvas names the step, says which of these it shows, walks to the
 previous / next step of the scene and leads back to the scene. Its arrows stay in one
-place whatever the text beside them, so they can be clicked through; with the focus on
-the bar, ← and → do the same, and so do the two buttons in the tree's header. A part's
+place whatever the text beside them (text that does not fit goes to a line above them),
+so they can be clicked through; with the focus on the bar, ← and → do the same, and so
+do the two buttons in the tree's header. The camera, the clip planes, the viewer's tool
+tab and display toggles, and the objects hidden in its list carry over from step to
+step. On a narrow window, where the tree lies over the canvas, selecting a step closes
+the tree. A part's
 steps end at the step that made the part. A function row shows the result of the
 function (its `output` step) in one colour. The viewer's own object list can hide
 `removed` / `added` / `kept` and each earlier solid (group *built before*) one by one.
@@ -181,12 +186,15 @@ were more.
 **Where the solids come from.** `tools/steps.py` makes them from the step shapes of the
 trace: `removed` = target − result, `added` = result − target, `kept` = what both have
 (only computed when a step both removes and adds). A step whose target is of another
-kind than its result (sketch → solid) is all `added`. `tools/build.py` packs one scene
+kind than its result (sketch → solid) is all `added`; a step that leaves nothing is its
+target as `removed`. When OCCT cannot work out a difference the step is drawn as its
+`result` with the target as `before`, not as a guess. `tools/build.py` packs one scene
 per step (gzip) into `exports/<model>/steps.zip`; the registry sends a single step from it,
 still compressed, at
 `/files/<model>/<ver>/steps/<step id>.json` and leaves the archive out of the download
 zip. `steps/index.json` lists the steps that have a scene and the bounding box of each
-step's result (for the frame). The earlier solids of a step are not stored with it: the
+step's result (for the frame). Both answers carry an `ETag`, so a browser that has a
+scene asks and gets a 304 instead of the scene again. The earlier solids of a step are not stored with it: the
 page works out from the tree's `inputs` which results are still there and draws them
 from their own step scenes, which it keeps from step to step, so walking the steps
 fetches one new scene at a time. A version without `steps.zip` simply has no step view.
@@ -212,11 +220,20 @@ run the traced build (44 s for the door before the first step shows) and keeps
 its shapes (6.7 GB) for as long as someone might click. So the solids are made once, in
 the build that is cached anyway, and a step is then a file read: a few milliseconds.
 
-Limits: a build stops making step scenes after 15 minutes (`tools.steps.BUDGET_S`); the
-steps left over, steps whose shape a later step changed in place (`shape.move(...)`) and
-steps OCCT cannot compare have no 3D view, and the bar says so. `assembly()` is not
-traced, so the `assembly` scene steps through the parts as they lie on the bed, not as
-assembled. Clicking a face to find the step that made it is not implemented.
+Limits:
+
+- a build stops making step scenes after 15 minutes (`tools.steps.BUDGET_S`); the steps
+  left over and steps whose shape a later step changed in place (`shape.move(...)`) have
+  no 3D view, and the bar says so;
+- a shape changed through an attribute after it was used (`a.position = ...`) is drawn
+  where it ended up, also in the earlier steps that used it;
+- a function row shows the function's result in one colour; it does not compare the
+  result with what went into the function (#23 asks for that);
+- `assembly()` is not traced, so the `assembly` scene steps through the parts as they lie
+  on the bed, not as assembled;
+- clicking a face to find the step that made it is not implemented;
+- the page logic (which solids are still there, the frame, the scene cache) has no
+  automated tests: the repository has no JavaScript test setup.
 
 ## Importing the history
 

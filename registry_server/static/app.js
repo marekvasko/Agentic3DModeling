@@ -218,8 +218,8 @@ async function showModel(token, model, ver) {
   // arrows come first and the bar is anchored on that side, so they stay under the
   // pointer while the text beside them changes.
   const sb = {
-    prev: h("button", { class: "sb-btn", title: "Previous step (←)", "aria-label": "Previous step", onclick: () => tree.stepBy(-1) }, icon("prev")),
-    next: h("button", { class: "sb-btn", title: "Next step (→)", "aria-label": "Next step", onclick: () => tree.stepBy(1) }, icon("next")),
+    prev: h("button", { class: "sb-btn", title: "Previous step (←)", "aria-label": "Previous step", onclick: () => tree.stepBy(-1, false) }, icon("prev")),
+    next: h("button", { class: "sb-btn", title: "Next step (→)", "aria-label": "Next step", onclick: () => tree.stepBy(1, false) }, icon("next")),
     name: h("span", { class: "sb-name" }), count: h("span", { class: "sb-count" }),
     legend: h("span", { class: "sb-legend" }), status: h("span", { class: "sb-status", role: "status" }),
     scene: h("span", {}),
@@ -229,13 +229,14 @@ async function showModel(token, model, ver) {
         const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
         if (!by || e.ctrlKey || e.metaKey || e.altKey) return;
         e.preventDefault();
-        tree.stepBy(by);
+        tree.stepBy(by, false);
       } },
     sb.prev, sb.next, sb.name, sb.count, sb.legend, sb.status,
-    h("button", { class: "sb-btn sb-back", title: "Leave the step view", onclick: () => tree.deselect() }, icon("close"), sb.scene));
+    sb.back = h("button", { class: "sb-btn sb-back", title: "Leave the step view", onclick: () => tree.deselect() }, icon("close"), sb.scene));
   let stepIndex = null, stepToken = 0;
   const frames = new WeakMap();      // steps of a scene -> the box that holds all their results
-  const loadIndex = () => (stepIndex ||= api(fileUrl(v, "steps/index.json")).catch(() => ({})));
+  // A failed load is tried again with the next step; that step is drawn without frame and context.
+  const loadIndex = () => (stepIndex ||= api(fileUrl(v, "steps/index.json")).catch(() => { stepIndex = null; return {}; }));
   const showStep = async (n, at) => {
     const token = ++stepToken;
     viewerBox.classList.remove("stale");
@@ -246,8 +247,11 @@ async function showModel(token, model, ver) {
     }
     const fn = n.kind === "function", id = fn ? n.output : n.id;
     stepBar.hidden = false;
-    sb.prev.disabled = at.index === 0;
-    sb.next.disabled = at.index === at.total - 1;
+    // aria-disabled, not disabled: a disabled button would drop the keyboard focus at the ends
+    sb.prev.setAttribute("aria-disabled", String(at.index === 0));
+    sb.next.setAttribute("aria-disabled", String(at.index === at.total - 1));
+    sb.back.setAttribute("aria-label", `Leave the step view, back to ${scene}`);
+    closeCover();                  // on a narrow window the tree lies over the canvas
     sb.name.textContent = fn ? `result of ${n.name}()` : `#${n.id} ${n.name}`;
     sb.count.textContent = at.index >= 0 ? `${at.index + 1} / ${at.total}` : "";
     sb.scene.textContent = scene;
@@ -255,7 +259,7 @@ async function showModel(token, model, ver) {
     const fail = (text) => { sb.status.textContent = text; sb.legend.replaceChildren(); viewerBox.classList.add("stale"); };
     if (!Number.isInteger(id)) return fail("this function returned no shape a step made");
     const index = await loadIndex();
-    if (token !== stepToken) return;
+    if (token !== stepToken || !viewerBox.isConnected) return;     // another step, scene or page by now
     const boxes = index.boxes || {}, drawn = new Set(index.steps || []);
     // The frame holds every state of the part itself. Tools can be far larger (a slab
     // that trims the part) and would make the part small, so they do not count.
@@ -297,6 +301,7 @@ async function showModel(token, model, ver) {
     history.replaceState(null, "", `#${name}`);
     setDrawer(false);
     if (tree) tree.deselect(true);        // the step view belongs to the scene that is left
+    stepToken++;                          // ... and so does a step that is still loading
     stepBar.hidden = true;
     viewerBox.classList.remove("stale");
     if (tree && !treeBox.hidden) tree.show(name);
@@ -458,6 +463,7 @@ function buildTree(box, v, gh, close, unsupported, onStep) {
   let data = null, loading = null, keep = null, shown = null, selected = null, current = null;
   let order = [];                // ids of the steps of the scene shown, in build order
   let bodies = [];               // ... of those, the states of the part(s) themselves (not the tools)
+  const lastUse = new Map();     // step id -> the last step of the scene that was given its result
   const byId = new Map(), parentOf = new Map(), rows = new Map();
   const scope = h("span", { class: "bt-scope" });
   const note = h("p", { class: "bt-note", role: "status" });
@@ -489,13 +495,13 @@ function buildTree(box, v, gh, close, unsupported, onStep) {
     if (focus) head?.focus({ preventScroll: true });
   };
   // Make a node's row exist (open the functions it is in), scroll to it and flash it.
-  const reveal = (id) => {
+  const reveal = (id, focus = true) => {
     const path = [];
     for (let p = parentOf.get(id); p; p = parentOf.get(p.id)) path.unshift(p.id);
     for (const p of path) setOpen(p, true);
     const r = rows.get(id);
     if (!r) return;
-    setCurrent(id, true);
+    setCurrent(id, focus);
     r.head.scrollIntoView({ block: "center", behavior: "smooth" });
     r.head.classList.remove("flash");
     void r.head.offsetWidth;            // restart the animation
@@ -571,27 +577,28 @@ function buildTree(box, v, gh, close, unsupported, onStep) {
 
   // The results that are still there when a step (or a function's last step) is made:
   // those of the earlier steps of the scene that no step up to it has used.
+  // A result that several steps use (a body measured by one step and cut by a later one)
+  // stays until the last of them; what the step itself works on is in its own scene.
   const before = (id) => {
     const n = byId.get(id), at = n.kind === "function" ? n.output : id;
     if (!Number.isInteger(at) || !order.includes(at)) return [];
-    const live = new Set();
+    const own = new Set(byId.get(at).inputs || []), live = [];
     for (const s of order) {
-      if (s > at) break;
-      for (const i of byId.get(s).inputs || []) live.delete(i);
-      live.add(s);
+      if (s >= at) break;
+      if (!own.has(s) && !(lastUse.get(s) <= at)) live.push(s);
     }
-    live.delete(at);
-    return [...live].map((i) => ({ id: i, name: String(byId.get(i).name ?? "") }));
+    return live.map((i) => ({ id: i, name: String(byId.get(i).name ?? "") }));
   };
   // Walk the steps in build order; from a function (or nothing) to the nearest step.
-  const stepBy = (by) => {
+  // focus: move the keyboard focus to the step's row (not when the step bar asked).
+  const stepBy = (by, focus = true) => {
     if (!data || !order.length) return;
     let i = selected == null ? (by > 0 ? 0 : order.length - 1) : order.indexOf(selected);
     if (selected != null) {
       i = i >= 0 ? i + by : by > 0 ? order.findIndex((id) => id > selected) : order.findLastIndex((id) => id < selected);
     }
     if (i < 0 || i >= order.length) return;
-    reveal(order[i]);
+    reveal(order[i], focus);
     select(order[i]);
   };
   const expandAll = (open) => {
@@ -610,6 +617,8 @@ function buildTree(box, v, gh, close, unsupported, onStep) {
     let steps = 0;
     for (const [id, n] of byId) if (n.kind !== "function" && (!keep || keep.has(id))) steps++;
     order = [...byId.keys()].filter((id) => byId.get(id).kind !== "function" && (!keep || keep.has(id))).sort((a, b) => a - b);
+    lastUse.clear();
+    for (const s of order) for (const i of byId.get(s).inputs || []) lastUse.set(i, s);
     // A part's own states: from its last step back along what each step worked on.
     bodies = [];
     for (const part of keep ? [data.parts[name]] : Object.values(data.parts)) {
@@ -690,6 +699,7 @@ let viewer = null, display = null, sceneToken = 0, currentShapes = null, resizeT
 let currentBox = null;         // bounding box of what the viewer shows
 const sceneCache = new Map();  // url -> {data, size}: the step scenes used last, oldest first
 let sceneCacheSize = 0;
+const sceneLoading = new Map(); // url -> the request that is on its way
 const SCENE_CACHE_CHARS = 120e6;
 const PLAIN = ["kept", "added", "result"];   // the objects of a step scene that are its result
 const PLAIN_COLOR = "#b0b8c8";
@@ -701,25 +711,31 @@ function disposeViewer() {
 }
 
 // Scene data of a URL; remember: keep it for the next steps (they share most of it).
-async function getScene(url, remember) {
+function getScene(url, remember) {
   const hit = sceneCache.get(url);
   if (hit) {
     sceneCache.delete(url);
     sceneCache.set(url, hit);
-    return hit.data;
+    return Promise.resolve(hit.data);
   }
   if (!remember) return api(url);
-  const r = await fetch(url);
-  if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status });
-  const text = await r.text(), data = JSON.parse(text);
-  sceneCache.set(url, { data, size: text.length });
-  sceneCacheSize += text.length;
-  for (const [old, entry] of sceneCache) {
-    if (sceneCacheSize <= SCENE_CACHE_CHARS || old === url) break;
-    sceneCache.delete(old);
-    sceneCacheSize -= entry.size;
-  }
-  return data;
+  if (sceneLoading.has(url)) return sceneLoading.get(url);      // asked for already: one request
+  const load = (async () => {
+    const r = await fetch(url);
+    if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status });
+    const text = await r.text(), data = JSON.parse(text);
+    sceneCacheSize += text.length - (sceneCache.get(url)?.size || 0);
+    sceneCache.delete(url);
+    sceneCache.set(url, { data, size: text.length });
+    for (const [old, entry] of sceneCache) {
+      if (sceneCacheSize <= SCENE_CACHE_CHARS || old === url) break;
+      sceneCache.delete(old);
+      sceneCacheSize -= entry.size;
+    }
+    return data;
+  })().finally(() => sceneLoading.delete(url));
+  sceneLoading.set(url, load);
+  return load;
 }
 
 // The box around boxes given as [xmin, ymin, zmin, xmax, ymax, zmax]; null for none.
@@ -760,7 +776,7 @@ async function renderScene(box, url, { keep = false, plain = false, context = []
     const [tcv, data, ...around] = await Promise.all([import(VIEWER_JS), getScene(url, keep),
       ...context.map((c) => getScene(c.url, true).catch(() => null))]);     // a step can do without one of them
     if (token !== sceneToken) return;
-    const view = keep && viewer ? { camera: viewer.getCameraLocationSettings(), box: currentBox } : null;
+    const view = keep && viewer ? { camera: viewer.getCameraLocationSettings(), box: currentBox, ...viewerState() } : null;
     const names = [];
     const result = (shapes) => (Array.isArray(shapes.parts) ? shapes.parts.filter((p) => PLAIN.includes(p.name)) : []);
     currentShapes = () => {
@@ -787,7 +803,7 @@ async function renderScene(box, url, { keep = false, plain = false, context = []
       return shapes;
     };
     const bb = frame || data.shapes?.bb || null;
-    draw(box, tcv, view && sameView(view.box, bb) ? view.camera : null);
+    draw(box, tcv, view && sameView(view.box, bb) ? view : null);
     currentBox = bb;
     done?.(names, null);
   } catch (e) {
@@ -824,7 +840,28 @@ function trim(box, size) {
   }
 }
 
-function draw(box, tcv, camera = null) {
+// What the user set in the viewer and a step must not undo: the tool tab, the clip
+// planes, the display toggles, and which objects are hidden.
+const VIEWER_STATE = ["axes", "axes0", "grid", "ortho", "transparent", "blackEdges", "clipIntersection",
+  "clipPlaneHelpers", "clipObjectColors", "clipNormal0", "clipNormal1", "clipNormal2",
+  "clipSlider0", "clipSlider1", "clipSlider2"];
+function viewerState() {
+  try {
+    const settings = {};
+    for (const key of VIEWER_STATE) {
+      const value = viewer.state.get(key);
+      if (value !== undefined) settings[key] = value;
+    }
+    return { settings, tab: viewer.state.get("activeTab"), shown: viewer.getStates() };
+  } catch (e) {
+    console.warn(e);
+    return {};
+  }
+}
+
+// view: {camera, settings, tab, shown} of the viewer this one replaces (see renderScene).
+function draw(box, tcv, view = null) {
+  const camera = view?.camera;
   const make = currentShapes;
   disposeViewer();
   currentShapes = make;
@@ -834,6 +871,7 @@ function draw(box, tcv, camera = null) {
   const options = {
     ...viewerSize(box), theme: dark.matches ? "dark" : "light", glass: true, tools: true,
     pinning: false, up: "Z", axes: false, grid: [false, false, false], ortho: true, collapse: 1,
+    ...view?.settings,
   };
   display = new tcv.Display(mount, options);
   viewer = new tcv.Viewer(display, options, () => {});
@@ -844,6 +882,16 @@ function draw(box, tcv, camera = null) {
   if (camera) {
     try {
       viewer.setCameraLocationSettings(camera.position, camera.quaternion, camera.target, camera.zoom);
+    } catch (e) { console.warn(e); }
+  }
+  if (view?.shown) {
+    try {          // objects the new picture has too keep being hidden / shown
+      const now = viewer.getStates(), again = {};
+      for (const [path, state] of Object.entries(view.shown)) {
+        if (path in now && String(now[path]) !== String(state)) again[path] = state;
+      }
+      if (Object.keys(again).length) viewer.setStates(again);
+      if (view.tab && view.tab !== "tree") viewer.setActiveTab?.(view.tab);
     } catch (e) { console.warn(e); }
   }
   const fit = () => {

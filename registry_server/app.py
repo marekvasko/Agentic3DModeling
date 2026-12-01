@@ -39,6 +39,7 @@ import re
 import shutil
 import threading
 import zipfile
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated
@@ -279,31 +280,48 @@ def create_app(data_dir: Path | None = None, token: str | None = None,
                             media_type="application/zip", headers=FILE_HEADERS,
                             filename=f"{model}-{rec.commit[:10]}.zip")
 
-    def read_step(archive: Path, step: int) -> bytes | None:
+    def read_member(archive: Path, name: str, etag: str | None) -> tuple[bytes | None, str]:
+        """(a member of the step archive, its ETag); no bytes when the client has it
+        already. Raises LookupError when there is no such member to send."""
         try:
             with zipfile.ZipFile(archive) as z:
-                return z.read(f"{step}.json.gz")
-        except (OSError, KeyError, zipfile.BadZipFile):
-            return None
+                info = z.getinfo(name)
+                tag = f'"{info.CRC:08x}-{info.file_size:x}"'
+                return (None if etag_matches(etag, tag) else z.read(info)), tag
+        except (OSError, KeyError, zipfile.BadZipFile, zlib.error) as e:
+            raise LookupError(name) from e
 
-    def read_index(archive: Path) -> bytes | None:
-        try:
-            with zipfile.ZipFile(archive) as z:
-                return z.read("index.json")
-        except (OSError, KeyError, zipfile.BadZipFile):
-            return None
+    def etag_matches(header: str | None, tag: str) -> bool:
+        given = [t.strip().removeprefix("W/") for t in (header or "").split(",")]
+        return tag in given or "*" in given
+
+    def accepts_gzip(header: str) -> bool:
+        for part in header.lower().split(","):
+            coding, _, params = part.strip().partition(";")
+            if coding.strip() in ("gzip", "*"):
+                q = params.replace(" ", "").removeprefix("q=")
+                try:
+                    return float(q) > 0 if q else True
+                except ValueError:
+                    return True
+        return False
 
     @app.api_route("/files/{model}/{ver}/steps/index.json", methods=["GET", "HEAD"],
                    tags=["files"], response_class=Response, responses=BUILD_ERRORS)
-    async def get_step_index(model: ModelName, ver: VersionRef) -> Response:
+    async def get_step_index(request: Request, model: ModelName, ver: VersionRef) -> Response:
         """Which steps of the build tree have a 3D scene, and the bounding box of each
         step's result (`[xmin, ymin, zmin, xmax, ymax, zmax]`, mm)."""
         rec = resolve(model, ver)
         archive = await built_dir(rec) / "files" / STEP_SCENES
-        data = await asyncio.to_thread(read_index, archive)
+        try:
+            data, tag = await asyncio.to_thread(
+                read_member, archive, "index.json", request.headers.get("if-none-match"))
+        except LookupError as e:
+            raise HTTPException(404, "this version has no step scenes") from e
+        headers = {**FILE_HEADERS, "ETag": tag}
         if data is None:
-            raise HTTPException(404, "this version has no step scenes")
-        return Response(data, media_type="application/json", headers=FILE_HEADERS)
+            return Response(status_code=304, headers=headers)
+        return Response(data, media_type="application/json", headers=headers)
 
     @app.api_route("/files/{model}/{ver}/steps/{step}.json", methods=["GET", "HEAD"],
                    tags=["files"], response_class=Response, responses=BUILD_ERRORS)
@@ -315,16 +333,22 @@ def create_app(data_dir: Path | None = None, token: str | None = None,
         """
         rec = resolve(model, ver)
         archive = await built_dir(rec) / "files" / STEP_SCENES
-        data = await asyncio.to_thread(read_step, archive, step)
+        try:
+            data, tag = await asyncio.to_thread(
+                read_member, archive, f"{step}.json.gz", request.headers.get("if-none-match"))
+        except LookupError as e:
+            raise HTTPException(404, "no scene for this step") from e
+        # A build's scenes do not change, so a client that has one asks and gets a 304.
+        headers = {**FILE_HEADERS, "ETag": tag}
         if data is None:
-            raise HTTPException(404, "no scene for this step")
-        headers = {**FILE_HEADERS, "Vary": "Accept-Encoding"}
-        if "gzip" in request.headers.get("accept-encoding", ""):
-            headers["Content-Encoding"] = "gzip"        # sent as it is stored
+            return Response(status_code=304, headers={**headers, "Vary": "Accept-Encoding"})
+        if accepts_gzip(request.headers.get("accept-encoding", "")):
+            # sent as it is stored (the gzip middleware leaves an encoded response alone)
+            headers |= {"Content-Encoding": "gzip", "Vary": "Accept-Encoding"}
         else:
             try:
                 data = await asyncio.to_thread(gzip.decompress, data)
-            except (OSError, EOFError) as e:
+            except (OSError, EOFError, zlib.error) as e:
                 raise HTTPException(404, "no scene for this step") from e
         return Response(data, media_type="application/json", headers=headers)
 

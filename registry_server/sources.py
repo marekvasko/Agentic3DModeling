@@ -48,7 +48,7 @@ MANIFEST = TypeAdapter(dict[str, PartInfo | SketchInfo])
 SKETCH_PREFIX = "sketch:"   # manifest.json keys of 2D sketches (tools/build.py)
 # data of the web viewer, not deliverables
 NOT_IN_BUNDLE = ("viewer/", "buildtree.json", "steps.zip")
-STEP_SCENES = "steps.zip"   # one viewer scene per build step, <step id>.json (tools/steps.py)
+STEP_SCENES = "steps.zip"   # one viewer scene per build step, <id>.json.gz (tools/steps.py)
 LOG_TAIL = 6000             # characters of build output kept
 # What of a commit a build depends on; commits that agree on it share one cache entry
 # (a PR head and its squash merge, a release tag, a docs commit). The other input is the
