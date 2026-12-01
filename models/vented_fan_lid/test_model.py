@@ -76,32 +76,9 @@ def test_template_openings(template):
         assert (bb.center().X, bb.center().Y) == pytest.approx((x, 0), abs=1e-6)
 
 
-def baked(sketch):
-    """The same region with every circular hole rebuilt as location-free geometry.
-
-    Workaround for tools.sketch._offset_wire: a one-edge circle wire that carries a
-    location (every `Pos(...) * Circle(...)` hole) is offset about twice its centre, so
-    `assert_min_feature_width` would look at holes in the wrong place. Circles made
-    directly at their centre are offset correctly.
-    """
-    from build123d import Edge, Face, Plane, Sketch, Wire
-
-    face = sketch.faces()[0]
-    holes = []
-    for w in face.inner_wires():
-        es = w.edges()
-        if len(es) == 1 and es[0].geom_type.name == "CIRCLE":
-            c = es[0].arc_center
-            w = Wire([Edge.make_circle(es[0].radius, Plane(origin=(c.X, c.Y, 0)))])
-        holes.append(Face(w))
-    return Sketch() + Face(face.outer_wire()) - holes
-
-
 def test_template_min_feature(template):
     # R16: no web between openings / to the edge thinner than a 3-perimeter wall
-    same = baked(template)
-    assert same.area == pytest.approx(template.area, rel=1e-9)
-    assert_min_feature_width(same, 1.2)
+    assert_min_feature_width(template, 1.2)
     # short necks are below the check's extent threshold, so the narrowest one (fan
     # hole <-> fan opening) is checked by hand: hypot(16, 16) - 18.5 - 1.7 = 2.43 mm
     neck = (math.hypot(P.fan_hole_pitch, P.fan_hole_pitch) - P.fan_opening_d - P.fan_hole_d) / 2
@@ -112,7 +89,7 @@ def test_min_feature_check_sees_thin_webs():
     # the check is live: slots at 3 mm pitch leave 0.6 mm webs
     thin = M.drill_template(M.Params(vent_pitch=3.0))
     with pytest.raises(AssertionError):
-        assert_min_feature_width(baked(thin), 1.2)
+        assert_min_feature_width(thin, 1.2)
 
 
 def test_vent_count():
