@@ -48,7 +48,7 @@ removed and added, in 3D); it needs nothing from a model beyond this style.
 
 ```
 models/<model_name>/          # snake_case, one directory per model (= one issue)
-    model.py                  # Params dataclass + build() (+ optional assembly())
+    model.py                  # Params dataclass + build() (+ optional assembly()); style: §3a
     test_model.py             # requirement-traced tests
     REQUIREMENTS.md           # requirements table, assumptions, open questions
     references/               # user-provided photos, DXF/SVG drawings, notes (optional)
@@ -74,6 +74,68 @@ exports/  renders/            # generated, git-ignored; the registry builds them
   A model may be *sketch-only*: `build()` returns `{}` and everything is in `sketches()`.
 - Coordinate convention for assemblies: X = width, Y = depth (+Y away from viewer),
   Z = up. Units: millimetres.
+
+## 3a. Modeling idioms (how geometry is written)
+
+These rules are about *how* a shape is constructed, not what it looks like: two models
+with the same solid can differ in all of them. `models/example_bracket` shows them.
+Deviate only with a comment at the spot saying why.
+
+**1. A repeated feature = one shape × one set of locations × one boolean.** Build the
+feature once at the origin, place it with a location pattern, combine it in a single
+operation. No `for` loop with a boolean per instance, no hand-written centring
+(`(i - (n - 1) / 2) * pitch`) or `cos`/`sin` placement.
+
+```python
+slot = Box(p.vent_w, p.wall + 2 * p.cut_overshoot, p.vent_h)        # at the origin
+part -= Pos(cx, cy, cz) * GridLocations(p.vent_pitch, 0, p.vent_count, 1) * slot
+```
+
+| Case | Use |
+|---|---|
+| row / grid at constant pitch | `GridLocations(x_pitch, y_pitch, nx, ny)` — centred on its origin |
+| around a centre | `PolarLocations(radius, count, start_angle)` — turns each instance; `rotate=False` keeps its orientation |
+| honeycomb | `HexLocations(apothem, nx, ny)` |
+| irregular positions (computed, or shared with tests) | `Locations(*points) * shape` |
+| left/right or top/bottom twins | `shape + mirror(shape, Plane.YZ)`, or a 2 × 1 / 2 × 2 `GridLocations` |
+
+- Move or turn a whole pattern by multiplying from the left:
+  `Pos(...) * Rot(...) * GridLocations(...) * shape`.
+- A function that returns positions for the tests (`pins()`, `vent_xs()`) is fine, and
+  so is computing a *count* (`n = int(span // pitch) + 1`). The geometry then uses
+  `Locations(*points)` / `GridLocations(pitch, 0, n, 1)`, not a loop over the points.
+- Use the same pattern object for the 3D feature and for its 2D sketch (drill template,
+  layout), so the two cannot drift apart.
+- A loop is right only when the instances differ in **shape**, not just in position.
+  Then collect the shapes in a list and combine them once (rule 2).
+
+**2. One boolean for many operands.** `part - [a, b, c]`, `part + shapes`,
+`Sketch() + shapes`, `part.cut(*cutters)`. Do not fold a list one element at a time
+(`out = out + s` in a loop): it is several times slower and gives the same result.
+A pattern times a shape is already such a list.
+
+**3. Build at the origin, then place.** Size a primitive by its dimensions, choose its
+reference point with `align=`, position it with `Pos` / `Rot` / a pattern. Helpers that
+take absolute corner coordinates (`_box(x0, x1, y0, y1, z0, z1)`) are acceptable for a
+one-off feature bounded by layout coordinates, never for a repeated one.
+
+**4. Chamfers and fillets are operations on edges.** `chamfer(edges, length)` /
+`fillet(edges, radius)` with the edges picked by selectors
+(`part.edges().filter_by(Axis.X).group_by(Axis.Z)[-1]`, `sort_by`). Do not cut a chamfer
+with a rotated box. If OCCT cannot fillet a particular edge set, say so in a comment at
+the fallback.
+
+**5. Draft and flare with `extrude(sketch, h, taper=angle)`**, not a `loft` between two
+hand-sized copies of the same outline.
+
+**6. Cutter overshoot is a parameter.** A cutter that must stick out of the face it cuts
+uses one `Params` field (`cut_overshoot`), not bare `0.01` / `0.1` / `+ 1` literals.
+
+**7. Use the ready-made objects when the feature is one of them**: `CounterBoreHole` /
+`CounterSinkHole` for screw heads, `SlotOverall` / `SlotCenterToCenter` for rounded
+slots, `RectangleRounded`, `RegularPolygon`; true arcs (`RadiusArc`, `CenterArc` →
+`make_face`) instead of arcs sampled into polygon points, unless the construction needs
+the segments (comment why).
 
 ## 4. Workflow — from user references to merged model
 
@@ -107,7 +169,8 @@ The user supplies references: descriptions, dimensions, wish-lists, photos, sket
 8. **Review.** A *separate* review pass is required before merge — a second agent /
    fresh session given only the diff + REQUIREMENTS.md (or `/code-review`), or the user.
    Self-approval is not a review. Reviewer checks: requirement traceability,
-   printability (§6), render plausibility, parameter hygiene.
+   printability (§6), render plausibility, parameter hygiene, modeling idioms (§3a:
+   read `model.py` for loops with a boolean per instance and hand-computed placement).
 9. **Merge.** Only when CI is green, open questions are answered or explicitly
    accepted as assumptions by the user, and review comments are resolved.
 10. **Updates.** If the PR is still open → push more commits to it. If merged → new
@@ -241,6 +304,8 @@ Exports are slicer-agnostic. Integration options, in increasing automation:
 - Don't commit generated STL/STEP/G-code.
 - Don't hard-code dimensions outside `Params`.
 - Don't write models in builder mode (`with BuildPart()`); use algebra mode (§2).
+- Don't place repeated features with a loop of booleans or hand-computed positions; use
+  a location pattern and one boolean (§3a).
 - Don't import external packages in `model.py` (build123d + stdlib + repo helpers only)
   and don't add dependencies for a model.
 - Don't merge without a looked-at render and green CI.
