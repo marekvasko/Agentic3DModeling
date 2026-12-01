@@ -41,7 +41,8 @@ expressions (`Box(...)`, `Pos(...) * shape`, `a + b`, `a - b`, `extrude(sketch, 
 (`with BuildPart() as bp:` / `BuildSketch` / `BuildLine`). The registry's build tree
 (`docs/registry.md`) is captured from the calls `build()` makes; in builder mode shapes
 are passed on inside the builder, so the steps of a part cannot be linked and its tree
-is nearly empty.
+is nearly empty. The same capture gives the registry's step view (what each step
+removed and added, in 3D); it needs nothing from a model beyond this style.
 
 ## 3. Repository layout
 

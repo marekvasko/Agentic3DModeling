@@ -152,6 +152,14 @@ class _Node:
         self.placement: dict | None = None
 
 
+def _empty(shape) -> bool:
+    """Does a build123d object hold no geometry? (``.wrapped`` of an empty one asserts.)"""
+    try:
+        return shape.wrapped is None
+    except Exception:  # noqa: BLE001 - AssertionError today; whatever a later build123d raises
+        return True
+
+
 def _num(v: float) -> str:
     s = f"{v:.3f}".rstrip("0").rstrip(".")
     return "0" if s in ("-0", "") else s
@@ -304,8 +312,8 @@ class Tracer:
         made, node.obj = (node.obj if node.obj is not None else ret), None
         if not isinstance(made, self._Shape) or isinstance(made, self._Vertex):
             return
-        if node.kind == "create" and getattr(made, "wrapped", None) is None:
-            return                       # the constructor raised: there is no shape
+        if node.kind == "create" and _empty(made):
+            return                       # the constructor raised, or made nothing (``Part()``)
         if node.kind != "create" and id(made) in self._producer and not node.inputs:
             return                       # a getter handing out a shape made earlier
         node.obj = made

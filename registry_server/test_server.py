@@ -1,6 +1,7 @@
 """Registry server: sync from git, versions, on-demand builds, cache, access control."""
 from __future__ import annotations
 
+import gzip
 import io
 import json
 import os
@@ -88,6 +89,12 @@ class FakeBuilder:
         (d / "viewer/bracket.json").write_text("{}")
         (d / "viewer/assembly.json").write_text("{}")
         (d / "buildtree.json").write_text('{"format": 1}')
+        if "nosteps" in text:
+            return "exported"
+        with zipfile.ZipFile(d / "steps.zip", "w") as z:
+            z.writestr("4.json.gz", gzip.compress(b'{"step": 4}'))
+            z.writestr("6.json.gz", b"not gzip at all")
+            z.writestr("index.json", '{"format": 1, "steps": [4], "boxes": {}}')
         (r / f"{model}_iso.png").write_bytes(b"\x89PNG")
         return "exported"
 
@@ -199,6 +206,32 @@ def test_download_builds_and_serves_from_cache(client, up, builder, data):
     assert not any(n.startswith("demo/viewer/") for n in names)  # viewer data is not a deliverable
     assert "demo/buildtree.json" not in names                    # nor is the build tree
     assert client.get(f"/files/demo/{up.first}/buildtree.json").json() == {"format": 1}
+    assert "demo/steps.zip" not in names                         # nor are the step scenes
+    step = client.get(f"/files/demo/{up.first}/steps/4.json")    # one member of steps.zip
+    assert step.json() == {"step": 4}
+    assert step.headers["content-type"] == "application/json"
+    assert step.headers["content-security-policy"] == "sandbox"
+    assert step.headers["content-encoding"] == "gzip"            # as stored in the archive
+    plain = client.get(f"/files/demo/{up.first}/steps/4.json", headers={"Accept-Encoding": "identity"})
+    assert plain.content == b'{"step": 4}' and "content-encoding" not in plain.headers
+    assert client.head(f"/files/demo/{up.first}/steps/4.json").status_code == 200
+    index = client.get(f"/files/demo/{up.first}/steps/index.json")
+    assert index.json() == {"format": 1, "steps": [4], "boxes": {}}
+    assert client.head(f"/files/demo/{up.first}/steps/index.json").status_code == 200
+    # a build's scenes never change: a client that has one is told so instead of sent it again
+    for path in ("steps/4.json", "steps/index.json"):
+        first = client.get(f"/files/demo/{up.first}/{path}")
+        again = client.get(f"/files/demo/{up.first}/{path}", headers={"If-None-Match": first.headers["etag"]})
+        assert again.status_code == 304 and not again.content and again.headers["etag"] == first.headers["etag"]
+        other = client.get(f"/files/demo/{up.first}/{path}", headers={"If-None-Match": '"something-else"'})
+        assert other.status_code == 200
+    refused = client.get(f"/files/demo/{up.first}/steps/4.json", headers={"Accept-Encoding": "gzip;q=0, br"})
+    assert refused.content == b'{"step": 4}' and "content-encoding" not in refused.headers
+    # a damaged member is "no scene", not a server error
+    broken = client.get(f"/files/demo/{up.first}/steps/6.json", headers={"Accept-Encoding": "identity"})
+    assert broken.status_code == 404
+    for missing in ("5", "nope", "-1", "../4"):
+        assert client.get(f"/files/demo/{up.first}/steps/{missing}.json").status_code in (404, 422)
     assert builder.calls == ["demo:demo v1"]        # one build served all of the above
     assert not list((data / "cache" / "tmp").iterdir())
 
@@ -290,6 +323,15 @@ def test_tag_survives_resync_and_can_move(client, up):
     assert stl(client, "v1.0.0").content == b"B"
     assert client.get(f"/api/models/demo/versions/{a}").json()["tag"] is None
     assert client.get("/files/demo/v1.0.0.zip").status_code == 200
+
+
+def test_version_without_step_scenes(client, up):
+    plain = up.commit("demo: nosteps", {"models/demo/model.py": "nosteps"})
+    sync(client, up, plain, models=["demo"])
+    assert stl(client, plain).status_code == 200
+    assert client.get(f"/files/demo/{plain}/steps/index.json").status_code == 404
+    assert client.get(f"/files/demo/{plain}/steps/4.json").status_code == 404
+    assert "steps.zip" not in {f["path"] for f in client.get(f"/api/models/demo/versions/{plain}").json()["files"]}
 
 
 def test_failed_build_is_reported_cached_and_retried(client, up, builder, monkeypatch):
