@@ -25,6 +25,7 @@ from build123d import (
     ExportDXF,
     ExportSVG,
     Face,
+    GeomType,
     Plane,
     Shape,
     Sketch,
@@ -194,15 +195,43 @@ def iou(a: SketchLike, b: SketchLike) -> float:
     return inter.area / union.area if union.area else 0.0
 
 
+def _baked(w: Wire):
+    """OCCT wire of ``w``; a one-edge wire (circle, ellipse, closed spline) is rebuilt
+    with every location written into its curve.
+
+    ``BRepOffsetAPI_MakeOffset`` applies the location of such a wire twice - whether it
+    sits on the wire or on its edge, as for a hole cut with ``Pos(x, y) * Circle(r)`` -
+    so the offset of the hole ended up at twice its centre and the minimum-width check
+    looked at it in the wrong place. Wires of several edges are offset correctly."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeWire
+
+    edges = w.edges()
+    if len(edges) != 1:
+        return w.wrapped
+    first, last = BRep_Tool.Range_s(edges[0].wrapped)
+    curve = BRep_Tool.Curve_s(edges[0].wrapped, first, last)   # a copy, already located
+    return BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(curve, first, last).Edge()).Wire()
+
+
 def _offset_wire(w: Wire, amount: float, arc: bool) -> list[Face]:
     """Faces bounded by a closed planar wire offset outward (+) / inward (-)."""
     from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeOffset
     from OCP.GeomAbs import GeomAbs_Arc, GeomAbs_Intersection
 
+    edges = w.edges()
+    if len(edges) == 1 and edges[0].geom_type == GeomType.CIRCLE:
+        # exact, and OCCT crashes when a circle is shrunk by its radius or more
+        radius = edges[0].radius + amount
+        if radius <= 1e-9:
+            return []
+        c = edges[0].arc_center
+        return [Face(Wire([Edge.make_circle(radius, Plane(origin=(c.X, c.Y, c.Z)))]))]
     base = Face(w).area
     best: list[Face] = []
+    wire = _baked(w)
     for sign in (1, -1):  # OCCT's sign depends on wire orientation: try both, pick by area
-        mk = BRepOffsetAPI_MakeOffset(w.wrapped, GeomAbs_Arc if arc else GeomAbs_Intersection)
+        mk = BRepOffsetAPI_MakeOffset(wire, GeomAbs_Arc if arc else GeomAbs_Intersection)
         try:
             mk.Perform(sign * abs(amount))
             if not mk.IsDone() or mk.Shape().IsNull():
