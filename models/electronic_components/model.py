@@ -25,6 +25,7 @@ from build123d import (
     Circle,
     Cylinder,
     GridLocations,
+    Location,
     Part,
     Pos,
     Rectangle,
@@ -93,10 +94,12 @@ class PinHeader:
 HEADER = PinHeader()
 
 
-def _row(n: int, pitch: float, cx: float, cy: float, along: str = "x") -> list[XY]:
-    """``n`` pin centres on a line through (cx, cy), centred on it."""
-    off = [(i - (n - 1) / 2) * pitch for i in range(n)]
-    return [(cx + o, cy) for o in off] if along == "x" else [(cx, cy + o) for o in off]
+def _xy(locations: list[Location]) -> list[XY]:
+    """The (x, y) of every location of a pattern - what ``pins()`` hands to the tests.
+
+    Order of a ``GridLocations``: column by column from -X, each from -Y upwards.
+    """
+    return [(loc.position.X, loc.position.Y) for loc in locations]
 
 
 # ------------------------------------------------------------------------- modules
@@ -133,8 +136,8 @@ class XiaoEsp32C3:
     def pins(self) -> list[XY]:
         cy = self.l / 2 - self.first_pin_from_usb_edge \
             - (self.pins_per_side - 1) / 2 * self.header.pitch
-        return (_row(self.pins_per_side, self.header.pitch, -self.row_spacing / 2, cy, "y")
-                + _row(self.pins_per_side, self.header.pitch, self.row_spacing / 2, cy, "y"))
+        return _xy(Pos(0, cy) * GridLocations(self.row_spacing, self.header.pitch,
+                                              2, self.pins_per_side))
 
     def blocks(self) -> list[Block]:
         ant = -self.l / 2
@@ -181,8 +184,8 @@ class Ld2410s:
 
     def pins(self) -> list[XY]:
         cx = -self.w / 2 + self.first_pin_from_edge + (self.n_pins - 1) / 2 * self.header.pitch
-        return _row(self.n_pins, self.header.pitch, cx,
-                    self.l / 2 - self.pin_row_from_edge)
+        return _xy(Pos(cx, self.l / 2 - self.pin_row_from_edge)
+                   * GridLocations(self.header.pitch, 0, self.n_pins, 1))
 
     def blocks(self) -> list[Block]:
         return [
@@ -223,7 +226,8 @@ class Gmt130:
     header: PinHeader = HEADER
 
     def pins(self) -> list[XY]:
-        return _row(self.n_pins, self.header.pitch, 0.0, self.l / 2 - self.pin_row_from_edge)
+        return _xy(Pos(0, self.l / 2 - self.pin_row_from_edge)
+                   * GridLocations(self.header.pitch, 0, self.n_pins, 1))
 
     def blocks(self) -> list[Block]:
         return [
@@ -237,8 +241,8 @@ class Gmt130:
                      self.t + self.glass_h, 0.0)
 
     def holes(self) -> list[Hole]:
-        return [Hole("mount", sx * self.hole_dx / 2, sy * self.hole_dy / 2, self.hole_d)
-                for sx in (-1, 1) for sy in (-1, 1)]
+        return [Hole("mount", x, y, self.hole_d)
+                for x, y in _xy(GridLocations(self.hole_dx, self.hole_dy, 2, 2))]
 
     @property
     def top_h(self) -> float:
@@ -266,7 +270,8 @@ class GyBme280:
     header: PinHeader = HEADER
 
     def pins(self) -> list[XY]:
-        return _row(self.n_pins, self.header.pitch, 0.0, self.l / 2 - self.pin_row_from_edge)
+        return _xy(Pos(0, self.l / 2 - self.pin_row_from_edge)
+                   * GridLocations(self.header.pitch, 0, self.n_pins, 1))
 
     def blocks(self) -> list[Block]:
         return [Block("bme280", self.sensor_cx, self.sensor_cy, self.sensor_w, self.sensor_w,
@@ -378,7 +383,7 @@ class JstPhSide2:
     plug_travel: float = 7.0   # free length in front of the mouth needed to insert it
 
     def pins(self) -> list[XY]:
-        return _row(self.n_pins, self.pitch, 0.0, 0.0)
+        return _xy(GridLocations(self.pitch, 0, self.n_pins, 1))
 
 
 @dataclass(frozen=True)
