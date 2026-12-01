@@ -31,6 +31,8 @@ const ICONS = {
   pen: '<path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.620-.620l.838-2.872a2 2 0 0 1 .506-.854z"/>',
   link: '<path d="M10 13a5 5 0 0 0 7.540.540l3-3a5 5 0 0 0-7.070-7.070l-1.720 1.710"/><path d="M14 11a5 5 0 0 0-7.540-.540l-3 3a5 5 0 0 0 7.070 7.070l1.710-1.710"/>',
   braces: '<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.100.900 2 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.100.900-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/>',
+  tree: '<path d="M21 12h-8"/><path d="M21 6H8"/><path d="M21 18h-8"/><path d="M3 6v4c0 1.1.9 2 2 2h3"/><path d="M3 10v6c0 1.1.9 2 2 2h3"/>',
+  close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   list: '<path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/>',
 };
 const icon = (name) => {
@@ -202,10 +204,27 @@ async function showModel(token, model, ver) {
 
   const viewerBox = h("div", { class: "viewer" });
   const tabs = h("div", { class: "tabs", role: "tablist", "aria-label": "3D scene" });
+  // The build tree (what build() did, step by step) sits beside the canvas; it follows
+  // the scene: a part's scene shows the steps that part is made of.
+  let scene = null;
+  const treeBox = h("aside", { class: "btree", hidden: true, "aria-label": "Build tree" });
+  const tree = has.has("buildtree.json") && buildTree(treeBox, v, gh, () => setTree(false));
+  const setTree = (open, remember = true) => {
+    treeBox.hidden = !open;
+    treeBtn.setAttribute("aria-pressed", String(open));
+    if (remember) try { localStorage.setItem("buildtree", open ? "1" : "0"); } catch { /* private mode */ }
+    if (open) tree.show(scene);
+    window.dispatchEvent(new Event("resize"));     // the canvas gets the room that is left
+  };
+  const treeBtn = tree && h("button", { class: "treebtn", "aria-pressed": "false",
+      title: "What the model's build() did, step by step", onclick: () => setTree(treeBox.hidden) },
+    icon("tree"), h("span", { class: "label" }, "Build tree"));
   const showScene = (name) => {
+    scene = name;
     for (const b of tabs.children) b.setAttribute("aria-selected", b.dataset.scene === name);
     history.replaceState(null, "", `#${name}`);
     setDrawer(false);
+    if (tree && !treeBox.hidden) tree.show(name);
     renderScene(viewerBox, fileUrl(v, `viewer/${name}.json`));
   };
   tabs.append(...v.scenes.map((s) => h("button", { role: "tab", "data-scene": s, onclick: () => showScene(s) }, s)));
@@ -252,7 +271,10 @@ async function showModel(token, model, ver) {
   document.body.classList.add("fixed");
 
   show(
-    v.scenes.length ? h("div", { class: "viewer-frame" }, tabs, viewerBox) : h("p", { class: "muted" }, "This version has no 3D viewer data."),
+    v.scenes.length
+      ? h("div", { class: "viewer-frame" }, h("div", { class: "tabbar" }, tabs, treeBtn),
+          h("div", { class: "viewer-row" }, viewerBox, treeBox))
+      : h("p", { class: "muted" }, "This version has no 3D viewer data."),
     scrim, drawer);
   setDrawer(!v.scenes.length);
   more.append(...clean([
@@ -313,8 +335,161 @@ async function showModel(token, model, ver) {
   if (v.scenes.length) {
     let wanted = "";
     try { wanted = decodeURIComponent(location.hash.slice(1)); } catch { /* malformed hash */ }
+    let open = null;
+    try { open = localStorage.getItem("buildtree"); } catch { /* private mode */ }
+    // open unless it was closed before; on a small screen it would cover the model
+    if (tree && (open === "1" || (open == null && innerWidth >= TREE_BESIDE_PX))) setTree(true, false);
     showScene(v.scenes.includes(wanted) ? wanted : v.scenes[0]);
   }
+}
+
+// ---- build tree -----------------------------------------------------------------
+// buildtree.json (tools/buildtree.py): the calls of the model's build() in evaluation
+// order. "function" nodes are functions of the model's source, the other kinds are the
+// build123d steps they made. Rows are created when their parent is opened, so a tree of
+// thousands of steps costs nothing until it is looked at.
+const TREE_BESIDE_PX = 1000;   // narrower windows show the tree over the canvas, on demand
+const TREE_AUTO_OPEN_ROWS = 40;
+const STEP_GLYPH = { function: "ƒ", create: "■", transform: "↗", operation: "●", fuse: "+", cut: "−", intersect: "∩" };
+const num = (x) => String(+x.toFixed(x < 10 ? 2 : 1));
+const resultText = (r) => r && [
+  r.type,
+  r.bbox && `${r.bbox.filter((x, i) => i < 2 || x > 0).map(num).join(" × ")} mm`,
+  r.volume != null && (r.volume >= 1000 ? `${num(r.volume / 1000)} cm³` : `${num(r.volume)} mm³`),
+  r.area != null && `${num(r.area)} mm²`,
+].filter(Boolean).join(" · ");
+
+function buildTree(box, v, gh, close) {
+  let data = null, keep = null, shown = null, selected = null;
+  const byId = new Map(), parentOf = new Map(), rows = new Map();
+  const scope = h("span", { class: "bt-scope" });
+  const list = h("div", { class: "bt-list", role: "tree" });
+  const kidsOf = (n) => (n.children || []).filter((c) => !keep || keep.has(c.id));
+  const source = (n) => gh && n.file && !n.file.startsWith("/") && n.line
+    ? `${gh}/blob/${v.commit}/${n.file.split("/").map(encodeURIComponent).join("/")}#L${n.line}` : null;
+
+  const setOpen = (id, open) => {
+    const r = rows.get(id);
+    if (!r || !r.kids.length) return;
+    if (open && !r.sub.childElementCount) r.sub.append(...r.kids.map((c) => row(c, r.depth + 1)));
+    r.sub.hidden = !open;
+    r.item.setAttribute("aria-expanded", String(open));
+  };
+  // Make a node's row exist (open the functions it is in), scroll to it and flash it.
+  const reveal = (id) => {
+    const path = [];
+    for (let p = parentOf.get(id); p; p = parentOf.get(p.id)) path.unshift(p.id);
+    for (const p of path) setOpen(p, true);
+    const r = rows.get(id);
+    if (!r) return;
+    r.head.scrollIntoView({ block: "center", behavior: "smooth" });
+    r.head.classList.remove("flash");
+    void r.head.offsetWidth;            // restart the animation
+    r.head.classList.add("flash");
+  };
+  const select = (id) => {
+    const was = selected;
+    if (was != null) {
+      rows.get(was)?.head.removeAttribute("aria-selected");
+      rows.get(was)?.detail.replaceChildren();
+    }
+    selected = was === id ? null : id;
+    if (selected == null) return;
+    const n = byId.get(id), r = rows.get(id), href = source(n);
+    r.head.setAttribute("aria-selected", "true");
+    r.detail.append(...clean([
+      n.src && h("code", { class: "bt-src" }, n.src),
+      h("div", {}, [resultText(n.result), `${n.ms} ms`].filter(Boolean).join(" · ")),
+      n.inputs?.length > 0 && h("div", {}, "made from ", n.inputs.map((i) => {
+        const from = byId.get(i);
+        return h("button", { class: "bt-ref", title: "Show this step", onclick: () => reveal(i) }, `#${i} ${from.name}`);
+      })),
+      href && h("a", { href, target: "_blank", rel: "noopener" }, icon("code"),
+        ` ${n.file}:${n.line}`, n.kind === "function" ? " (definition)" : ""),
+    ]));
+  };
+
+  function row(n, depth) {
+    const kids = kidsOf(n);
+    const toggle = (e) => { e.stopPropagation(); setOpen(n.id, sub.hidden); };
+    const head = h("div", { class: "bt-row", style: `--d:${depth}`, tabindex: "0",
+        title: [n.src, resultText(n.result)].filter(Boolean).join("\n"),
+        onclick: () => select(n.id),
+        onkeydown: (e) => {
+          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(n.id); }
+          if (e.key === "ArrowRight") setOpen(n.id, true);
+          if (e.key === "ArrowLeft") setOpen(n.id, false);
+        } },
+      kids.length ? h("button", { class: "bt-twist", "aria-label": "Show or hide the steps inside", tabindex: "-1", onclick: toggle }, icon("chevron"))
+                  : h("span", { class: "bt-twist" }),
+      h("span", { class: `bt-kind ${n.kind}`, title: n.kind }, STEP_GLYPH[n.name] && n.kind === "boolean" ? STEP_GLYPH[n.name] : STEP_GLYPH[n.kind]),
+      h("span", { class: "bt-id" }, `#${n.id}`),
+      h("span", { class: "bt-name" }, n.name),
+      h("span", { class: "bt-args" }, n.args ? `(${n.args})` : n.kind === "function" ? "()" : ""),
+      h("span", { class: "bt-dim" }, n.result?.bbox ? n.result.bbox.filter((x, i) => i < 2 || x > 0).map(num).join(" × ") : ""));
+    if (n.kind === "function") head.ondblclick = toggle;
+    const detail = h("div", { class: "bt-detail", style: `--d:${depth}` });
+    const sub = h("div", { class: "bt-kids", role: "group", hidden: true });
+    const item = h("div", { class: "bt-item", role: "treeitem", "aria-expanded": kids.length ? "false" : null }, head, detail, sub);
+    rows.set(n.id, { item, head, detail, sub, kids, depth });
+    return item;
+  }
+
+  const expandAll = (open) => {
+    const walk = (n) => { setOpen(n.id, open); if (open) kidsOf(n).forEach(walk); };
+    if (open) walk(data.root);
+    else for (const id of rows.keys()) setOpen(id, id === data.root.id);
+  };
+  const draw = (name) => {
+    const ids = data.parts[name];
+    keep = ids ? new Set(ids) : null;
+    rows.clear();
+    selected = null;
+    let steps = 0;
+    for (const [id, n] of byId) if (n.kind !== "function" && (!keep || keep.has(id))) steps++;
+    scope.textContent = `${ids ? name : "all parts"} · ${plural(steps, "step")}`;
+    list.replaceChildren(row(data.root, 0));
+    // open level by level while the tree still fits a screen or so
+    let level = [data.root], count = 1;
+    while (level.length) {
+      const next = level.flatMap(kidsOf);
+      if (!next.length || count + next.length > TREE_AUTO_OPEN_ROWS) break;
+      for (const n of level) setOpen(n.id, true);
+      count += next.length;
+      level = next;
+    }
+    if (count === 1) setOpen(data.root.id, true);
+    list.scrollTop = 0;
+  };
+
+  box.replaceChildren(
+    h("header", { class: "bt-head" }, h("strong", {}, "Build tree"), scope,
+      h("button", { class: "bt-btn", title: "Open every function", onclick: () => expandAll(true) }, "expand"),
+      h("button", { class: "bt-btn", title: "Close all but the first level", onclick: () => expandAll(false) }, "collapse"),
+      h("button", { class: "bt-btn", title: "Hide the build tree", "aria-label": "Hide the build tree", onclick: close }, icon("close"))),
+    list);
+
+  return {
+    async show(name) {
+      if (shown === name) return;
+      shown = name;
+      if (!data) {
+        list.replaceChildren(h("p", { class: "bt-note" }, "Loading…"));
+        try {
+          const loaded = await api(fileUrl(v, "buildtree.json"));
+          const index = (n, parent) => { byId.set(n.id, n); parentOf.set(n.id, parent); (n.children || []).forEach((c) => index(c, n)); };
+          index(loaded.root, null);
+          data = loaded;
+        } catch (e) {
+          shown = null;
+          list.replaceChildren(h("p", { class: "bt-note" }, `The build tree could not be loaded: ${e.message}`));
+          return;
+        }
+      }
+      draw(shown);
+      if (data.truncated) list.append(h("p", { class: "bt-note" }, "The build was too long to record in full; the tree stops early."));
+    },
+  };
 }
 
 // ---- 3D viewer (three-cad-viewer) ---------------------------------------------

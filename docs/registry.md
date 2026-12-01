@@ -89,6 +89,42 @@ STL/STEP, so `tools/build.py` also writes `exports/<model>/viewer/<scene>.json` 
 scene per printable part (as it lies on the bed) and `assembly` when the model has
 `assembly()` (`ref_*` geometry translucent). Viewer data is not part of the zip.
 
+## Build tree
+
+Beside the canvas, **Build tree** shows what the model's `build()` did, step by step,
+in the order Python evaluated it:
+
+- a *function* row for every function of the model's source that made geometry
+  (`base`, `_box`, ...), holding the steps made inside it;
+- a *step* row for every build123d call made from model code that yields a shape:
+  `Box(...)`, `a - b` (cut), `Pos(...) * shape` (place), `extrude(...)`, `fillet(...)`.
+
+A row shows the call's arguments (without those left at their default) and the size of
+its result. Selecting it shows the source line, the result (type, bounding box, volume or
+area), the time it took, a link to the line on GitHub, and *made from*: the earlier
+steps whose results went into it. In a part's scene the tree is cut down to the steps
+that part is made of, found by following those links back from the part; `assembly`
+shows the whole `build()`.
+
+![Build tree beside the 3D view, one cut step selected](registry-build-tree.png)
+
+Model scripts are not changed or annotated for this. `tools/build.py` runs `build()`
+under a profile hook (`sys.setprofile`, `tools/buildtree.py`) that records the calls
+entering model code and build123d, and writes `exports/<model>/buildtree.json`. What
+follows from that:
+
+- a function with a cached result (`lru_cache`) appears where it actually ran, once;
+- only `build()` is recorded, not `assembly()` or `sketches()`;
+- what build123d does inside a step is not shown, and neither are selections
+  (`.edges()`, `.filter_by()`, ...);
+- a part that reaches `build()`'s result without a recorded step (say, built with raw
+  OCP calls) has no tree of its own; its scene shows the whole tree;
+- a tree stops at 20 000 nodes and says so;
+- capturing never fails a build: if it goes wrong the model is exported without a tree.
+
+Like viewer data, the tree is not part of the zip. Every version gets one, old commits
+included, because the registry builds all of them with its current `tools/`.
+
 ## Importing the history
 
 The registry can fill itself from the repository alone, without CI:

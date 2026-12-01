@@ -1,0 +1,173 @@
+"""Build tree capture (tools/buildtree.py): what a model's build() did, step by step."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+import textwrap
+
+import pytest
+
+from tools.buildtree import trace_build
+
+MODEL = """
+    from functools import lru_cache
+    from build123d import Align, Axis, Box, Circle, Cylinder, Pos, Rot, extrude, fillet
+
+    def margin(x):                       # no geometry: not in the tree
+        return x + 1
+
+    def _hole(d, h):
+        return Rot(90, 0, 0) * Cylinder(d / 2, h)
+
+    @lru_cache
+    def blank(w):
+        return Box(w, 20, 4, align=Align.MIN)
+
+    def plate(w):
+        part = blank(w) + Pos(0, 0, 4) * Box(w, 4, margin(9), align=Align.MIN)
+        part = fillet(part.edges().filter_by(Axis.X).sort_by(Axis.Z)[-1:], 1)
+        for x in (5, 15):
+            part -= Pos(x, 10, 0) * _hole(3, 50)     # screw
+        return part
+
+    def knob():
+        return extrude(Circle(4), 6)
+
+    def build():
+        return {"plate": plate(20), "knob": knob(), "spare": blank(20)}
+
+    def broken():
+        Box(1, 1, 1)
+        raise RuntimeError("boom")
+"""
+
+
+@pytest.fixture
+def model(tmp_path):
+    path = tmp_path / "models" / "demo" / "model.py"
+    path.parent.mkdir(parents=True)
+    path.write_text(textwrap.dedent(MODEL))
+    spec = importlib.util.spec_from_file_location("buildtree_demo_model", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod, tmp_path / "models"
+
+
+def flat(node, depth=0):
+    yield depth, node
+    for child in node.get("children", []):
+        yield from flat(child, depth + 1)
+
+
+def test_tree_follows_the_evaluation_order(model):
+    mod, root = model
+    parts, tree = trace_build(mod.build, [root])
+    assert set(parts) == {"plate", "knob", "spare"}      # build()'s own result, untouched
+    json.dumps(tree)                                     # plain data
+    nodes = list(flat(tree["root"]))
+    assert [n["id"] for _, n in nodes] == list(range(len(nodes)))
+    assert [(d, n["name"]) for d, n in nodes] == [
+        (0, "build"),
+        (1, "plate"),
+        (2, "blank"), (3, "Box"),
+        (2, "Box"), (2, "place"), (2, "fuse"), (2, "fillet"),
+        (2, "_hole"), (3, "Cylinder"), (3, "place"), (2, "place"), (2, "cut"),
+        (2, "_hole"), (3, "Cylinder"), (3, "place"), (2, "place"), (2, "cut"),
+        (1, "knob"), (2, "Circle"), (2, "extrude"),
+    ]   # margin() made no geometry; the cached blank(20) of "spare" did not run again
+    assert tree["steps"] == sum(n["kind"] != "function" for _, n in nodes) == 15
+    assert not tree["truncated"]
+
+
+def test_nodes_describe_the_call(model):
+    mod, root = model
+    _, tree = trace_build(mod.build, [root])
+    by_name: dict[str, list[dict]] = {}
+    for _, n in flat(tree["root"]):
+        by_name.setdefault(n["name"], []).append(n)
+
+    box = by_name["Box"][0]
+    assert box["kind"] == "create" and box["file"] == "models/demo/model.py"
+    assert box["args"] == "length=20, width=20, height=4, align=MIN"     # defaults left out
+    assert box["src"] == "return Box(w, 20, 4, align=Align.MIN)"
+    assert box["result"] == {"type": "Box", "bbox": [20.0, 20.0, 4.0], "volume": 1600.0}
+    assert by_name["Circle"][0]["result"]["area"] == pytest.approx(50.27, abs=0.01)
+
+    assert by_name["place"][0]["kind"] == "transform"
+    assert by_name["place"][0]["args"] == "Pos(0, 0, 4)"
+    assert by_name["place"][1]["args"] == "Rot(90, 0, 0)"
+    cut = by_name["cut"][0]
+    assert cut["kind"] == "boolean" and cut["src"].endswith("# screw")
+    lines = textwrap.dedent(MODEL).splitlines()
+    assert lines[cut["line"] - 1].strip() == cut["src"]
+
+    plate = by_name["plate"][0]
+    assert plate["kind"] == "function" and plate["args"] == "w=20"
+    assert lines[plate["line"] - 1] == "def plate(w):"
+    assert plate["result"]["type"] == "Part" and plate["ms"] >= by_name["fillet"][0]["ms"] > 0
+
+
+def test_steps_link_to_the_steps_that_made_their_inputs(model):
+    mod, root = model
+    _, tree = trace_build(mod.build, [root])
+    nodes = {n["id"]: n for _, n in flat(tree["root"])}
+    name = {i: n["name"] for i, n in nodes.items()}
+    fuse = next(n for n in nodes.values() if n["name"] == "fuse")
+    assert [name[i] for i in fuse["inputs"]] == ["Box", "place"]
+    fillet_ = next(n for n in nodes.values() if n["name"] == "fillet")
+    assert fillet_["inputs"] == [fuse["id"]]            # via the edges picked from the part
+    cuts = [n for n in nodes.values() if n["name"] == "cut"]
+    assert cuts[0]["inputs"][0] == fillet_["id"] and cuts[1]["inputs"][0] == cuts[0]["id"]
+
+
+def test_parts_list_the_nodes_each_part_is_made_of(model):
+    mod, root = model
+    _, tree = trace_build(mod.build, [root])
+    nodes = {n["id"]: n for _, n in flat(tree["root"])}
+    names = {part: [nodes[i]["name"] for i in ids] for part, ids in tree["parts"].items()}
+    assert names["knob"] == ["build", "knob", "Circle", "extrude"]
+    assert names["spare"] == ["build", "plate", "blank", "Box"]     # where it was made
+    assert len(names["plate"]) == 18 and "knob" not in names["plate"]
+
+
+def test_tracing_leaves_no_hook_behind_and_passes_exceptions_on(model):
+    mod, root = model
+    before = sys.getprofile()
+    with pytest.raises(RuntimeError, match="boom"):
+        trace_build(mod.broken, [root])
+    assert sys.getprofile() is before
+
+
+def test_nothing_recorded_gives_no_tree(model):
+    mod, root = model
+    assert trace_build(lambda: mod.margin(1), [root]) == (2, None)
+    assert trace_build(dict, [root]) == ({}, None)
+
+
+def test_a_failing_tracer_does_not_fail_the_build(model, monkeypatch, capsys):
+    mod, root = model
+    import tools.buildtree as bt
+    monkeypatch.setattr(bt.Tracer, "_summary", lambda self, shape: 1 / 0)
+    parts, tree = trace_build(mod.knob, [root])
+    assert parts.volume > 0 and tree is None
+    assert "build tree not captured" in capsys.readouterr().out
+
+
+def test_tree_is_capped(model, monkeypatch):
+    mod, root = model
+    import tools.buildtree as bt
+    monkeypatch.setattr(bt, "MAX_NODES", 5)
+    parts, tree = trace_build(mod.build, [root])
+    assert set(parts) == {"plate", "knob", "spare"}
+    assert tree["truncated"] and len(list(flat(tree["root"]))) <= 6
+
+
+def test_build_writes_the_tree(tmp_path):
+    from tools.build import BUILD_TREE, export_model
+
+    export_model("example_bracket", tmp_path)
+    tree = json.loads((tmp_path / "example_bracket" / BUILD_TREE).read_text())
+    assert tree["root"]["name"] == "build" and tree["root"]["file"] == \
+        "models/example_bracket/model.py"
+    assert tree["parts"]["bracket"] == list(range(tree["steps"] + 1))

@@ -1,0 +1,510 @@
+"""Capture the *build tree* of a model: what its ``build()`` did, in evaluation order.
+
+Model scripts are not touched and need no annotations. ``trace_build`` runs ``build()``
+under a profile hook (``sys.setprofile``) and records two kinds of calls:
+
+    function   a function defined in the model sources (``models/``): a group
+    step       a call from model code into build123d that yields a shape: ``Box(...)``,
+               ``a - b``, ``Pos(...) * shape``, ``extrude(...)``, ``fillet(...)``, ...
+
+Whatever build123d does inside a step stays hidden, so the tree reads like the model's
+source: the functions it calls, and inside each the shapes it makes and combines, in the
+order Python evaluated them. Functions that make no geometry are left out. A function
+whose result is cached (``lru_cache``) appears where it actually ran, i.e. once.
+
+Each step also remembers which earlier steps made the shapes it was given. Following
+those links back from a printable part gives the steps that part consists of
+(``parts`` in the output), so a viewer can show one part's tree.
+
+Output (``exports/<model>/buildtree.json``, written by ``tools/build.py``)::
+
+    {"format": 1, "steps": 42, "truncated": false,
+     "root": {"id": 0, "kind": "function", "name": "build", "args": "", "ms": 310.2,
+              "file": "models/x/model.py", "line": 22,       # where it is defined
+              "result": {"type": "Part", "bbox": [30, 40, 40], "volume": 8123.4},
+              "children": [
+                {"id": 1, "kind": "create", "name": "Box", "args": "length=30, ...",
+                 "file": "models/x/model.py", "line": 24,    # where it is called
+                 "src": "base = Box(p.width, p.leg, p.thickness, align=...)",
+                 "ms": 1.3, "result": {...}, "inputs": []},
+                {"id": 3, "kind": "boolean", "name": "fuse", "inputs": [1, 2], ...}]},
+     "parts": {"bracket": [0, 1, 2, 3]}}                    # ids of the part's nodes
+
+``kind`` of a step: ``create`` (a new object), ``boolean`` (fuse / cut / intersect),
+``transform`` (placed with a Location / Plane) or ``operation`` (anything else).
+"""
+from __future__ import annotations
+
+import enum
+import inspect
+import linecache
+import os
+import sys
+import time
+from collections.abc import Callable, Iterable
+from pathlib import Path
+from typing import Any
+
+FORMAT = 1
+MAX_NODES = 20000        # a runaway model must not produce a tree nobody can load
+MAX_ARGS = 160           # characters of an argument summary
+MAX_SRC = 200            # characters of a source line
+MAX_SCAN = 5000          # shapes looked at in one list argument
+
+# operators and other dunders that are modelling steps: {name: (kind, label)}
+DUNDERS = {
+    "__init__": ("create", None),
+    "__call__": ("create", None),       # metaclass call: build123d's object classes
+    "__add__": ("boolean", "fuse"), "__radd__": ("boolean", "fuse"),
+    "__iadd__": ("boolean", "fuse"),
+    "__sub__": ("boolean", "cut"), "__rsub__": ("boolean", "cut"),
+    "__isub__": ("boolean", "cut"),
+    "__and__": ("boolean", "intersect"), "__rand__": ("boolean", "intersect"),
+    "__iand__": ("boolean", "intersect"),
+    "__mul__": ("transform", "place"), "__rmul__": ("transform", "place"),
+    "__copy__": ("operation", "copy"), "__deepcopy__": ("operation", "copy"),
+    "__neg__": ("operation", "reverse"),
+}
+BOOLEANS = {"fuse", "cut", "intersect"}
+TRANSFORMS = {"move", "moved", "locate", "located", "relocate", "rotate", "translate",
+              "mirror", "scale", "transform_shape", "transform_geometry", "transformed"}
+# queries: they pick something out of a shape, they do not model anything
+SELECTORS = {"vertex", "vertices", "edge", "edges", "wire", "wires", "face", "faces",
+             "shell", "shells", "solid", "solids", "compound", "compounds", "outer_wire",
+             "inner_wires", "show_topology", "bounding_box", "center", "topo_parent"}
+
+_IGNORE, _FUNCTION, _STEP, _INLINE = 0, 1, 2, 3     # what a code object is to the tree
+_GENERATOR = 0x20 | 0x80 | 0x200                    # generator / coroutine / async generator
+_VARARGS, _VARKW = 0x04, 0x08
+
+
+class _Node:
+    __slots__ = (
+        "args",
+        "children",
+        "file",
+        "id",
+        "inputs",
+        "kind",
+        "line",
+        "ms",
+        "name",
+        "obj",
+        "parent",
+        "result",
+        "src",
+        "t0",
+    )
+
+    def __init__(self, kind: str, name: str):
+        self.kind, self.name = kind, name
+        self.args = self.file = self.src = ""
+        self.line = 0
+        self.t0 = self.ms = 0.0
+        self.result: dict | None = None
+        self.inputs: list[_Node] = []
+        self.children: list[_Node] = []
+        self.id = -1
+        self.parent: _Node | None = None
+        self.obj: Any = None     # ``self`` of a constructor call, until it returns
+
+
+def _num(v: float) -> str:
+    s = f"{v:.3f}".rstrip("0").rstrip(".")
+    return "0" if s in ("-0", "") else s
+
+
+def _same(value, default) -> bool:
+    try:
+        return value is default or (type(value) is type(default) and bool(value == default))
+    except Exception:  # noqa: BLE001 - an odd __eq__: treat the argument as given
+        return False
+
+
+class Tracer:
+    """Profile hook that builds the tree. ``roots``: directories holding model sources."""
+
+    def __init__(self, roots: Iterable[Path]):
+        import build123d
+        from build123d import Location, Shape, ShapeList, Vector, Vertex
+
+        self._Shape, self._ShapeList, self._Vertex = Shape, ShapeList, Vertex
+        self._Vector, self._Location = Vector, Location
+        self._lib = os.path.realpath(os.path.dirname(build123d.__file__)) + os.sep
+        self._roots = [os.path.realpath(r) + os.sep for r in roots]
+        self._kinds: dict[Any, int] = {}
+        self._files: dict[str, str] = {}
+        self._signatures: dict[Any, Any] = {}
+        self.root = _Node("function", "<trace>")
+        self._stack: list[tuple[Any, _Node]] = [(None, self.root)]
+        self._step_frame = None           # the build123d call being recorded, if any
+        self._step: _Node | None = None
+        self._producer: dict[int, _Node] = {}   # id(shape) -> the step that made it
+        self._alive: list[Any] = []       # keeps those shapes alive, so ids stay unique
+        self._count = 0
+        self._overhead = 0.0              # seconds spent measuring shapes, not building
+        self.truncated = False
+        self.error: Exception | None = None
+
+    # ---- the hook ----------------------------------------------------------------
+    def __call__(self, frame, event: str, arg) -> None:
+        try:
+            if event == "call":
+                if self._step_frame is None:
+                    self._call(frame)
+            elif event == "return":
+                if self._step_frame is not None:
+                    if frame is self._step_frame:
+                        self._end_step(arg)
+                elif frame is self._stack[-1][0]:
+                    self._end_function(arg)
+        except Exception as e:  # noqa: BLE001 - tracing must never break a build
+            self.error = e
+            sys.setprofile(None)
+
+    def _kind(self, code) -> int:
+        kind = self._kinds.get(code)
+        if kind is None:
+            path = os.path.realpath(code.co_filename)
+            if code.co_flags & _GENERATOR:
+                kind = _IGNORE
+            elif path.startswith(self._lib):
+                kind = _STEP
+            elif any(path.startswith(r) for r in self._roots):
+                # comprehensions and lambdas are part of the function they are written in
+                kind = _INLINE if code.co_name.startswith("<") else _FUNCTION
+            else:
+                kind = _IGNORE
+            self._kinds[code] = kind
+        return kind
+
+    def _call(self, frame) -> None:
+        code = frame.f_code
+        kind = self._kind(code)
+        if kind == _FUNCTION:
+            if self._count >= MAX_NODES:
+                self.truncated = True
+                return
+            self._count += 1
+            node = _Node("function", code.co_qualname if hasattr(code, "co_qualname")
+                         else code.co_name)
+            node.args = self._args(frame, simple_only=True)
+            node.file, node.line = self._file(code.co_filename), code.co_firstlineno
+            node.src = self._call_site(frame)[2]
+            node.parent = self._stack[-1][1]
+            node.parent.children.append(node)
+            self._stack.append((frame, node))
+            node.t0 = time.perf_counter() - self._overhead
+        elif kind == _STEP:
+            self._step_frame = frame     # everything below this call is build123d's business
+            self._step = self._begin_step(frame)
+
+    def _begin_step(self, frame) -> _Node | None:
+        code = frame.f_code
+        name = code.co_name
+        if name in SELECTORS or (name.startswith("_") and name not in DUNDERS):
+            return None
+        if self._count >= MAX_NODES:
+            self.truncated = True
+            return None
+        names, _ = self._signature(frame)
+        local = frame.f_locals
+        this = local.get("self") if names[:1] == ("self",) else None
+        if isinstance(this, self._ShapeList):
+            return None                  # sort_by / filter_by / first / last: selections
+        if name == "__init__" and not isinstance(this, self._Shape):
+            return None                  # Pos(...), Plane(...), ...: not geometry yet
+        cls = local.get(names[0]) if name == "__call__" and names else None
+        if name == "__call__" and not (isinstance(cls, type) and issubclass(cls, self._Shape)):
+            return None
+        if name in DUNDERS:
+            kind, label = DUNDERS[name]
+            label = label or (cls or type(this)).__name__
+        else:
+            kind = ("boolean" if name in BOOLEANS else
+                    "transform" if name in TRANSFORMS else "operation")
+            label = name
+        node = _Node(kind, label)
+        if name == "__init__":
+            node.obj = this
+        node.inputs = self._inputs(v for k, v in local.items()
+                                   if not (name == "__init__" and k == "self"))
+        if cls is not None:
+            node.args = self._constructor_args(cls, frame)
+        elif kind == "transform" and this is not None and not isinstance(this, self._Shape):
+            node.args = self._fmt(this) or ""          # the Location / Plane it is placed with
+        else:
+            node.args = self._args(frame, skip_self=True)
+        node.file, node.line, node.src = self._call_site(frame)
+        node.t0 = time.perf_counter()
+        return node
+
+    def _end_step(self, ret) -> None:
+        node, self._step, self._step_frame = self._step, None, None
+        if node is None:
+            return
+        now = time.perf_counter()
+        made, node.obj = (node.obj if node.obj is not None else ret), None
+        if not isinstance(made, self._Shape) or isinstance(made, self._Vertex):
+            return
+        if node.kind != "create" and id(made) in self._producer and not node.inputs:
+            return                       # a getter handing out a shape made earlier
+        node.ms = round((now - node.t0) * 1000, 2)
+        node.result = self._summary(made)
+        self._producer[id(made)] = node
+        self._alive.append(made)
+        self._count += 1
+        node.parent = self._stack[-1][1]
+        node.parent.children.append(node)
+        self._overhead += time.perf_counter() - now
+
+    def _end_function(self, ret) -> None:
+        _, node = self._stack.pop()
+        node.ms = round((time.perf_counter() - self._overhead - node.t0) * 1000, 2)
+        if isinstance(ret, self._Shape):
+            start = time.perf_counter()
+            made_by = self._producer.get(id(ret))    # kept alive, so the id is this object
+            node.result = made_by.result if made_by is not None else self._summary(ret)
+            self._overhead += time.perf_counter() - start
+
+    # ---- describing calls --------------------------------------------------------
+    def _file(self, filename: str) -> str:
+        """Path as in the repository (``models/<name>/model.py``) when below a root."""
+        short = self._files.get(filename)
+        if short is None:
+            path = os.path.realpath(filename)
+            root = next((r for r in self._roots if path.startswith(r)), None)
+            short = path if root is None else \
+                os.path.relpath(path, os.path.dirname(root.rstrip(os.sep))).replace(os.sep, "/")
+            self._files[filename] = short
+        return short
+
+    def _call_site(self, frame) -> tuple[str, int, str]:
+        """(file, line, source line) of the model code that made the call."""
+        f = frame.f_back
+        while f is not None and self._kind(f.f_code) not in (_FUNCTION, _INLINE):
+            f = f.f_back
+        if f is None:
+            return "", 0, ""
+        src = linecache.getline(f.f_code.co_filename, f.f_lineno).strip()
+        return self._file(f.f_code.co_filename), f.f_lineno, src[:MAX_SRC]
+
+    def _signature(self, frame) -> tuple[tuple[str, ...], dict[str, Any]]:
+        """Argument names of the called function and the defaults of those that have one."""
+        code = frame.f_code
+        hit = self._signatures.get(code)
+        if hit is None:
+            n = code.co_argcount + code.co_kwonlyargcount
+            names = code.co_varnames[:n]
+            extra = bool(code.co_flags & _VARARGS) + bool(code.co_flags & _VARKW)
+            defaults: dict[str, Any] = {}
+            fn = frame.f_globals.get(code.co_name)
+            if getattr(fn, "__code__", None) is not code and names[:1] == ("self",):
+                owner = type(frame.f_locals.get("self"))
+                fn = next((vars(c)[code.co_name] for c in owner.__mro__
+                           if code.co_name in vars(c)), None)
+                fn = getattr(fn, "fget", fn)             # property
+                fn = getattr(fn, "__wrapped__", fn)
+            if getattr(fn, "__code__", None) is code:
+                positional = code.co_varnames[:code.co_argcount]
+                values = fn.__defaults__ or ()
+                defaults = dict(zip(positional[len(positional) - len(values):], values))
+                defaults.update(fn.__kwdefaults__ or {})
+            hit = self._signatures[code] = (names + code.co_varnames[n:n + extra], defaults)
+        return hit
+
+    def _args(self, frame, skip_self: bool = False, simple_only: bool = False) -> str:
+        """``name=value, ...`` of a call, without arguments left at their default."""
+        names, defaults = self._signature(frame)
+        local = frame.f_locals
+        return self._pairs(((n, local[n]) for n in names if n in local
+                            and not (n == "self" and (skip_self or simple_only))),
+                           defaults, simple_only)
+
+    def _constructor_args(self, cls: type, frame) -> str:
+        """Arguments of ``cls(*args, **kwargs)`` seen in a metaclass ``__call__``, named
+        after the parameters of ``cls.__init__``."""
+        code, local = frame.f_code, frame.f_locals
+        n = code.co_argcount + code.co_kwonlyargcount
+        args = local.get(code.co_varnames[n], ()) if code.co_flags & _VARARGS else ()
+        kwargs = (local.get(code.co_varnames[n + bool(code.co_flags & _VARARGS)], {})
+                  if code.co_flags & _VARKW else {})
+        try:
+            sig = self._signatures.get(cls)
+            if sig is None:
+                sig = self._signatures[cls] = inspect.signature(cls.__init__)
+            bound = sig.bind(None, *args, **kwargs).arguments
+            defaults = {k: p.default for k, p in sig.parameters.items()
+                        if p.default is not inspect.Parameter.empty}
+            pairs = list(bound.items())[1:]
+        except (TypeError, ValueError):
+            pairs, defaults = [(str(i), a) for i, a in enumerate(args)] + list(kwargs.items()), {}
+        return self._pairs(pairs, defaults)
+
+    def _pairs(self, pairs: Iterable[tuple[str, Any]], defaults: dict[str, Any],
+               simple_only: bool = False) -> str:
+        out, size = [], 0
+        for name, value in pairs:
+            if name in defaults and _same(value, defaults[name]):
+                continue
+            if value is None or (isinstance(value, (tuple, dict)) and not value):
+                continue
+            text = self._fmt(value, simple_only)
+            if text is None:
+                continue
+            size += len(text) + len(name) + 3
+            if size > MAX_ARGS:
+                out.append("…")
+                break
+            out.append(f"{name}={text}")
+        return ", ".join(out)
+
+    def _fmt(self, v, simple_only: bool = False, depth: int = 0) -> str | None:
+        """Short text for an argument; None for one that says nothing (``simple_only``:
+        anything but plain values)."""
+        if isinstance(v, bool) or v is None:
+            return repr(v)
+        if isinstance(v, int):
+            return str(v)
+        if isinstance(v, float):
+            return _num(v)
+        if isinstance(v, str):
+            return repr(v if len(v) <= 30 else v[:29] + "…")
+        if isinstance(v, enum.Enum):
+            return v.name
+        if isinstance(v, self._Vector):
+            return f"({_num(v.X)}, {_num(v.Y)}, {_num(v.Z)})"
+        if isinstance(v, self._Location):
+            pos, rot = tuple(v.position), tuple(v.orientation)
+            text = [f"Pos({', '.join(_num(c) for c in pos)})"] if any(pos) else []
+            if any(abs(c) > 1e-9 for c in rot):
+                text.append(f"Rot({', '.join(_num(c) for c in rot)})")
+            return " * ".join(text) or "Pos(0, 0, 0)"
+        if isinstance(v, self._ShapeList) and v:
+            kinds = {type(s).__name__ for s in v}
+            return f"[{len(v)} × {kinds.pop() if len(kinds) == 1 else 'shape'}]"
+        if isinstance(v, (list, tuple)) and depth < 2:
+            items = [self._fmt(x, simple_only, depth + 1) for x in v[:4]]
+            if any(i is None for i in items):
+                return None
+            more = f", … +{len(v) - 4}" if len(v) > 4 else ""
+            return ("[%s%s]" if isinstance(v, list) else "(%s%s)") % (", ".join(items), more)
+        if simple_only:
+            return None
+        return type(v).__name__
+
+    def _summary(self, shape) -> dict:
+        """Type, size and volume / area of a shape."""
+        out: dict[str, Any] = {"type": type(shape).__name__}
+        try:
+            size = shape.bounding_box().size
+            out["bbox"] = [round(size.X, 2), round(size.Y, 2), round(size.Z, 2)]
+            volume = shape.volume
+            if volume > 1e-6:
+                out["volume"] = round(volume, 2)
+            elif (area := shape.area) > 1e-6:
+                out["area"] = round(area, 2)
+        except Exception:  # noqa: BLE001 - an empty or broken intermediate shape
+            return out
+        return out
+
+    def _inputs(self, values: Iterable[Any]) -> list[_Node]:
+        """The steps that made the shapes among ``values`` (one level into containers)."""
+        found: dict[int, _Node] = {}
+
+        def add(shape) -> None:
+            node = self._producer.get(id(shape))
+            if node is None:             # an edge / face picked from a shape made earlier
+                node = self._producer.get(id(getattr(shape, "topo_parent", None)))
+            if node is not None:
+                found[id(node)] = node
+
+        for v in values:
+            if isinstance(v, self._Shape):
+                add(v)
+            elif isinstance(v, (list, tuple, set, frozenset, dict)):
+                items = v.values() if isinstance(v, dict) else v
+                for i, x in enumerate(items):
+                    if i >= MAX_SCAN:
+                        break
+                    if isinstance(x, self._Shape):
+                        add(x)
+                    elif isinstance(x, (list, tuple)):
+                        for y in x[:MAX_SCAN]:
+                            if isinstance(y, self._Shape):
+                                add(y)
+        return list(found.values())
+
+    # ---- the result --------------------------------------------------------------
+    def tree(self, result: Any = None) -> dict:
+        """The recorded tree as JSON-able data; ``result``: what ``build()`` returned."""
+        def has_steps(n: _Node) -> bool:
+            n.children = [c for c in n.children if c.kind != "function" or has_steps(c)]
+            return bool(n.children)
+
+        has_steps(self.root)
+        root = self.root.children[0] if len(self.root.children) == 1 else self.root
+        root.parent = None
+        order: list[_Node] = []
+        todo = [root]
+        while todo:                      # pre-order = the order the calls started in
+            n = todo.pop()
+            n.id = len(order)
+            order.append(n)
+            todo.extend(reversed(n.children))
+
+        parts: dict[str, list[int]] = {}
+        for name, shape in (result.items() if isinstance(result, dict) else ()):
+            start = self._producer.get(id(shape))
+            if start is None or start.id < 0:
+                continue                 # not made by a step we saw: no tree for this part
+            seen: set[int] = set()
+            todo = [start]
+            while todo:
+                n = todo.pop()
+                while n is not None and n.id not in seen:   # the step and the functions
+                    seen.add(n.id)                          # it was made in
+                    todo.extend(i for i in n.inputs if i.id >= 0)
+                    n = n.parent
+            parts[str(name)] = sorted(seen)
+
+        def dump(n: _Node) -> dict:
+            d: dict[str, Any] = {"id": n.id, "kind": n.kind, "name": n.name, "ms": n.ms}
+            for key in ("args", "file", "line", "src", "result"):
+                if getattr(n, key):
+                    d[key] = getattr(n, key)
+            if n.kind != "function":
+                d["inputs"] = sorted(i.id for i in n.inputs if i.id >= 0)
+            return d
+
+        out = {id(root): dump(root)}     # iterative: trees can be deeper than the stack
+        for n in order:
+            if n.children:
+                kids = out[id(n)]["children"] = [dump(c) for c in n.children]
+                out.update(zip(map(id, n.children), kids))
+        return {"format": FORMAT, "steps": sum(n.kind != "function" for n in order),
+                "truncated": self.truncated, "root": out[id(root)], "parts": parts}
+
+
+def trace_build(fn: Callable[[], Any], roots: Iterable[Path]) -> tuple[Any, dict | None]:
+    """Call ``fn()`` (a model's ``build``) and capture its build tree.
+
+    Returns ``(fn's result, tree)``. The tree is None when capturing failed or recorded
+    nothing; the result is what ``fn`` returns either way, and its exceptions propagate.
+    """
+    tracer = Tracer(roots)
+    previous = sys.getprofile()
+    sys.setprofile(tracer)
+    try:
+        result = fn()
+    finally:
+        sys.setprofile(previous)
+    if tracer.error is not None:
+        print(f"  build tree not captured: {type(tracer.error).__name__}: {tracer.error}")
+        return result, None
+    try:
+        tree = tracer.tree(result)
+    except Exception as e:  # noqa: BLE001 - the build itself is fine
+        print(f"  build tree not captured: {type(e).__name__}: {e}")
+        return result, None
+    return result, tree if tree["steps"] else None
