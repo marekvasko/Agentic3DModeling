@@ -31,6 +31,16 @@ How the geometry is made:
 
 Print coordinates: X = door width, Y = door height (front view), Z = out of the front
 face (back on the bed). Assembly coordinates follow AGENTS.md (Y = depth, Z = up).
+
+Modeling idioms (AGENTS.md 3a): repeated features are one shape built at the origin x
+a location pattern x one boolean. Known deviations, each commented at the spot:
+
+- the bar profile is sampled into points and realised as one draft prism per light and
+  segment (``_arc_pts``, ``_light_cutters``) - rule 7, the construction needs segments;
+- ``front_elevation`` cuts the lights one at a time - rule 2, see the comment there;
+- the door is modelled in print coordinates and moved to the assembly by
+  ``to_assembly`` - rule 8 (the front is a height field over the 2D elevation, which
+  lives on XY like every sketch).
 """
 from __future__ import annotations
 
@@ -204,7 +214,11 @@ class Params:
 # Moulded bar section
 # --------------------------------------------------------------------------------------
 def _arc_pts(d0, z0, r, convex, n):
-    """Quarter arc from (d0, z0) rising by r in d and z. convex = roll, else cove."""
+    """Quarter arc from (d0, z0) rising by r in d and z. convex = roll, else cove.
+
+    Sampled into n points on purpose (AGENTS.md 3a rule 7): the profile is realised as
+    a stack of draft prisms, one per segment (:func:`_light_cutters`). Replacing it by
+    true arcs / a sweep is a separate spike (issue #25)."""
     pts = []
     for i in range(1, n + 1):
         t = (math.pi / 2) * i / n
@@ -442,6 +456,8 @@ def _rose_geometry(p: Params, x, y, rc):
     r_tip = rc  # petal tips end on the ring's inner edge (they merge into the ring)
     r_hub = p.rose_hub_frac * (rc + p.bar_primary / 2)
     r_end = p.rose_head_frac * rc
+    # spoke angles for the tests; the geometry places the spokes with PolarLocations
+    # from the same phase and count (_rose_strokes)
     angles = [math.radians(_rose_phase(p) + 360 * i / n) for i in range(n)]
     return n, r_hub, r_end, r_tip, angles
 
@@ -1001,6 +1017,7 @@ def _frame_pins(p: Params, split_y: float) -> list:
 def seam_crossings(material: Sketch, y: float, x0: float, x1: float
                    ) -> list[tuple[float, float]]:
     """x intervals where the horizontal seam line y crosses material (x0..x1)."""
+    # a 0.01 mm high probe strip on the seam line (a measuring aid, not a cutter)
     band = (material & _rect(x0, y - 0.005, x1, y + 0.005))
     if band is None:
         return []
@@ -1131,7 +1148,11 @@ def build(p: Params | None = None) -> dict[str, Part]:
 
 def to_assembly(p: Params, part: Part) -> Part:
     """Door print coordinates -> assembly: front flush with the cell front (Y=0), at
-    the height where the selected mount holds the door."""
+    the height where the selected mount holds the door.
+
+    Deviation from AGENTS.md 3a rule 8 (model in the as-used frame): the front is a
+    height field over the 2D elevation and is built where that sketch lives (XY, back
+    on Z=0), which is also its print orientation."""
     return Pos(0, p.frame_h, mount(p).door_z) * Rot(90, 0, 0) * part
 
 
