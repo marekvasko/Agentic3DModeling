@@ -627,3 +627,14 @@ def test_r12_layout_follows_params():
     cp2 = dataclasses.replace(CP, battery=dataclasses.replace(CP.battery, t_max=8.0))
     L3 = M.layout(dataclasses.replace(P, parts=cp2))
     assert L3.depth == pytest.approx(L.depth - 2.0)
+
+
+def test_overshoot_and_overlap_do_not_change_the_solids(parts):
+    """AGENTS.md 3a rule 6: cutter overshoot / fuse overlap are modelling aids only."""
+    from dataclasses import replace
+
+    for kw in ({"cut_overshoot": 0.3}, {"fuse_overlap": 0.03}):
+        other = M.build(replace(P, **kw))
+        for name, part in parts.items():
+            assert other[name].volume == pytest.approx(part.volume, rel=1e-9), (kw, name)
+            assert len(other[name].faces()) == len(part.faces()), (kw, name)
