@@ -154,6 +154,11 @@ through hole, still cut the complete `CounterSinkHole` / `CounterBoreHole` at th
 layout function with the same `Params` diameter: cutting the bore twice is intended,
 hand-building the cone to avoid it is not.
 
+**8. Model in the as-used frame, re-orient once in `build()`.** Build each part where it
+sits in the assembly (§3 coordinate convention), so `assembly()` returns the parts as
+modelled; `build()` only turns each part onto the bed (`Pos(...) * Rot(...) * part`).
+Do not model in print coordinates and transform back for the assembly.
+
 ## 4. Workflow — from user references to merged model
 
 The user supplies references: descriptions, dimensions, wish-lists, photos, sketches.
