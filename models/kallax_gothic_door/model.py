@@ -42,12 +42,14 @@ from functools import lru_cache
 
 from build123d import (
     Align,
+    Axis,
     Box,
     Circle,
     Cylinder,
     Face,
     GridLocations,
     Kind,
+    Location,
     Locations,
     Part,
     Plane,
@@ -58,6 +60,7 @@ from build123d import (
     RegularPolygon,
     Rot,
     Sketch,
+    chamfer,
     extrude,
     mirror,
     offset,
@@ -613,6 +616,8 @@ def sketches(p: Params | None = None) -> dict[str, Sketch]:
 # Generic 3D helpers
 # --------------------------------------------------------------------------------------
 def _box2(x0, y0, x1, y1, z0, z1) -> Part:
+    """Box by absolute corners: for one-off features bounded by layout coordinates (the
+    holder base / block / lip, tape pads), never for a repeated feature."""
     return Pos((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2) * Box(x1 - x0, y1 - y0, z1 - z0)
 
 
@@ -739,14 +744,29 @@ class Mount:
 def door_magnets(p: Params) -> list[tuple[float, float]]:
     """(x, y) of the door magnets: in the frame corners, behind the glued acrylic.
     (Assumes a rectangular frame of width frame_w, as every layout here has.)"""
-    mx = p.door_w / 2 - p.frame_w / 2
-    my = p.door_h / 2 - p.frame_w / 2
-    return [(sx * mx, sy * my) for sx in (-1, 1) for sy in (-1, 1)]
+    return _xy(GridLocations(p.door_w - p.frame_w, p.door_h - p.frame_w, 2, 2))
+
+
+def _xy(locations) -> list[tuple[float, float]]:
+    """(x, y) of each location of a pattern (the form the tests and docs use)."""
+    return [(loc.position.X, loc.position.Y) for loc in locations]
 
 
 def magnet_pocket(p: Params) -> tuple[float, float]:
     """(diameter, depth) of every magnet pocket."""
     return p.magnet_d + p.magnet_clear, p.magnet_t + p.magnet_clear
+
+
+def _magnet_pocket_cutter(p: Params) -> Part:
+    """Cutter of one magnet pocket, at the origin: mouth on the XY plane, pocket into
+    +Z; it sticks cut_overshoot out of the mouth."""
+    md, mt = magnet_pocket(p)
+    return Pos(0, 0, -p.cut_overshoot) * Cylinder(
+        md / 2, mt + p.cut_overshoot, align=(Align.CENTER, Align.CENTER, Align.MIN))
+
+
+#: turns a pocket cutter (mouth on XY, into +Z) to face the cell front: mouth on XZ, into +Y
+_FACING_FRONT = Rot(-90, 0, 0)
 
 
 def tongue_t(p: Params) -> float:
@@ -787,18 +807,15 @@ def magnet_holder(p: Params, top: bool = False) -> Part:
     width, depth = holder_dims(p)
     y0, yd = p.holder_front_recess, p.door_depth
     t = tongue_t(p)
-    h = _box2(0, y0, width, y0 + depth, 0, t)                                # tongue/base
-    h += _box2(0, yd, width, y0 + depth, 0, p.holder_block_h)                # stop block
-    lip_w = p.gap_side - p.lip_clear
-    lip = _box2(0, y0, lip_w, yd, t, t + p.lip_h)
-    # lead-in chamfer on the lip's top front corner
-    lip -= Pos(lip_w / 2, y0, t + p.lip_h) * Rot(45, 0, 0) * Box(
-        lip_w * 2, p.lip_chamfer * math.sqrt(2), p.lip_chamfer * math.sqrt(2))
-    h += lip
-    md, mt = magnet_pocket(p)
+    base = _box2(0, y0, width, y0 + depth, 0, t)                             # tongue/base
+    block = _box2(0, yd, width, y0 + depth, 0, p.holder_block_h)             # stop block
+    lip = _box2(0, y0, p.gap_side - p.lip_clear, yd, t, t + p.lip_h)
+    # lead-in chamfer on the lip's top front edge
+    top_front = lip.edges().filter_by(Axis.X).group_by(Axis.Z)[-1].sort_by(Axis.Y)[0]
+    lip = chamfer(top_front, p.lip_chamfer)
     mx = p.gap_side + p.frame_w / 2
-    h -= _cyl_along("y", (mx, yd, holder_magnet_z(p, top)), md, 2 * mt)
-    return h
+    pocket = Pos(mx, yd, holder_magnet_z(p, top)) * _FACING_FRONT * _magnet_pocket_cutter(p)
+    return base + [block, lip] - pocket
 
 
 def holder_placements(p: Params) -> dict[str, tuple[int, int]]:
@@ -807,29 +824,33 @@ def holder_placements(p: Params) -> dict[str, tuple[int, int]]:
             "holder_tr": (1, 1)}
 
 
-def _holder_printed(p: Params, sx: int, sy: int) -> Part:
-    h = magnet_holder(p, top=sy > 0)
-    return mirror(h, Plane.YZ) if sx > 0 else h
+def _corner_holders(p: Params, holder: Callable[[bool], Part], tape: Part
+                    ) -> tuple[dict[str, Part], dict[str, Part]]:
+    """The four corner holders of a mount: (printable parts in print orientation, the
+    same parts with their tape pads in assembly coordinates).
+
+    `holder(top)` is the left-wall holder, `tape` its pad (reference geometry). A loop
+    and not a location pattern: the four are named parts that differ in shape (left /
+    right mirror images, top / bottom variants), not one shape in four places."""
+    parts, placed = {}, {}
+    for name, (sx, sy) in holder_placements(p).items():
+        both = [holder(sy > 0), tape]
+        if sx > 0:
+            both = [mirror(b, Plane.YZ) for b in both]
+        parts[name] = both[0]
+        if sy > 0:
+            both = [mirror(b, Plane.XY) for b in both]
+        corner = Pos(sx * p.cell_w / 2, 0, sy * (p.cell_h / 2 - p.tape_t))
+        placed[name], placed[f"ref_tape_{name[-2:]}"] = corner * both
+    return parts, placed
 
 
 def mount_magnet_holders(p: Params) -> Mount:
-    md, mt = magnet_pocket(p)
-    cuts = [Pos(x, y, 0) * Cylinder(md / 2, 2 * mt) for x, y in door_magnets(p)]
-    parts, placed = {}, {}
+    cuts = Locations(*door_magnets(p)) * _magnet_pocket_cutter(p)
     width, depth = holder_dims(p)
-    for name, (sx, sy) in holder_placements(p).items():
-        h = _holder_printed(p, sx, sy)
-        parts[name] = h
-        tape = _box2(0, p.holder_front_recess, width, p.holder_front_recess + depth,
-                     -p.tape_t, 0)
-        if sx > 0:
-            tape = mirror(tape, Plane.YZ)
-        both = [h, tape]
-        if sy > 0:
-            both = [mirror(b, Plane.XY) for b in both]
-        pos = Pos(sx * p.cell_w / 2, 0, sy * (p.cell_h / 2 - p.tape_t))
-        placed[name] = pos * both[0]
-        placed[f"ref_tape_{name[-2:]}"] = pos * both[1]
+    tape = _box2(0, p.holder_front_recess, width, p.holder_front_recess + depth,
+                 -p.tape_t, 0)
+    parts, placed = _corner_holders(p, lambda top: magnet_holder(p, top), tape)
     door_z = -p.cell_h / 2 + p.tape_t + tongue_t(p) + p.door_h / 2
     return Mount(cuts, parts, placed, door_z)
 
@@ -838,16 +859,18 @@ def mount_magnet_holders(p: Params) -> Mount:
 # Bottom holders carry the door on a ledge that reaches through a notch in the acrylic
 # into a pocket in the back of the frame border (bottom corners, invisible from the
 # front). Top holders carry a magnet facing a magnet in each top frame corner.
+def ledge_pocket_centres(p: Params) -> list[Location]:
+    """Centres of the two ledge pockets on the door back (door coordinates)."""
+    between = p.door_w - 2 * p.ledge_pocket_x0 - p.ledge_pocket_w   # centre to centre
+    cy = -p.door_h / 2 + p.ledge_pocket_y0 + p.ledge_pocket_h / 2
+    return Pos(0, cy) * GridLocations(between, 0, 2, 1)
+
+
 def ledge_pockets(p: Params) -> list[tuple[float, float, float, float]]:
     """(x0, x1, y0, y1) of the two ledge pockets in the door back (door coordinates)."""
-    W, H = p.door_w, p.door_h
-    out = []
-    for s in (-1, 1):
-        xa = s * (W / 2 - p.ledge_pocket_x0)
-        xb = s * (W / 2 - p.ledge_pocket_x0 - p.ledge_pocket_w)
-        y0 = -H / 2 + p.ledge_pocket_y0
-        out.append((min(xa, xb), max(xa, xb), y0, y0 + p.ledge_pocket_h))
-    return out
+    w, h = p.ledge_pocket_w, p.ledge_pocket_h
+    return [(x - w / 2, x + w / 2, y - h / 2, y + h / 2)
+            for x, y in _xy(ledge_pocket_centres(p))]
 
 
 def ledge_pocket_depth(p: Params) -> float:
@@ -871,17 +894,15 @@ def ledge_profile(p: Params) -> dict[str, float]:
 
 def top_magnets(p: Params) -> list[tuple[float, float]]:
     """(x, y) of the door's top magnets: top frame corners, under the acrylic."""
-    mx = p.door_w / 2 - p.frame_w / 2
     my = p.door_h / 2 - p.frame_w / 2
-    return [(-mx, my), (mx, my)]
+    return _xy(Pos(0, my) * GridLocations(p.door_w - p.frame_w, 0, 2, 1))
 
 
 def bottom_magnets(p: Params) -> list[tuple[float, float]]:
     """(x, y) of the door's bottom magnets: in the bottom rail beside the ledge pockets
     (under the acrylic). They keep the bottom from sliding forward off the ledges."""
-    mx = p.door_w / 2 - p.bottom_magnet_x_in
     my = p.door_h / 2 - p.frame_w / 2
-    return [(-mx, -my), (mx, -my)]
+    return _xy(Pos(0, -my) * GridLocations(p.door_w - 2 * p.bottom_magnet_x_in, 0, 2, 1))
 
 
 def ledge_holder_dims(p: Params) -> tuple[float, float]:
@@ -902,12 +923,12 @@ def ledge_holder(p: Params, top: bool = False) -> Part:
     yb = p.door_depth
     lp = ledge_profile(p)
     mz = lp["z_door"] + p.frame_w / 2                  # door magnet height (rail centre)
-    md, mt = magnet_pocket(p)
+    md, _ = magnet_pocket(p)
     block_h = max(mz + md / 2, lp["z_top"] if not top else 0.0) + p.holder_block_clear
-    h = _box2(xw, yb, xw + width, yb + depth, 0, p.holder_base_t)
-    h += _box2(xw, yb, xw + width, yb + p.holder_block_depth, 0, block_h)
+    base = _box2(xw, yb, xw + width, yb + depth, 0, p.holder_base_t)
+    raised = [_box2(xw, yb, xw + width, yb + p.holder_block_depth, 0, block_h)]   # block
     mx = p.gap_side + (p.frame_w / 2 if top else p.bottom_magnet_x_in)
-    h -= _cyl_along("y", (mx, yb, mz), md, 2 * mt)
+    pocket = Pos(mx, yb, mz) * _FACING_FRONT * _magnet_pocket_cutter(p)
     if not top:
         x0 = p.gap_side + p.ledge_pocket_x0 + p.ledge_side_clear
         x1 = p.gap_side + p.ledge_pocket_x0 + p.ledge_pocket_w - p.ledge_side_clear
@@ -915,54 +936,37 @@ def ledge_holder(p: Params, top: bool = False) -> Part:
         prof = Polygon((yb + o, lp["z_root"] - o), (yb, lp["z_root"]),
                        (lp["y_tip"], lp["z_tip_under"]), (lp["y_tip"], lp["z_top"]),
                        (yb + o, lp["z_top"]), align=None)
-        ledge = Plane.YZ * extrude(prof, x1 - x0)
-        h += ledge.translate((x0 - ledge.bounding_box().min.X, 0, 0))
-    return h
+        raised.append(extrude(Plane.YZ.offset(x0) * prof, x1 - x0, dir=(1, 0, 0)))  # ledge
+    return base + raised - pocket
 
 
 def acrylic_notches(p: Params) -> Sketch:
     """Square notches at the two bottom corners (behind the frame border) with a relief
     hole at each inner corner (drill first, then two saw cuts)."""
     W, H, n, o = p.door_w, p.door_h, p.ledge_notch, p.cut_overshoot
-    out = None
-    for s in (-1, 1):
-        xe, xi = s * (W / 2 + o), s * (W / 2 - n)
-        sk = _rect(min(xe, xi), -H / 2 - o, max(xe, xi), -H / 2 + n)
-        sk += _disk(xi, -H / 2 + n, p.notch_relief_d / 2)
-        out = sk if out is None else out + sk
-    return out
+    # one notch with its inner corner on the origin, open towards +X and -Y
+    notch = (Rectangle(n + o, n + o, align=(Align.MIN, Align.MAX))
+             + Circle(p.notch_relief_d / 2))
+    right = Pos(W / 2 - n, -H / 2 + n) * notch
+    return right + mirror(right, Plane.YZ)
 
 
 def mount_ledge_holders(p: Params) -> Mount:
-    md, mt = magnet_pocket(p)
-    cuts = [Pos(x, y, 0) * Cylinder(md / 2, 2 * mt)
-            for x, y in top_magnets(p) + bottom_magnets(p)]
-    dpt, c = ledge_pocket_depth(p), p.ledge_mouth_chamfer
-    for x0, x1, y0, y1 in ledge_pockets(p):
-        cuts.append(_box2(x0, y0, x1, y1, -p.cut_overshoot, dpt))
-        # 45 deg lead-in at the mouth (widens towards the bed: no overhang > 45 deg)
-        mouth = Rectangle(x1 - x0 + 2 * c, y1 - y0 + 2 * c)
-        cuts.append(Pos((x0 + x1) / 2, (y0 + y1) / 2, 0) * extrude(mouth, c, taper=45))
-    notches = acrylic_notches(p)
-    parts, placed = {}, {}
+    w, h, c, o = p.ledge_pocket_w, p.ledge_pocket_h, p.ledge_mouth_chamfer, p.cut_overshoot
+    # one ledge pocket at the origin, mouth on the door back (XY), pocket into +Z
+    pocket = Pos(0, 0, -o) * Box(w, h, ledge_pocket_depth(p) + o,
+                                 align=(Align.CENTER, Align.CENTER, Align.MIN))
+    # 45 deg lead-in at the mouth (widens towards the bed: no overhang > 45 deg). The
+    # cutter flares (rule 5); the door's edges exist only after the cut.
+    mouth = extrude(Rectangle(w + 2 * c, h + 2 * c), c, taper=45)
+    cuts = (Locations(*(top_magnets(p) + bottom_magnets(p))) * _magnet_pocket_cutter(p)
+            + ledge_pocket_centres(p) * pocket + ledge_pocket_centres(p) * mouth)
     width, depth = ledge_holder_dims(p)
-    for name, (sx, sy) in holder_placements(p).items():
-        h = ledge_holder(p, top=sy > 0)
-        if sx > 0:
-            h = mirror(h, Plane.YZ)
-        parts[name] = h
-        xw = p.holder_wall_gap
-        tape = _box2(xw, p.door_depth, xw + width, p.door_depth + depth, -p.tape_t, 0)
-        if sx > 0:
-            tape = mirror(tape, Plane.YZ)
-        both = [h, tape]
-        if sy > 0:
-            both = [mirror(b, Plane.XY) for b in both]
-        pos = Pos(sx * p.cell_w / 2, 0, sy * (p.cell_h / 2 - p.tape_t))
-        placed[name] = pos * both[0]
-        placed[f"ref_tape_{name[-2:]}"] = pos * both[1]
+    xw = p.holder_wall_gap
+    tape = _box2(xw, p.door_depth, xw + width, p.door_depth + depth, -p.tape_t, 0)
+    parts, placed = _corner_holders(p, lambda top: ledge_holder(p, top), tape)
     door_z = -p.cell_h / 2 + p.gap_tb + p.door_h / 2
-    return Mount(cuts, parts, placed, door_z, notches)
+    return Mount(cuts, parts, placed, door_z, acrylic_notches(p))
 
 
 MOUNTS: dict[str, Callable[[Params], Mount]] = {
