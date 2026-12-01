@@ -12,7 +12,8 @@ from tools.buildtree import trace_build
 
 MODEL = """
     from functools import lru_cache
-    from build123d import Align, Axis, Box, Circle, Cylinder, Plane, Pos, Rot, extrude, fillet
+    from build123d import (Align, Axis, Box, Circle, Cylinder, Face, Part, Plane, Pos, Rot,
+                           extrude, fillet)
 
     def margin(x):                       # no geometry: not in the tree
         return x + 1
@@ -42,6 +43,35 @@ MODEL = """
 
     def moved():
         return Box(1, 1, 1).move(Pos(5, 0, 0))
+
+    def row():
+        for i in range(2):
+            yield Pos(i * 10, 0, 0) * Box(1, 1, 1)
+
+    def rows():
+        return list(row())
+
+    def tolerant():
+        try:
+            Part(1, 2, 3, 4, 5, 6)                   # a constructor that raises
+        except Exception:
+            pass
+        try:
+            fillet(Box(1, 1, 1).edges(), 5)          # an operation that raises
+        except Exception:
+            pass
+        return Face.make_rect(4, 5)
+
+    def nest(n):
+        return Box(1, 1, 1) if n == 0 else nest(n - 1)
+
+    def busy():
+        for i in range(300):
+            margin(i)
+        return {"a": Box(1, 1, 1), "b": (Box(2, 2, 2) + Pos(5, 0, 0) * Box(1, 1, 1)).solids()[0]}
+
+    def huge(n=10 ** 5000, text="x" * 100000):
+        return Box(1, 1, 1)
 
     def broken():
         Box(1, 1, 1)
@@ -111,6 +141,7 @@ def test_nodes_describe_the_call(model):
     plate = by_name["plate"][0]
     assert plate["kind"] == "function" and plate["args"] == "w=20"
     assert lines[plate["line"] - 1] == "def plate(w):"
+    assert lines[by_name["blank"][0]["line"] - 1] == "def blank(w):"      # not its decorator
     assert plate["result"]["type"] == "Part" and plate["ms"] >= by_name["fillet"][0]["ms"] > 0
 
 
@@ -208,6 +239,65 @@ def test_tracing_leaves_no_hook_behind_and_passes_exceptions_on(model):
     assert sys.getprofile() is before
 
 
+def test_generator_steps_keep_their_own_source_line(model):
+    mod, root = model
+    _, tree, _ = trace_build(mod.rows, [root])
+    nodes = [n for _, n in flat(tree["root"])]
+    assert [n["name"] for n in nodes] == ["rows", "Box", "place", "Box", "place"]
+    assert {n["src"] for n in nodes[1:]} == {"yield Pos(i * 10, 0, 0) * Box(1, 1, 1)"}
+
+
+def test_failed_calls_leave_no_step_and_classmethods_are_constructors(model):
+    mod, root = model
+    result, tree, shapes = trace_build(mod.tolerant, [root])
+    nodes = [n for _, n in flat(tree["root"])]
+    assert [(n["kind"], n["name"]) for n in nodes] == [
+        ("function", "tolerant"), ("create", "Box"), ("create", "Face.make_rect")]
+    assert nodes[2]["args"] == "width=4, height=5"       # no cls, no default plane
+    assert shapes[2] is result and set(shapes) == {1, 2}
+
+
+def test_deep_recursion_is_recorded(model):
+    mod, root = model
+    _, tree, _ = trace_build(lambda: mod.nest(600), [root])
+    depth, node = 0, tree["root"]
+    while node.get("children"):
+        depth, node = depth + 1, node["children"][0]
+    assert depth == 601 and node["name"] == "Box"
+
+
+def test_calls_without_geometry_do_not_use_up_the_tree(model, monkeypatch):
+    mod, root = model
+    import tools.buildtree as bt
+    monkeypatch.setattr(bt, "MAX_NODES", 50)             # busy() calls margin() 300 times
+    _, tree, _ = trace_build(mod.busy, [root])
+    assert not tree["truncated"] and tree["steps"] == 5
+    assert set(tree["parts"]) == {"a", "b"}              # "b": a solid picked from a step's result
+    names = {n["id"]: n["name"] for _, n in flat(tree["root"])}
+    assert names[tree["parts"]["b"]["result"]] == "fuse"
+
+
+def test_odd_arguments_are_shortened_not_fatal(model):
+    mod, root = model
+    _, tree, _ = trace_build(lambda: mod.huge(10 ** 4999, "y" * 100000), [root])
+    assert tree["root"]["name"] == "huge"
+    assert tree["root"]["args"].startswith("n=?, text='yyyy") and len(tree["root"]["args"]) < 60
+
+
+def test_a_profiler_that_was_installed_is_restored(model):
+    mod, root = model
+
+    def mine(frame, event, arg):
+        pass
+
+    sys.setprofile(mine)
+    try:
+        trace_build(mod.knob, [root])
+        assert sys.getprofile() is mine
+    finally:
+        sys.setprofile(None)
+
+
 def test_nothing_recorded_gives_no_tree(model):
     mod, root = model
     assert trace_build(lambda: mod.margin(1), [root]) == (2, None, {})
@@ -232,8 +322,16 @@ def test_tree_is_capped(model, monkeypatch):
     assert tree["truncated"] and len(list(flat(tree["root"]))) <= 6
 
 
-def test_build_writes_the_tree(tmp_path):
+def test_build_writes_the_tree(tmp_path, monkeypatch):
+    import tools.buildtree as bt
     from tools.build import BUILD_TREE, export_model
+
+    (tmp_path / "example_bracket").mkdir()
+    with monkeypatch.context() as m:                     # a failed capture: no stale file
+        m.setattr(bt.Tracer, "_summary", lambda self, shape: 1 / 0)
+        (tmp_path / "example_bracket" / BUILD_TREE).write_text("{}")
+        export_model("example_bracket", tmp_path)
+        assert not (tmp_path / "example_bracket" / BUILD_TREE).exists()
 
     export_model("example_bracket", tmp_path)
     tree = json.loads((tmp_path / "example_bracket" / BUILD_TREE).read_text())

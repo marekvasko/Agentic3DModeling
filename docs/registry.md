@@ -113,6 +113,22 @@ under a profile hook (`sys.setprofile`, `tools/buildtree.py`) that records the c
 entering model code and build123d, and writes `exports/<model>/buildtree.json`. What
 follows from that:
 
+- a function with a cached result (`lru_cache`) appears where it actually ran, once;
+- generators, comprehensions and lambdas belong to the function they are written in;
+- model code written in build123d's *builder mode* (`with BuildPart() as bp:`) gets its
+  steps listed, but without the links between them (the builder passes shapes on
+  internally), so a part's scene shows little more than the final `bp.part`. The models
+  here use algebra mode (`a + b`, `Pos(...) * shape`);
+- only `build()` is recorded, not `assembly()` or `sketches()`;
+- what build123d does inside a step is not shown, and neither are selections
+  (`.edges()`, `.filter_by()`, ...);
+- a part that reaches `build()`'s result without a recorded step (say, built with raw
+  OCP calls) has no tree of its own; its scene shows the whole tree. A shape changed
+  through an attribute (`shape.position = ...`) is not a step either;
+- a tree stops at 20 000 nodes (functions that made no geometry do not count) and
+  says so; parts finished after that point have no tree of their own;
+- capturing never fails a build: if it goes wrong the model is exported without a tree.
+
 Besides what the page shows, `buildtree.json` (format 1, described field by field at
 the top of `tools/buildtree.py`) records what a viewer of step geometry needs:
 
@@ -129,15 +145,6 @@ Readers ignore fields they do not know; the page shows no tree (and no error) fo
 `format` other than the one it reads. The shapes of the steps are not exported:
 `trace_build` hands them to `tools/build.py` (`{step id: shape}`), which does not use
 them yet.
-
-- a function with a cached result (`lru_cache`) appears where it actually ran, once;
-- only `build()` is recorded, not `assembly()` or `sketches()`;
-- what build123d does inside a step is not shown, and neither are selections
-  (`.edges()`, `.filter_by()`, ...);
-- a part that reaches `build()`'s result without a recorded step (say, built with raw
-  OCP calls) has no tree of its own; its scene shows the whole tree;
-- a tree stops at 20 000 nodes and says so;
-- capturing never fails a build: if it goes wrong the model is exported without a tree.
 
 Like viewer data, the tree is not part of the zip. Every version gets one, old commits
 included, because the registry builds all of them with its current `tools/`.

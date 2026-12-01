@@ -10,7 +10,9 @@ under a profile hook (``sys.setprofile``) and records two kinds of calls:
 Whatever build123d does inside a step stays hidden, so the tree reads like the model's
 source: the functions it calls, and inside each the shapes it makes and combines, in the
 order Python evaluated them. Functions that make no geometry are left out. A function
-whose result is cached (``lru_cache``) appears where it actually ran, i.e. once.
+whose result is cached (``lru_cache``) appears where it actually ran, i.e. once - and not
+at all if it already ran before the trace started. Generators, comprehensions and lambdas
+of the model belong to the function they are written in.
 
 Each step also remembers which earlier steps made the shapes it was given (``inputs``).
 Following those links back from a printable part gives the steps that part consists of
@@ -20,7 +22,7 @@ Output (``exports/<model>/buildtree.json``, written by ``tools/build.py``)::
 
     {"format": 1, "steps": 42, "truncated": false,
      "root": {"id": 0, "kind": "function", "name": "build", "args": "", "ms": 310.2,
-              "file": "models/x/model.py", "line": 22,       # where it is defined
+              "file": "models/x/model.py", "line": 22,       # its ``def``; "src": the call
               "result": {"type": "Part", "bbox": [30, 40, 40], "volume": 8123.4},
               "output": 9,                                   # the step that made what it returned
               "children": [
@@ -207,13 +209,14 @@ class Tracer:
         kind = self._kinds.get(code)
         if kind is None:
             path = os.path.realpath(code.co_filename)
-            if code.co_flags & _GENERATOR:
-                kind = _IGNORE
-            elif path.startswith(self._lib):
-                kind = _STEP
+            generator = bool(code.co_flags & _GENERATOR)
+            if path.startswith(self._lib):
+                # a generator is entered again at every resume: never one step
+                kind = _IGNORE if generator else _STEP
             elif any(path.startswith(r) for r in self._roots):
-                # comprehensions and lambdas are part of the function they are written in
-                kind = _INLINE if code.co_name.startswith("<") else _FUNCTION
+                # comprehensions, lambdas and generators are part of the function they are
+                # written in (a generator body runs whenever its consumer asks for a value)
+                kind = _INLINE if generator or code.co_name.startswith("<") else _FUNCTION
             else:
                 kind = _IGNORE
             self._kinds[code] = kind
@@ -230,7 +233,7 @@ class Tracer:
             node = _Node("function", code.co_qualname if hasattr(code, "co_qualname")
                          else code.co_name)
             node.args = self._args(frame, simple_only=True)
-            node.file, node.line = self._file(code.co_filename), code.co_firstlineno
+            node.file, node.line = self._file(code.co_filename), self._def_line(code)
             node.src = self._call_site(frame)[2]
             node.parent = self._stack[-1][1]
             node.parent.children.append(node)
@@ -261,6 +264,8 @@ class Tracer:
         if name in DUNDERS:
             kind, label = DUNDERS[name]
             label = label or (cls or type(this)).__name__
+        elif names[:1] == ("cls",) and isinstance(local.get("cls"), type):
+            kind, label = "create", f"{local['cls'].__name__}.{name}"   # Face.make_rect(...)
         else:
             kind = ("boolean" if name in BOOLEANS else
                     "transform" if name in TRANSFORMS else "operation")
@@ -299,6 +304,8 @@ class Tracer:
         made, node.obj = (node.obj if node.obj is not None else ret), None
         if not isinstance(made, self._Shape) or isinstance(made, self._Vertex):
             return
+        if node.kind == "create" and getattr(made, "wrapped", None) is None:
+            return                       # the constructor raised: there is no shape
         if node.kind != "create" and id(made) in self._producer and not node.inputs:
             return                       # a getter handing out a shape made earlier
         node.obj = made
@@ -313,6 +320,10 @@ class Tracer:
 
     def _end_function(self, ret) -> None:
         _, node = self._stack.pop()
+        if not node.children:            # made no geometry: not part of the tree
+            node.parent.children.pop()   # (it is the last child: nothing ran after it yet)
+            self._count -= 1
+            return
         node.ms = round((time.perf_counter() - self._overhead - node.t0) * 1000, 2)
         if isinstance(ret, self._Shape):
             start = time.perf_counter()
@@ -332,6 +343,17 @@ class Tracer:
                 os.path.relpath(path, os.path.dirname(root.rstrip(os.sep))).replace(os.sep, "/")
             self._files[filename] = short
         return short
+
+    def _def_line(self, code) -> int:
+        """Line of the ``def`` (``co_firstlineno`` is the first decorator's)."""
+        first = code.co_firstlineno
+        for line in range(first, first + 30):
+            text = linecache.getline(code.co_filename, line).lstrip()
+            if text.startswith(("def ", "async def ")):
+                return line
+            if not text:
+                break
+        return first
 
     def _call_site(self, frame) -> tuple[str, int, str]:
         """(file, line, source line) of the model code that made the call."""
@@ -353,11 +375,13 @@ class Tracer:
             extra = bool(code.co_flags & _VARARGS) + bool(code.co_flags & _VARKW)
             defaults: dict[str, Any] = {}
             fn = frame.f_globals.get(code.co_name)
-            if getattr(fn, "__code__", None) is not code and names[:1] == ("self",):
-                owner = type(frame.f_locals.get("self"))
+            if getattr(fn, "__code__", None) is not code and names[:1] in (("self",), ("cls",)):
+                first = frame.f_locals.get(names[0])
+                owner = first if names[0] == "cls" and isinstance(first, type) else type(first)
                 fn = next((vars(c)[code.co_name] for c in owner.__mro__
                            if code.co_name in vars(c)), None)
                 fn = getattr(fn, "fget", fn)             # property
+                fn = getattr(fn, "__func__", fn)         # classmethod / staticmethod
                 fn = getattr(fn, "__wrapped__", fn)
             if getattr(fn, "__code__", None) is code:
                 positional = code.co_varnames[:code.co_argcount]
@@ -371,8 +395,8 @@ class Tracer:
         """``name=value, ...`` of a call, without arguments left at their default."""
         names, defaults = self._signature(frame)
         local = frame.f_locals
-        return self._pairs(((n, local[n]) for n in names if n in local
-                            and not (n == "self" and (skip_self or simple_only))),
+        hidden = ("self", "cls") if skip_self or simple_only else ()
+        return self._pairs(((n, local[n]) for n in names if n in local and n not in hidden),
                            defaults, simple_only)
 
     def _constructor_args(self, cls: type, frame) -> str:
@@ -403,7 +427,10 @@ class Tracer:
                 continue
             if value is None or (isinstance(value, (tuple, dict)) and not value):
                 continue
-            text = self._fmt(value, simple_only)
+            try:
+                text = self._fmt(value, simple_only)
+            except Exception:  # noqa: BLE001 - one odd argument must not cost the whole tree
+                text = "?"
             if text is None:
                 continue
             size += len(text) + len(name) + 3
@@ -418,14 +445,14 @@ class Tracer:
         anything but plain values)."""
         if isinstance(v, bool) or v is None:
             return repr(v)
+        if isinstance(v, enum.Enum):     # before int / str: IntEnum, StrEnum
+            return v.name
         if isinstance(v, int):
-            return str(v)
+            return str(v) if abs(v) < 10 ** 15 else f"{float(v):.3g}"
         if isinstance(v, float):
             return _num(v)
         if isinstance(v, str):
             return repr(v if len(v) <= 30 else v[:29] + "…")
-        if isinstance(v, enum.Enum):
-            return v.name
         if isinstance(v, self._Vector):
             return f"({_num(v.X)}, {_num(v.Y)}, {_num(v.Z)})"
         if isinstance(v, self._Location):
@@ -537,11 +564,16 @@ class Tracer:
 
     def tree(self, result: Any = None) -> dict:
         """The recorded tree as JSON-able data; ``result``: what ``build()`` returned."""
-        def has_steps(n: _Node) -> bool:
-            n.children = [c for c in n.children if c.kind != "function" or has_steps(c)]
-            return bool(n.children)
-
-        has_steps(self.root)
+        # Functions that made nothing were dropped as they returned; what is left of them
+        # are calls that never returned. Children first, without recursion: a tree can be
+        # deeper than the interpreter's stack allows.
+        every, todo = [], [self.root]
+        while todo:
+            n = todo.pop()
+            every.append(n)
+            todo.extend(n.children)
+        for n in reversed(every):
+            n.children = [c for c in n.children if c.kind != "function" or c.children]
         root = self.root.children[0] if len(self.root.children) == 1 else self.root
         root.parent = None
         order: list[_Node] = []
@@ -555,6 +587,8 @@ class Tracer:
         parts: dict[str, dict] = {}
         for name, shape in (result.items() if isinstance(result, dict) else ()):
             start = self._producer.get(id(shape))
+            if start is None:            # a solid picked out of a shape a step made
+                start = self._producer.get(id(getattr(shape, "topo_parent", None)))
             if start is None or start.id < 0:
                 continue                 # not made by a step we saw: no tree for this part
             seen: set[int] = set()
@@ -621,4 +655,8 @@ def trace_build(fn: Callable[[], Any], roots: Iterable[Path]) -> BuildTrace:
     except Exception as e:  # noqa: BLE001 - the build itself is fine
         print(f"  build tree not captured: {type(e).__name__}: {e}")
         return BuildTrace(result, None, {})
-    return BuildTrace(result, tree, shapes) if tree["steps"] else BuildTrace(result, None, {})
+    if not tree["steps"]:
+        if tree["truncated"]:
+            print(f"  build tree not captured: over {MAX_NODES} calls before the first shape")
+        return BuildTrace(result, None, {})
+    return BuildTrace(result, tree, shapes)

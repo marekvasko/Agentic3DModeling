@@ -147,7 +147,7 @@ async function showModel(token, model, ver) {
     picker.setAttribute("aria-expanded", open);
   };
   document.onclick = (e) => { if (!menu.contains(e.target)) toggleMenu(false); };
-  document.onkeydown = (e) => { if (e.key === "Escape") { toggleMenu(false); setDrawer(false); } };
+  document.onkeydown = (e) => { if (e.key === "Escape") { toggleMenu(false); setDrawer(false); closeCover(); } };
   const link = (href, ic, label, title) => h("a", { class: "barlink", href, title }, icon(ic), label);
   setBar(
     [h("span", { class: "sep" }, "/"), h("a", { class: "model", href: `/m/${model}` }, icon("box"), model),
@@ -217,9 +217,12 @@ async function showModel(token, model, ver) {
     if (open) tree.show(scene);
     window.dispatchEvent(new Event("resize"));     // the canvas gets the room that is left
   };
-  const treeBtn = tree && h("button", { class: "treebtn", "aria-pressed": "false",
+  const treeBtn = tree && h("button", { class: "treebtn", "aria-pressed": "false", "aria-label": "Build tree",
       title: "What the model's build() did, step by step", onclick: () => setTree(treeBox.hidden) },
     icon("tree"), h("span", { class: "label" }, "Build tree"));
+  // On a narrow window the tree lies over the canvas: get it out of the way (without
+  // forgetting that it was wanted) when the model is what is asked for.
+  const closeCover = () => { if (tree && !treeBox.hidden && innerWidth < TREE_BESIDE_PX) setTree(false, false); };
   const showScene = (name) => {
     scene = name;
     for (const b of tabs.children) b.setAttribute("aria-selected", b.dataset.scene === name);
@@ -284,7 +287,7 @@ async function showModel(token, model, ver) {
       h("div", { class: "tablewrap" }, h("table", {},
         h("tr", {}, ["Part", "Size X × Y × Z (mm)", "Volume", "Download", "Open in"].map((t) => h("th", {}, t))),
         parts.map(([name, p]) => h("tr", {},
-          h("td", {}, v.scenes.includes(name) ? h("a", { href: `#${name}`, onclick: (e) => { e.preventDefault(); showScene(name); } }, name) : name),
+          h("td", {}, v.scenes.includes(name) ? h("a", { href: `#${name}`, onclick: (e) => { e.preventDefault(); closeCover(); showScene(name); } }, name) : name),
           h("td", { class: "num" }, p.bbox_mm.join(" × ")),
           h("td", { class: "num" }, `${p.volume_cm3} cm³`),
           h("td", { class: "actions" }, dl(p.stl, "STL"), dl(p.step, "STEP")),
@@ -338,8 +341,9 @@ async function showModel(token, model, ver) {
     try { wanted = decodeURIComponent(location.hash.slice(1)); } catch { /* malformed hash */ }
     let open = null;
     try { open = localStorage.getItem("buildtree"); } catch { /* private mode */ }
-    // open unless it was closed before; on a small screen it would cover the model
-    if (tree && (open === "1" || (open == null && innerWidth >= TREE_BESIDE_PX))) setTree(true, false);
+    // open unless it was closed before; on a small screen it would cover the model, so
+    // there it only opens when asked for
+    if (tree && open !== "0" && innerWidth >= TREE_BESIDE_PX) setTree(true, false);
     showScene(v.scenes.includes(wanted) ? wanted : v.scenes[0]);
   }
 }
@@ -351,7 +355,10 @@ async function showModel(token, model, ver) {
 // thousands of steps costs nothing until it is looked at.
 const TREE_BESIDE_PX = 1000;   // narrower windows show the tree over the canvas, on demand
 const TREE_AUTO_OPEN_ROWS = 40;
-const STEP_GLYPH = { function: "ƒ", create: "■", transform: "↗", operation: "●", fuse: "+", cut: "−", intersect: "∩" };
+const TREE_MAX_INDENT = 10;    // levels; deeper rows are not indented further
+const STEP_KINDS = ["function", "create", "boolean", "transform", "operation"];
+const KIND_GLYPH = { function: "ƒ", create: "■", boolean: "◆", transform: "↗", operation: "●" };
+const BOOLEAN_GLYPH = { fuse: "+", cut: "−", intersect: "∩" };
 const num = (x) => String(+x.toFixed(x < 10 ? 2 : 1));
 const resultText = (r) => r && [
   r.type,
@@ -363,20 +370,36 @@ const resultText = (r) => r && [
 const TREE_FORMAT = 1;         // the buildtree.json this page reads; fields it does not know are ignored
 
 function buildTree(box, v, gh, close, unsupported) {
-  let data = null, keep = null, shown = null, selected = null;
+  let data = null, loading = null, keep = null, shown = null, selected = null, current = null;
   const byId = new Map(), parentOf = new Map(), rows = new Map();
   const scope = h("span", { class: "bt-scope" });
-  const list = h("div", { class: "bt-list", role: "tree" });
+  const note = h("p", { class: "bt-note", role: "status" });
+  const list = h("div", { class: "bt-list", role: "tree", "aria-label": "Build tree" });
+  const say = (text = "") => { note.textContent = text; };
   const kidsOf = (n) => (n.children || []).filter((c) => !keep || keep.has(c.id));
-  const source = (n) => gh && n.file && !n.file.startsWith("/") && n.line
-    ? `${gh}/blob/${v.commit}/${n.file.split("/").map(encodeURIComponent).join("/")}#L${n.line}` : null;
+  const kindOf = (n) => (STEP_KINDS.includes(n.kind) ? n.kind : "operation");
+  const glyph = (n) => (n.kind === "boolean" && Object.hasOwn(BOOLEAN_GLYPH, n.name) ? BOOLEAN_GLYPH[n.name] : KIND_GLYPH[kindOf(n)]);
+  // Link to the line on GitHub; only for a plain path inside the repository.
+  const source = (n) => {
+    const segs = typeof n.file === "string" ? n.file.split("/") : [];
+    if (!gh || !Number.isInteger(n.line) || !segs.length || segs.some((seg) => !seg || seg === "." || seg === "..")) return null;
+    return `${gh}/blob/${v.commit}/${segs.map(encodeURIComponent).join("/")}#L${n.line}`;
+  };
 
   const setOpen = (id, open) => {
     const r = rows.get(id);
     if (!r || !r.kids.length) return;
     if (open && !r.sub.childElementCount) r.sub.append(...r.kids.map((c) => row(c, r.depth + 1)));
     r.sub.hidden = !open;
-    r.item.setAttribute("aria-expanded", String(open));
+    r.head.setAttribute("aria-expanded", String(open));
+  };
+  // One row is in the tab order (the tree is one tab stop; arrow keys move inside it).
+  const setCurrent = (id, focus) => {
+    rows.get(current)?.head.setAttribute("tabindex", "-1");
+    current = id;
+    const head = rows.get(id)?.head;
+    head?.setAttribute("tabindex", "0");
+    if (focus) head?.focus({ preventScroll: true });
   };
   // Make a node's row exist (open the functions it is in), scroll to it and flash it.
   const reveal = (id) => {
@@ -385,6 +408,7 @@ function buildTree(box, v, gh, close, unsupported) {
     for (const p of path) setOpen(p, true);
     const r = rows.get(id);
     if (!r) return;
+    setCurrent(id, true);
     r.head.scrollIntoView({ block: "center", behavior: "smooth" });
     r.head.classList.remove("flash");
     void r.head.offsetWidth;            // restart the animation
@@ -393,65 +417,85 @@ function buildTree(box, v, gh, close, unsupported) {
   const select = (id) => {
     const was = selected;
     if (was != null) {
-      rows.get(was)?.head.removeAttribute("aria-selected");
+      rows.get(was)?.head.setAttribute("aria-selected", "false");
       rows.get(was)?.detail.replaceChildren();
     }
     selected = was === id ? null : id;
     if (selected == null) return;
     const n = byId.get(id), r = rows.get(id), href = source(n);
+    const from = (n.inputs || []).filter((i) => byId.has(i) && (!keep || keep.has(i)));
     r.head.setAttribute("aria-selected", "true");
     r.detail.append(...clean([
       n.src && h("code", { class: "bt-src" }, n.src),
-      h("div", {}, [resultText(n.result), `${n.ms} ms`].filter(Boolean).join(" · ")),
-      n.inputs?.length > 0 && h("div", {}, "made from ", n.inputs.map((i) => {
-        const from = byId.get(i);
-        return h("button", { class: "bt-ref", title: "Show this step", onclick: () => reveal(i) }, `#${i} ${from?.name ?? ""}`);
-      })),
+      h("div", {}, [resultText(n.result), n.ms != null && `${n.ms} ms`].filter(Boolean).join(" · ")),
+      from.length > 0 && h("div", {}, "made from ", from.map((i) =>
+        h("button", { class: "bt-ref", title: "Show this step", onclick: () => reveal(i) }, `#${i} ${byId.get(i).name}`))),
       href && h("a", { href, target: "_blank", rel: "noopener" }, icon("code"),
         ` ${n.file}:${n.line}`, n.kind === "function" ? " (definition)" : ""),
     ]));
+  };
+  const onKey = (e, n) => {
+    if (e.target !== e.currentTarget) return;       // a key on the chevron is the chevron's
+    const r = rows.get(n.id), open = r.kids.length > 0 && !r.sub.hidden;
+    const visible = () => [...list.querySelectorAll(".bt-row")].filter((el) => el.offsetParent);
+    const go = (el) => { if (el) { setCurrent(+el.dataset.id, true); el.scrollIntoView({ block: "nearest" }); } };
+    const step = (by) => { const all = visible(); go(all[all.indexOf(r.head) + by]); };
+    const keys = {
+      Enter: () => select(n.id),
+      " ": () => select(n.id),
+      ArrowDown: () => step(1),
+      ArrowUp: () => step(-1),
+      ArrowRight: () => (open ? step(1) : setOpen(n.id, true)),
+      ArrowLeft: () => (open ? setOpen(n.id, false) : go(rows.get(parentOf.get(n.id)?.id)?.head)),
+      Home: () => go(visible()[0]),
+      End: () => go(visible().at(-1)),
+    };
+    if (!Object.hasOwn(keys, e.key) || e.ctrlKey || e.metaKey || e.altKey) return;
+    e.preventDefault();
+    keys[e.key]();
   };
 
   function row(n, depth) {
     const kids = kidsOf(n);
     const toggle = (e) => { e.stopPropagation(); setOpen(n.id, sub.hidden); };
-    const head = h("div", { class: "bt-row", style: `--d:${depth}`, tabindex: "0",
+    const head = h("div", { class: `bt-row ${kindOf(n)}`, style: `--d:${Math.min(depth, TREE_MAX_INDENT)}`,
+        role: "treeitem", "aria-level": depth + 1, "aria-selected": "false", "aria-expanded": kids.length ? "false" : null,
+        tabindex: "-1", "data-id": n.id,
         title: [n.src, resultText(n.result)].filter(Boolean).join("\n"),
-        onclick: () => select(n.id),
-        onkeydown: (e) => {
-          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(n.id); }
-          if (e.key === "ArrowRight") setOpen(n.id, true);
-          if (e.key === "ArrowLeft") setOpen(n.id, false);
-        } },
+        onclick: () => { setCurrent(n.id); select(n.id); },
+        onkeydown: (e) => onKey(e, n) },
       kids.length ? h("button", { class: "bt-twist", "aria-label": "Show or hide the steps inside", tabindex: "-1", onclick: toggle }, icon("chevron"))
                   : h("span", { class: "bt-twist" }),
-      h("span", { class: `bt-kind ${n.kind}`, title: n.kind }, STEP_GLYPH[n.name] && n.kind === "boolean" ? STEP_GLYPH[n.name] : STEP_GLYPH[n.kind]),
+      h("span", { class: `bt-kind ${kindOf(n)}`, title: kindOf(n), "aria-hidden": "true" }, glyph(n)),
       h("span", { class: "bt-id" }, `#${n.id}`),
-      h("span", { class: "bt-name" }, n.name),
+      h("span", { class: "bt-name" }, String(n.name ?? "")),
       h("span", { class: "bt-args" }, n.args ? `(${n.args})` : n.kind === "function" ? "()" : ""),
       h("span", { class: "bt-dim" }, n.result?.bbox ? n.result.bbox.filter((x, i) => i < 2 || x > 0).map(num).join(" × ") : ""));
     if (n.kind === "function") head.ondblclick = toggle;
-    const detail = h("div", { class: "bt-detail", style: `--d:${depth}` });
+    const detail = h("div", { class: "bt-detail", style: `--d:${Math.min(depth, TREE_MAX_INDENT)}` });
     const sub = h("div", { class: "bt-kids", role: "group", hidden: true });
-    const item = h("div", { class: "bt-item", role: "treeitem", "aria-expanded": kids.length ? "false" : null }, head, detail, sub);
-    rows.set(n.id, { item, head, detail, sub, kids, depth });
-    return item;
+    rows.set(n.id, { head, detail, sub, kids, depth });
+    return h("div", { class: "bt-item", role: "none" }, head, detail, sub);
   }
 
   const expandAll = (open) => {
-    const walk = (n) => { setOpen(n.id, open); if (open) kidsOf(n).forEach(walk); };
-    if (open) walk(data.root);
-    else for (const id of rows.keys()) setOpen(id, id === data.root.id);
+    if (!data || !rows.size) return;                // still loading, or nothing to show
+    if (open) for (let todo = [data.root]; todo.length;) { const n = todo.pop(); setOpen(n.id, true); todo.push(...kidsOf(n)); }
+    else {
+      for (const id of rows.keys()) setOpen(id, id === data.root.id);
+      setCurrent(data.root.id);                     // the row that had the focus may be hidden now
+    }
   };
   const draw = (name) => {
     const ids = data.parts[name]?.nodes;
-    keep = ids ? new Set(ids) : null;
+    keep = Array.isArray(ids) ? new Set(ids) : null;
     rows.clear();
-    selected = null;
+    selected = current = null;
     let steps = 0;
     for (const [id, n] of byId) if (n.kind !== "function" && (!keep || keep.has(id))) steps++;
-    scope.textContent = `${ids ? name : "all parts"} · ${plural(steps, "step")}`;
+    scope.textContent = `${keep ? name : "all parts"} · ${plural(steps, "step")}`;
     list.replaceChildren(row(data.root, 0));
+    setCurrent(data.root.id);
     // open level by level while the tree still fits a screen or so
     let level = [data.root], count = 1;
     while (level.length) {
@@ -464,35 +508,43 @@ function buildTree(box, v, gh, close, unsupported) {
     if (count === 1) setOpen(data.root.id, true);
     list.scrollTop = 0;
   };
+  // One request, however often the scene changes while it is on its way. Resolves to
+  // false for a file written by newer tools than this page knows.
+  const load = () => (loading ||= api(fileUrl(v, "buildtree.json")).then((loaded) => {
+    if (loaded.format !== TREE_FORMAT || !loaded.root || !loaded.parts) return false;
+    for (const todo = [[loaded.root, null]]; todo.length;) {
+      const [n, parent] = todo.pop();
+      byId.set(n.id, n);
+      parentOf.set(n.id, parent);
+      for (const c of n.children || []) todo.push([c, n]);
+    }
+    data = loaded;
+    return true;
+  }).catch((e) => { loading = null; throw e; }));   // a failed load is tried again next time
 
   box.replaceChildren(
-    h("header", { class: "bt-head" }, h("strong", {}, "Build tree"), scope,
+    h("header", { class: "bt-head" }, h("strong", {}, "Build tree"), scope, h("span", { class: "bt-actions" },
       h("button", { class: "bt-btn", title: "Open every function", onclick: () => expandAll(true) }, "expand"),
       h("button", { class: "bt-btn", title: "Close all but the first level", onclick: () => expandAll(false) }, "collapse"),
-      h("button", { class: "bt-btn", title: "Hide the build tree", "aria-label": "Hide the build tree", onclick: close }, icon("close"))),
-    list);
+      h("button", { class: "bt-btn", title: "Hide the build tree", "aria-label": "Hide the build tree", onclick: close }, icon("close")))),
+    note, list);
 
   return {
     async show(name) {
       if (shown === name) return;
       shown = name;
       if (!data) {
-        list.replaceChildren(h("p", { class: "bt-note" }, "Loading…"));
+        say("Loading…");
         try {
-          const loaded = await api(fileUrl(v, "buildtree.json"));
-          // written by newer tools than this page knows: no tree rather than a wrong one
-          if (loaded.format !== TREE_FORMAT || !loaded.root || !loaded.parts) { shown = null; return unsupported(); }
-          const index = (n, parent) => { byId.set(n.id, n); parentOf.set(n.id, parent); (n.children || []).forEach((c) => index(c, n)); };
-          index(loaded.root, null);
-          data = loaded;
+          if (!await load()) { shown = null; return unsupported(); }
         } catch (e) {
           shown = null;
-          list.replaceChildren(h("p", { class: "bt-note" }, `The build tree could not be loaded: ${e.message}`));
-          return;
+          return say(`The build tree could not be loaded: ${e.message}`);
         }
+        if (shown !== name) return;                 // the scene changed meanwhile: that call draws
       }
-      draw(shown);
-      if (data.truncated) list.append(h("p", { class: "bt-note" }, "The build was too long to record in full; the tree stops early."));
+      draw(name);
+      say(data.truncated ? "The build was too long to record in full; the tree stops early." : "");
     },
   };
 }

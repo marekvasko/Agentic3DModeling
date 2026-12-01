@@ -174,15 +174,18 @@ body.fixed .viewer { min-height: 0; overflow: hidden; }
   border-left: 1px solid var(--line); font-size: 13px; line-height: 1.35;
   --create: var(--ok); --boolean: var(--pr); --transform: var(--tag); --operation: var(--accent);
 }
-.bt-head { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--line); }
-.bt-scope { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .7; }
+.bt-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--line); }
+/* the scope (part · steps) keeps its text: the buttons wrap below it when there is no room */
+.bt-scope { flex: 1 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .7; }
 .bt-btn { font: inherit; font-size: 12px; color: inherit; cursor: pointer; background: none; border: 1px solid var(--line);
   border-radius: 6px; padding: 1px 7px; display: inline-flex; align-items: center; min-height: 22px; }
 .bt-btn:hover { border-color: var(--tcv-theme-blue, var(--accent)); }
-.bt-list { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 0 12px; }
-.bt-note { margin: 10px 12px; opacity: .7; }
+.bt-list { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; padding: 4px 0 12px; }
+.bt-actions { display: flex; gap: 6px; margin-left: auto; }
+.bt-note { flex: none; margin: 10px 12px; opacity: .7; }
+.bt-note:empty { display: none; }
 .bt-row {
-  display: flex; align-items: center; gap: 5px; padding: 2px 10px 2px calc(6px + var(--d) * 14px);
+  display: flex; align-items: center; gap: 5px; padding: 2px 10px 2px calc(6px + var(--d) * 10px);
   cursor: pointer; white-space: nowrap; outline-offset: -2px;
 }
 .bt-row:hover { background: var(--tcv-bg-highlight-color, var(--chip)); }
@@ -192,7 +195,7 @@ body.fixed .viewer { min-height: 0; overflow: hidden; }
 .bt-twist { flex: none; width: 16px; height: 16px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer;
   display: inline-grid; place-items: center; opacity: .7; }
 .bt-twist .icon { transform: rotate(-90deg); transition: transform .12s; }
-.bt-item[aria-expanded="true"] > .bt-row .bt-twist .icon { transform: none; }
+.bt-row[aria-expanded="true"] .bt-twist .icon { transform: none; }
 .bt-kind { flex: none; width: 16px; height: 16px; border-radius: 4px; display: inline-grid; place-items: center;
   font-size: 11px; font-weight: 700; line-height: 1; color: var(--c); background: color-mix(in srgb, var(--c) 16%, transparent); }
 .bt-kind.function { --c: currentColor; font-style: italic; font-family: serif; font-size: 13px; opacity: .75; }
@@ -201,13 +204,13 @@ body.fixed .viewer { min-height: 0; overflow: hidden; }
 .bt-kind.transform { --c: var(--transform); }
 .bt-kind.operation { --c: var(--operation); font-size: 8px; }
 .bt-id { flex: none; min-width: 2.2em; text-align: right; font-size: 11px; opacity: .5; font-variant-numeric: tabular-nums; }
-.bt-name { flex: none; font-weight: 600; }
-.bt-item[aria-expanded] > .bt-row .bt-name { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.bt-name { flex: 0 1 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.bt-row.function .bt-name { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
 .bt-args { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; opacity: .65; font-size: 12px; }
-.bt-dim { flex: none; margin-left: auto; padding-left: 8px; font-size: 11px; opacity: .6; font-variant-numeric: tabular-nums; }
+.bt-dim { flex: 0 2 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-left: auto; padding-left: 8px; font-size: 11px; opacity: .6; font-variant-numeric: tabular-nums; }
 .bt-detail:empty { display: none; }
 .bt-detail {
-  margin: 2px 8px 6px calc(28px + var(--d) * 14px); padding: 6px 9px; display: grid; gap: 4px;
+  margin: 2px 8px 6px calc(28px + var(--d) * 10px); padding: 6px 9px; display: grid; gap: 4px;
   border-left: 2px solid var(--tcv-theme-blue, var(--accent)); background: color-mix(in srgb, currentColor 5%, transparent);
   border-radius: 0 6px 6px 0; font-size: 12px; overflow-wrap: anywhere;
 }
