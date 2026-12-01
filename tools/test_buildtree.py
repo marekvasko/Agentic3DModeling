@@ -12,7 +12,7 @@ from tools.buildtree import trace_build
 
 MODEL = """
     from functools import lru_cache
-    from build123d import Align, Axis, Box, Circle, Cylinder, Pos, Rot, extrude, fillet
+    from build123d import Align, Axis, Box, Circle, Cylinder, Plane, Pos, Rot, extrude, fillet
 
     def margin(x):                       # no geometry: not in the tree
         return x + 1
@@ -36,6 +36,12 @@ MODEL = """
 
     def build():
         return {"plate": plate(20), "knob": knob(), "spare": blank(20)}
+
+    def stood_up():
+        return Plane.XZ * Box(1, 2, 3)               # Shape.__rmul__: the reflected operator
+
+    def moved():
+        return Box(1, 1, 1).move(Pos(5, 0, 0))
 
     def broken():
         Box(1, 1, 1)
@@ -62,7 +68,7 @@ def flat(node, depth=0):
 
 def test_tree_follows_the_evaluation_order(model):
     mod, root = model
-    parts, tree = trace_build(mod.build, [root])
+    parts, tree, _ = trace_build(mod.build, [root])
     assert set(parts) == {"plate", "knob", "spare"}      # build()'s own result, untouched
     json.dumps(tree)                                     # plain data
     nodes = list(flat(tree["root"]))
@@ -82,7 +88,7 @@ def test_tree_follows_the_evaluation_order(model):
 
 def test_nodes_describe_the_call(model):
     mod, root = model
-    _, tree = trace_build(mod.build, [root])
+    _, tree, _ = trace_build(mod.build, [root])
     by_name: dict[str, list[dict]] = {}
     for _, n in flat(tree["root"]):
         by_name.setdefault(n["name"], []).append(n)
@@ -110,22 +116,85 @@ def test_nodes_describe_the_call(model):
 
 def test_steps_link_to_the_steps_that_made_their_inputs(model):
     mod, root = model
-    _, tree = trace_build(mod.build, [root])
+    _, tree, _ = trace_build(mod.build, [root])
     nodes = {n["id"]: n for _, n in flat(tree["root"])}
     name = {i: n["name"] for i, n in nodes.items()}
     fuse = next(n for n in nodes.values() if n["name"] == "fuse")
-    assert [name[i] for i in fuse["inputs"]] == ["Box", "place"]
+    assert [name[i] for i in fuse["inputs"]] == ["Box", "place"]     # left, right
+    assert name[fuse["target"]] == "Box"
     fillet_ = next(n for n in nodes.values() if n["name"] == "fillet")
     assert fillet_["inputs"] == [fuse["id"]]            # via the edges picked from the part
+    assert fillet_["target"] == fuse["id"]
     cuts = [n for n in nodes.values() if n["name"] == "cut"]
-    assert cuts[0]["inputs"][0] == fillet_["id"] and cuts[1]["inputs"][0] == cuts[0]["id"]
+    assert cuts[0]["inputs"] == [fillet_["id"], cuts[0]["id"] - 1]   # what is cut, then the tool
+    assert cuts[0]["target"] == fillet_["id"] and cuts[1]["target"] == cuts[0]["id"]
+    extrude = next(n for n in nodes.values() if n["name"] == "extrude")
+    assert name[extrude["target"]] == "Circle"
+    assert all("target" not in n for n in nodes.values() if n["kind"] in ("create", "function"))
+    for n in nodes.values():                            # a target is always one of the inputs
+        assert n.get("target", -1) in [*n.get("inputs", []), -1]
+
+
+def test_place_steps_carry_the_placement(model):
+    mod, root = model
+    _, tree, _ = trace_build(mod.build, [root])
+    places = [n for _, n in flat(tree["root"]) if n["name"] == "place"]
+    assert places[0]["placement"] == {"position": [0, 0, 4], "rotation": [0, 0, 0]}
+    assert places[1]["placement"]["rotation"] == pytest.approx([90, 0, 0])
+    assert places[2]["placement"]["position"] == [5, 10, 0]
+    assert all(n["inputs"] == [n["target"]] for n in places)
+
+
+def test_reflected_operator_is_read_left_to_right(model):
+    mod, root = model
+    _, tree, _ = trace_build(mod.stood_up, [root])
+    nodes = [n for _, n in flat(tree["root"])]
+    assert [n["name"] for n in nodes] == ["stood_up", "Box", "place"]
+    place = nodes[2]
+    assert place["kind"] == "transform" and place["args"] == "Plane"
+    assert place["inputs"] == [1] and place["target"] == 1
+    assert place["placement"]["position"] == [0, 0, 0]
+    assert place["result"]["bbox"] == [1.0, 3.0, 2.0]
+
+
+def test_functions_name_the_step_that_made_their_result(model):
+    mod, root = model
+    _, tree, _ = trace_build(mod.build, [root])
+    nodes = {n["id"]: n for _, n in flat(tree["root"])}
+    by_name = {n["name"]: n for n in reversed(list(nodes.values()))}    # first of each name
+    assert "output" not in by_name["build"]                          # returned a dict
+    assert nodes[by_name["blank"]["output"]]["name"] == "Box"
+    assert nodes[by_name["knob"]["output"]]["name"] == "extrude"
+    last_cut = [n for n in nodes.values() if n["name"] == "cut"][-1]
+    assert by_name["plate"]["output"] == last_cut["id"]
+    assert all("output" not in n for n in nodes.values() if n["kind"] != "function")
+
+
+def test_shapes_of_the_steps_are_returned(model):
+    mod, root = model
+    parts, tree, shapes = trace_build(mod.build, [root])
+    steps = {n["id"]: n for _, n in flat(tree["root"]) if n["kind"] != "function"}
+    assert set(shapes) == set(steps)
+    for i, shape in shapes.items():
+        assert type(shape).__name__ == steps[i]["result"]["type"]
+    assert shapes[tree["parts"]["plate"]["result"]] is parts["plate"]
+    assert shapes[tree["parts"]["knob"]["result"]] is parts["knob"]
+
+    # a shape changed in place belongs to the step that changed it last
+    result, tree, shapes = trace_build(mod.moved, [root])
+    assert [n["name"] for _, n in flat(tree["root"])] == ["moved", "Box", "move"]
+    assert set(shapes) == {2} and shapes[2] is result
 
 
 def test_parts_list_the_nodes_each_part_is_made_of(model):
     mod, root = model
-    _, tree = trace_build(mod.build, [root])
+    _, tree, _ = trace_build(mod.build, [root])
     nodes = {n["id"]: n for _, n in flat(tree["root"])}
-    names = {part: [nodes[i]["name"] for i in ids] for part, ids in tree["parts"].items()}
+    names = {part: [nodes[i]["name"] for i in p["nodes"]] for part, p in tree["parts"].items()}
+    assert all(set(p) == {"result", "nodes"} and p["result"] in p["nodes"]
+               for p in tree["parts"].values())
+    assert [nodes[tree["parts"][p]["result"]]["name"] for p in ("plate", "knob", "spare")] == \
+        ["cut", "extrude", "Box"]
     assert names["knob"] == ["build", "knob", "Circle", "extrude"]
     assert names["spare"] == ["build", "plate", "blank", "Box"]     # where it was made
     assert len(names["plate"]) == 18 and "knob" not in names["plate"]
@@ -141,16 +210,16 @@ def test_tracing_leaves_no_hook_behind_and_passes_exceptions_on(model):
 
 def test_nothing_recorded_gives_no_tree(model):
     mod, root = model
-    assert trace_build(lambda: mod.margin(1), [root]) == (2, None)
-    assert trace_build(dict, [root]) == ({}, None)
+    assert trace_build(lambda: mod.margin(1), [root]) == (2, None, {})
+    assert trace_build(dict, [root]) == ({}, None, {})
 
 
 def test_a_failing_tracer_does_not_fail_the_build(model, monkeypatch, capsys):
     mod, root = model
     import tools.buildtree as bt
     monkeypatch.setattr(bt.Tracer, "_summary", lambda self, shape: 1 / 0)
-    parts, tree = trace_build(mod.knob, [root])
-    assert parts.volume > 0 and tree is None
+    parts, tree, shapes = trace_build(mod.knob, [root])
+    assert parts.volume > 0 and tree is None and shapes == {}
     assert "build tree not captured" in capsys.readouterr().out
 
 
@@ -158,7 +227,7 @@ def test_tree_is_capped(model, monkeypatch):
     mod, root = model
     import tools.buildtree as bt
     monkeypatch.setattr(bt, "MAX_NODES", 5)
-    parts, tree = trace_build(mod.build, [root])
+    parts, tree, _ = trace_build(mod.build, [root])
     assert set(parts) == {"plate", "knob", "spare"}
     assert tree["truncated"] and len(list(flat(tree["root"]))) <= 6
 
@@ -170,4 +239,6 @@ def test_build_writes_the_tree(tmp_path):
     tree = json.loads((tmp_path / "example_bracket" / BUILD_TREE).read_text())
     assert tree["root"]["name"] == "build" and tree["root"]["file"] == \
         "models/example_bracket/model.py"
-    assert tree["parts"]["bracket"] == list(range(tree["steps"] + 1))
+    assert tree["format"] == 1          # the registry page shows no tree for another format
+    assert tree["parts"]["bracket"] == {"result": tree["steps"],
+                                        "nodes": list(range(tree["steps"] + 1))}

@@ -208,7 +208,8 @@ async function showModel(token, model, ver) {
   // the scene: a part's scene shows the steps that part is made of.
   let scene = null;
   const treeBox = h("aside", { class: "btree", hidden: true, "aria-label": "Build tree" });
-  const tree = has.has("buildtree.json") && buildTree(treeBox, v, gh, () => setTree(false));
+  const tree = has.has("buildtree.json") && buildTree(treeBox, v, gh, () => setTree(false),
+    () => { setTree(false, false); treeBtn.hidden = true; });
   const setTree = (open, remember = true) => {
     treeBox.hidden = !open;
     treeBtn.setAttribute("aria-pressed", String(open));
@@ -359,7 +360,9 @@ const resultText = (r) => r && [
   r.area != null && `${num(r.area)} mm²`,
 ].filter(Boolean).join(" · ");
 
-function buildTree(box, v, gh, close) {
+const TREE_FORMAT = 1;         // the buildtree.json this page reads; fields it does not know are ignored
+
+function buildTree(box, v, gh, close, unsupported) {
   let data = null, keep = null, shown = null, selected = null;
   const byId = new Map(), parentOf = new Map(), rows = new Map();
   const scope = h("span", { class: "bt-scope" });
@@ -402,7 +405,7 @@ function buildTree(box, v, gh, close) {
       h("div", {}, [resultText(n.result), `${n.ms} ms`].filter(Boolean).join(" · ")),
       n.inputs?.length > 0 && h("div", {}, "made from ", n.inputs.map((i) => {
         const from = byId.get(i);
-        return h("button", { class: "bt-ref", title: "Show this step", onclick: () => reveal(i) }, `#${i} ${from.name}`);
+        return h("button", { class: "bt-ref", title: "Show this step", onclick: () => reveal(i) }, `#${i} ${from?.name ?? ""}`);
       })),
       href && h("a", { href, target: "_blank", rel: "noopener" }, icon("code"),
         ` ${n.file}:${n.line}`, n.kind === "function" ? " (definition)" : ""),
@@ -441,7 +444,7 @@ function buildTree(box, v, gh, close) {
     else for (const id of rows.keys()) setOpen(id, id === data.root.id);
   };
   const draw = (name) => {
-    const ids = data.parts[name];
+    const ids = data.parts[name]?.nodes;
     keep = ids ? new Set(ids) : null;
     rows.clear();
     selected = null;
@@ -477,6 +480,8 @@ function buildTree(box, v, gh, close) {
         list.replaceChildren(h("p", { class: "bt-note" }, "Loading…"));
         try {
           const loaded = await api(fileUrl(v, "buildtree.json"));
+          // written by newer tools than this page knows: no tree rather than a wrong one
+          if (loaded.format !== TREE_FORMAT || !loaded.root || !loaded.parts) { shown = null; return unsupported(); }
           const index = (n, parent) => { byId.set(n.id, n); parentOf.set(n.id, parent); (n.children || []).forEach((c) => index(c, n)); };
           index(loaded.root, null);
           data = loaded;

@@ -12,8 +12,8 @@ source: the functions it calls, and inside each the shapes it makes and combines
 order Python evaluated them. Functions that make no geometry are left out. A function
 whose result is cached (``lru_cache``) appears where it actually ran, i.e. once.
 
-Each step also remembers which earlier steps made the shapes it was given. Following
-those links back from a printable part gives the steps that part consists of
+Each step also remembers which earlier steps made the shapes it was given (``inputs``).
+Following those links back from a printable part gives the steps that part consists of
 (``parts`` in the output), so a viewer can show one part's tree.
 
 Output (``exports/<model>/buildtree.json``, written by ``tools/build.py``)::
@@ -22,16 +22,50 @@ Output (``exports/<model>/buildtree.json``, written by ``tools/build.py``)::
      "root": {"id": 0, "kind": "function", "name": "build", "args": "", "ms": 310.2,
               "file": "models/x/model.py", "line": 22,       # where it is defined
               "result": {"type": "Part", "bbox": [30, 40, 40], "volume": 8123.4},
+              "output": 9,                                   # the step that made what it returned
               "children": [
                 {"id": 1, "kind": "create", "name": "Box", "args": "length=30, ...",
                  "file": "models/x/model.py", "line": 24,    # where it is called
                  "src": "base = Box(p.width, p.leg, p.thickness, align=...)",
                  "ms": 1.3, "result": {...}, "inputs": []},
-                {"id": 3, "kind": "boolean", "name": "fuse", "inputs": [1, 2], ...}]},
-     "parts": {"bracket": [0, 1, 2, 3]}}                    # ids of the part's nodes
+                {"id": 7, "kind": "boolean", "name": "cut", "inputs": [4, 6], "target": 4, ...},
+                {"id": 6, "kind": "transform", "name": "place", "inputs": [5], "target": 5,
+                 "placement": {"position": [0, 26, 0], "rotation": [0, 0, 0]}, ...}]},
+     "parts": {"bracket": {"result": 10, "nodes": [0, 1, 2, ...]}}}
 
-``kind`` of a step: ``create`` (a new object), ``boolean`` (fuse / cut / intersect),
-``transform`` (placed with a Location / Plane) or ``operation`` (anything else).
+Fields (readers must ignore fields they do not know; a change they cannot ignore gets a
+new ``format``):
+
+``kind`` of a step
+    ``create`` (a new object), ``boolean`` (fuse / cut / intersect), ``transform``
+    (placed with a Location / Plane, moved, mirrored, ...) or ``operation`` (the rest).
+``inputs`` (steps)
+    Ids of the steps whose results the call was given, in operand order: for an operator
+    left before right (``a - b``: a, b - also when Python called the reflected method),
+    for a method ``self`` first, otherwise the order of the parameters. A shape picked
+    out of an earlier result (the edges given to ``fillet``) counts as that result. A
+    shape no recorded step made is not listed, so ``inputs`` can be shorter than the
+    operands.
+``target`` (steps other than ``create``)
+    The id among ``inputs`` of the shape the step works on - what is cut, added to,
+    placed, filleted, extruded: the first operand that holds a shape. Left out when no
+    recorded step made that operand, or when it holds shapes of several steps. The
+    other ``inputs`` are the tools. Do not read ``inputs[0]`` as the target.
+``placement`` (``place`` steps)
+    The Location (or the Plane's) the shape was multiplied with: ``position`` in mm and
+    ``rotation`` in degrees (build123d's ``Location.orientation``), unrounded enough to
+    reproduce it (6 decimals).
+``output`` (functions)
+    Id of the step that made the shape the function returned; left out when it returned
+    no shape or one no recorded step made. It need not be inside the function (a function
+    can hand on a shape made elsewhere).
+``parts``
+    For every printable part of ``build()``'s result that a recorded step made:
+    ``result``, the id of that step (the part's last one), and ``nodes``, the sorted ids
+    of the steps the part is made of and of the functions they ran in.
+
+``trace_build`` also returns the shapes themselves, ``{step id: shape}``, for tools that
+want the geometry of a step. They are not written anywhere here.
 """
 from __future__ import annotations
 
@@ -43,7 +77,7 @@ import sys
 import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 FORMAT = 1
 MAX_NODES = 20000        # a runaway model must not produce a tree nobody can load
@@ -65,6 +99,7 @@ DUNDERS = {
     "__copy__": ("operation", "copy"), "__deepcopy__": ("operation", "copy"),
     "__neg__": ("operation", "reverse"),
 }
+REFLECTED = {"__radd__", "__rsub__", "__rand__", "__rmul__"}   # ``self`` is the right operand
 BOOLEANS = {"fuse", "cut", "intersect"}
 TRANSFORMS = {"move", "moved", "locate", "located", "relocate", "rotate", "translate",
               "mirror", "scale", "transform_shape", "transform_geometry", "transformed"}
@@ -90,10 +125,13 @@ class _Node:
         "ms",
         "name",
         "obj",
+        "output",
         "parent",
+        "placement",
         "result",
         "src",
         "t0",
+        "target",
     )
 
     def __init__(self, kind: str, name: str):
@@ -106,7 +144,10 @@ class _Node:
         self.children: list[_Node] = []
         self.id = -1
         self.parent: _Node | None = None
-        self.obj: Any = None     # ``self`` of a constructor call, until it returns
+        self.obj: Any = None     # the shape a step made (``self`` of a constructor call)
+        self.target: _Node | None = None       # step: made the shape it works on
+        self.output: _Node | None = None       # function: the step that made its result
+        self.placement: dict | None = None
 
 
 def _num(v: float) -> str:
@@ -227,12 +268,23 @@ class Tracer:
         node = _Node(kind, label)
         if name == "__init__":
             node.obj = this
-        node.inputs = self._inputs(v for k, v in local.items()
-                                   if not (name == "__init__" and k == "self"))
+        # operands in order: parameters as declared (``self`` first), and for a reflected
+        # operator (``other - self``) the left one first
+        operands = [local[k] for k in names if k in local and not (kind == "create" and k == "self")]
+        if name in REFLECTED:
+            operands.reverse()
+        node.inputs, target = self._inputs(operands)
+        if kind != "create":
+            node.target = target
+        where = None                     # the Location / Plane of ``where * shape``
+        if name in ("__mul__", "__rmul__"):
+            where = local.get(names[1]) if isinstance(this, self._Shape) and len(names) > 1 \
+                else this
+            node.placement = self._placement(where)
         if cls is not None:
             node.args = self._constructor_args(cls, frame)
-        elif kind == "transform" and this is not None and not isinstance(this, self._Shape):
-            node.args = self._fmt(this) or ""          # the Location / Plane it is placed with
+        elif where is not None and not isinstance(where, self._Shape):
+            node.args = self._fmt(where) or ""         # the Location / Plane it is placed with
         else:
             node.args = self._args(frame, skip_self=True)
         node.file, node.line, node.src = self._call_site(frame)
@@ -249,6 +301,7 @@ class Tracer:
             return
         if node.kind != "create" and id(made) in self._producer and not node.inputs:
             return                       # a getter handing out a shape made earlier
+        node.obj = made
         node.ms = round((now - node.t0) * 1000, 2)
         node.result = self._summary(made)
         self._producer[id(made)] = node
@@ -265,6 +318,7 @@ class Tracer:
             start = time.perf_counter()
             made_by = self._producer.get(id(ret))    # kept alive, so the id is this object
             node.result = made_by.result if made_by is not None else self._summary(ret)
+            node.output = made_by
             self._overhead += time.perf_counter() - start
 
     # ---- describing calls --------------------------------------------------------
@@ -408,34 +462,79 @@ class Tracer:
             return out
         return out
 
-    def _inputs(self, values: Iterable[Any]) -> list[_Node]:
-        """The steps that made the shapes among ``values`` (one level into containers)."""
+    def _placement(self, where) -> dict | None:
+        """Position (mm) and rotation (degrees) of a Location, or of a Plane's."""
+        loc = where if isinstance(where, self._Location) else getattr(where, "location", None)
+        if not isinstance(loc, self._Location):
+            return None
+        return {"position": [round(c, 6) + 0.0 for c in tuple(loc.position)],     # + 0.0: no -0.0
+                "rotation": [round(c, 6) + 0.0 for c in tuple(loc.orientation)]}
+
+    def _made_by(self, value) -> tuple[list[_Node], bool] | None:
+        """The steps that made the shapes in one argument (one level into containers) and
+        whether every one of its shapes was traced to a step; None: it holds no shape."""
         found: dict[int, _Node] = {}
+        shapes = missed = 0
 
         def add(shape) -> None:
+            nonlocal shapes, missed
+            shapes += 1
             node = self._producer.get(id(shape))
             if node is None:             # an edge / face picked from a shape made earlier
                 node = self._producer.get(id(getattr(shape, "topo_parent", None)))
-            if node is not None:
+            if node is None:
+                missed += 1
+            else:
                 found[id(node)] = node
 
-        for v in values:
-            if isinstance(v, self._Shape):
-                add(v)
-            elif isinstance(v, (list, tuple, set, frozenset, dict)):
-                items = v.values() if isinstance(v, dict) else v
-                for i, x in enumerate(items):
-                    if i >= MAX_SCAN:
-                        break
-                    if isinstance(x, self._Shape):
-                        add(x)
-                    elif isinstance(x, (list, tuple)):
-                        for y in x[:MAX_SCAN]:
-                            if isinstance(y, self._Shape):
-                                add(y)
-        return list(found.values())
+        if isinstance(value, self._Shape):
+            add(value)
+        elif isinstance(value, (list, tuple, set, frozenset, dict)):
+            items = value.values() if isinstance(value, dict) else value
+            for i, x in enumerate(items):
+                if i >= MAX_SCAN:
+                    break
+                if isinstance(x, self._Shape):
+                    add(x)
+                elif isinstance(x, (list, tuple)):
+                    for y in x[:MAX_SCAN]:
+                        if isinstance(y, self._Shape):
+                            add(y)
+        return (list(found.values()), not missed) if shapes else None
+
+    def _inputs(self, operands: Iterable[Any]) -> tuple[list[_Node], _Node | None]:
+        """(steps that made the shapes among the operands, in operand order; the target:
+        the step behind the first operand holding a shape, if it is exactly one step)."""
+        found: dict[int, _Node] = {}
+        target, first = None, True
+        for value in operands:
+            made = self._made_by(value)
+            if made is None:
+                continue
+            nodes, complete = made
+            if first and complete and len(nodes) == 1:
+                target = nodes[0]
+            first = False
+            for n in nodes:
+                found.setdefault(id(n), n)
+        return list(found.values()), target
 
     # ---- the result --------------------------------------------------------------
+    def shapes(self) -> dict[int, Any]:
+        """``{step id: the shape that step made}``, ids as in :meth:`tree` (call it first).
+
+        A step whose shape object a later step changed in place and returned again
+        (``shape.move(...)``) is left out: the object no longer is what that step made.
+        """
+        out = {}
+        todo = [self.root]
+        while todo:
+            n = todo.pop()
+            todo.extend(n.children)
+            if n.id >= 0 and n.obj is not None and self._producer.get(id(n.obj)) is n:
+                out[n.id] = n.obj
+        return out
+
     def tree(self, result: Any = None) -> dict:
         """The recorded tree as JSON-able data; ``result``: what ``build()`` returned."""
         def has_steps(n: _Node) -> bool:
@@ -453,7 +552,7 @@ class Tracer:
             order.append(n)
             todo.extend(reversed(n.children))
 
-        parts: dict[str, list[int]] = {}
+        parts: dict[str, dict] = {}
         for name, shape in (result.items() if isinstance(result, dict) else ()):
             start = self._producer.get(id(shape))
             if start is None or start.id < 0:
@@ -466,7 +565,7 @@ class Tracer:
                     seen.add(n.id)                          # it was made in
                     todo.extend(i for i in n.inputs if i.id >= 0)
                     n = n.parent
-            parts[str(name)] = sorted(seen)
+            parts[str(name)] = {"result": start.id, "nodes": sorted(seen)}
 
         def dump(n: _Node) -> dict:
             d: dict[str, Any] = {"id": n.id, "kind": n.kind, "name": n.name, "ms": n.ms}
@@ -474,7 +573,13 @@ class Tracer:
                 if getattr(n, key):
                     d[key] = getattr(n, key)
             if n.kind != "function":
-                d["inputs"] = sorted(i.id for i in n.inputs if i.id >= 0)
+                d["inputs"] = [i.id for i in n.inputs if i.id >= 0]      # operand order
+                if n.target is not None and n.target.id >= 0:
+                    d["target"] = n.target.id
+                if n.placement:
+                    d["placement"] = n.placement
+            elif n.output is not None and n.output.id >= 0:
+                d["output"] = n.output.id
             return d
 
         out = {id(root): dump(root)}     # iterative: trees can be deeper than the stack
@@ -486,11 +591,19 @@ class Tracer:
                 "truncated": self.truncated, "root": out[id(root)], "parts": parts}
 
 
-def trace_build(fn: Callable[[], Any], roots: Iterable[Path]) -> tuple[Any, dict | None]:
+class BuildTrace(NamedTuple):
+    result: Any                  # what the traced function returned
+    tree: dict | None            # the build tree; None: nothing recorded / capture failed
+    shapes: dict[int, Any]       # {step id: build123d shape}; {} without a tree
+
+
+def trace_build(fn: Callable[[], Any], roots: Iterable[Path]) -> BuildTrace:
     """Call ``fn()`` (a model's ``build``) and capture its build tree.
 
-    Returns ``(fn's result, tree)``. The tree is None when capturing failed or recorded
-    nothing; the result is what ``fn`` returns either way, and its exceptions propagate.
+    Returns ``(fn's result, tree, shapes)``. ``fn``'s result is returned whatever happens
+    to the capture, and its exceptions propagate. ``shapes`` holds the shape of every
+    step (see :meth:`Tracer.shapes`) for callers that export step geometry; they are the
+    model's own objects, not copies.
     """
     tracer = Tracer(roots)
     previous = sys.getprofile()
@@ -501,10 +614,11 @@ def trace_build(fn: Callable[[], Any], roots: Iterable[Path]) -> tuple[Any, dict
         sys.setprofile(previous)
     if tracer.error is not None:
         print(f"  build tree not captured: {type(tracer.error).__name__}: {tracer.error}")
-        return result, None
+        return BuildTrace(result, None, {})
     try:
         tree = tracer.tree(result)
+        shapes = tracer.shapes()
     except Exception as e:  # noqa: BLE001 - the build itself is fine
         print(f"  build tree not captured: {type(e).__name__}: {e}")
-        return result, None
-    return result, tree if tree["steps"] else None
+        return BuildTrace(result, None, {})
+    return BuildTrace(result, tree, shapes) if tree["steps"] else BuildTrace(result, None, {})

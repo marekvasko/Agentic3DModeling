@@ -113,6 +113,23 @@ under a profile hook (`sys.setprofile`, `tools/buildtree.py`) that records the c
 entering model code and build123d, and writes `exports/<model>/buildtree.json`. What
 follows from that:
 
+Besides what the page shows, `buildtree.json` (format 1, described field by field at
+the top of `tools/buildtree.py`) records what a viewer of step geometry needs:
+
+- `inputs` of a step are in operand order (`a - b`: a, then b), and `target` names the
+  one that is worked on (what is cut, added to, placed, filleted); the other inputs are
+  the tools. `target` is left out when no recorded step made that operand, so do not
+  read `inputs[0]` as the target;
+- `placement` of a `place` step: position (mm) and rotation (degrees) as numbers;
+- `output` of a function: the step that made the shape it returned, so a closed function
+  can stand for one operation;
+- `parts.<name>`: `result`, the part's last step, and `nodes`, everything it is made of.
+
+Readers ignore fields they do not know; the page shows no tree (and no error) for a
+`format` other than the one it reads. The shapes of the steps are not exported:
+`trace_build` hands them to `tools/build.py` (`{step id: shape}`), which does not use
+them yet.
+
 - a function with a cached result (`lru_cache`) appears where it actually ran, once;
 - only `build()` is recorded, not `assembly()` or `sketches()`;
 - what build123d does inside a step is not shown, and neither are selections

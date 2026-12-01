@@ -27,7 +27,7 @@ BUILD_TREE = "buildtree.json"
 def export_model(name: str, out: Path) -> dict:
     mod = load_model(name)
     # build() runs under a profile hook that records its calls; the model is not changed
-    parts, tree = trace_build(mod.build, [MODELS_DIR])
+    parts, tree, _step_shapes = trace_build(mod.build, [MODELS_DIR])
     d = out / name
     d.mkdir(parents=True, exist_ok=True)
     if tree is not None:
