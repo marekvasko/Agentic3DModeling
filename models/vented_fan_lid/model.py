@@ -15,15 +15,24 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from build123d import (
+    Align,
+    Axis,
+    Box,
     Circle,
+    CounterSinkHole,
+    Cylinder,
     GridLocations,
     Location,
+    Part,
     PolarLocations,
     Pos,
     Rectangle,
     RectangleRounded,
+    Rot,
     Sketch,
     SlotOverall,
+    chamfer,
+    extrude,
 )
 
 
@@ -139,6 +148,48 @@ def sketches(p: Params | None = None) -> dict[str, Sketch]:
     return {"drill_template": drill_template(p)}
 
 
-def build(p: Params | None = None) -> dict:
-    """Sketch-first phase (AGENTS.md 5a): the 3D part follows in the next commit."""
-    return {}
+# --- 3D ------------------------------------------------------------------------------
+def plate(p: Params) -> Part:
+    """The plate in the design frame: underside on Z=0, top face on Z=thickness."""
+    body = extrude(drill_template(p), p.thickness)
+    top_outline = body.faces().sort_by(Axis.Z)[-1].outer_wire().edges()
+    body = chamfer(top_outline, p.top_chamfer)
+    on_top = Pos(0, 0, p.thickness)
+    # CounterSinkHole has its mouth on Z=0, runs down -Z and overshoots upwards itself
+    countersink = on_top * CounterSinkHole(
+        p.screw_hole_d / 2, p.screw_csk_d / 2, p.thickness + p.cut_overshoot,
+        p.screw_csk_angle)
+    dimple = on_top * Pos(0, 0, p.cut_overshoot) * Cylinder(
+        p.dimple_d / 2, p.dimple_depth + p.cut_overshoot,
+        align=(Align.CENTER, Align.CENTER, Align.MAX))
+    return body - (lid_screws(p) * countersink + dimples(p) * dimple)
+
+
+def rib(p: Params) -> Part:
+    """One locating rib at the origin, hanging below Z=0, free edges chamfered."""
+    body = Box(p.rib_length, p.rib_thickness, p.rib_height,
+               align=(Align.CENTER, Align.CENTER, Align.MAX))
+    return chamfer(body.edges().group_by(Axis.Z)[0], p.rib_lead_in)
+
+
+def peg(p: Params) -> Part:
+    """One alignment peg at the origin, hanging below Z=0."""
+    return Cylinder(p.peg_d / 2, p.peg_height,
+                    align=(Align.CENTER, Align.CENTER, Align.MAX))
+
+
+def lid_as_used(p: Params) -> Part:
+    """The lid in the design frame (top face up, ribs and pegs below the plate)."""
+    return plate(p) + (ribs(p) * rib(p) + pegs(p) * peg(p))
+
+
+def build(p: Params | None = None) -> dict[str, Part]:
+    """The lid as printed: turned over, top face on the bed, ribs and pegs upwards."""
+    p = p or Params()
+    return {"lid": Pos(0, 0, p.thickness) * Rot(180, 0, 0) * lid_as_used(p)}
+
+
+def assembly(p: Params | None = None) -> dict[str, Part]:
+    """The lid as it sits on the box: top face up."""
+    p = p or Params()
+    return {"lid": lid_as_used(p)}
