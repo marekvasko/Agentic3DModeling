@@ -57,6 +57,11 @@ new ``format``):
     The Location (or the Plane's) the shape was multiplied with: ``position`` in mm and
     ``rotation`` in degrees (build123d's ``Location.orientation``), unrounded enough to
     reproduce it (6 decimals).
+``count`` (``pattern`` steps)
+    A shape multiplied with several locations (``GridLocations(...) * shape``,
+    ``Locations(...) * shape``, ...) is one ``transform`` step named ``pattern``: ``count``
+    is the number of copies, its result and shape are all copies together, and a later
+    step given the copies has it as input. It has no ``placement``.
 ``output`` (functions)
     Id of the step that made the shape the function returned; left out when it returned
     no shape or one no recorded step made. It need not be inside the function (a function
@@ -119,6 +124,7 @@ class _Node:
     __slots__ = (
         "args",
         "children",
+        "count",
         "file",
         "id",
         "inputs",
@@ -150,6 +156,7 @@ class _Node:
         self.target: _Node | None = None       # step: made the shape it works on
         self.output: _Node | None = None       # function: the step that made its result
         self.placement: dict | None = None
+        self.count = 0           # pattern step: how many placed copies it made
 
 
 def _empty(shape) -> bool:
@@ -177,9 +184,10 @@ class Tracer:
 
     def __init__(self, roots: Iterable[Path]):
         import build123d
-        from build123d import Location, Shape, ShapeList, Vector, Vertex
+        from build123d import Compound, Location, Shape, ShapeList, Vector, Vertex
 
         self._Shape, self._ShapeList, self._Vertex = Shape, ShapeList, Vertex
+        self._Compound = Compound
         self._Vector, self._Location = Vector, Location
         self._lib = os.path.realpath(os.path.dirname(build123d.__file__)) + os.sep
         self._roots = [os.path.realpath(r) + os.sep for r in roots]
@@ -310,6 +318,11 @@ class Tracer:
             return
         now = time.perf_counter()
         made, node.obj = (node.obj if node.obj is not None else ret), None
+        instances = self._instances(node, made)
+        if instances:                    # ``locations * shape``: one step for all copies
+            node.name, node.count = "pattern", len(instances)
+            node.args = f"{len(instances)} locations"
+            made = self._Compound(instances)
         if not isinstance(made, self._Shape) or isinstance(made, self._Vertex):
             return
         if node.kind == "create" and _empty(made):
@@ -321,10 +334,22 @@ class Tracer:
         node.result = self._summary(made)
         self._producer[id(made)] = node
         self._alive.append(made)
+        for shape in instances:          # a later step is given the copies, not ``made``
+            self._producer[id(shape)] = node
+            self._alive.append(shape)
         self._count += 1
         node.parent = self._stack[-1][1]
         node.parent.children.append(node)
         self._overhead += time.perf_counter() - now
+
+    def _instances(self, node: _Node, made) -> list:
+        """The copies a ``place`` step made when it was given several locations
+        (``GridLocations(...) * shape``): build123d returns them as a plain list."""
+        if node.name != "place" or not isinstance(made, (list, tuple)) or not made:
+            return []
+        if not all(isinstance(s, self._Shape) for s in made):
+            return []
+        return list(made)
 
     def _end_function(self, ret) -> None:
         _, node = self._stack.pop()
@@ -620,6 +645,8 @@ class Tracer:
                     d["target"] = n.target.id
                 if n.placement:
                     d["placement"] = n.placement
+                if n.count:
+                    d["count"] = n.count
             elif n.output is not None and n.output.id >= 0:
                 d["output"] = n.output.id
             return d

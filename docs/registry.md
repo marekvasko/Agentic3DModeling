@@ -136,6 +136,8 @@ the top of `tools/buildtree.py`) records what a viewer of step geometry needs:
   one that is worked on (what is cut, added to, placed, filleted); the other inputs are
   the tools. `target` is left out when no recorded step made that operand, so do not
   read `inputs[0]` as the target;
+- `count` of a `pattern` step (`GridLocations(...) * shape` and the other location
+  patterns: one step for all copies);
 - `placement` of a `place` step: position (mm) and rotation (degrees) as numbers;
 - `output` of a function: the step that made the shape it returned, so a closed function
   can stand for one operation;

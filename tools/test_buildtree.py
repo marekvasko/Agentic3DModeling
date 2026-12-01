@@ -82,6 +82,13 @@ MODEL = """
     def broken():
         Box(1, 1, 1)
         raise RuntimeError("boom")
+
+    def patterned():
+        from build123d import GridLocations, Locations
+        part = Box(40, 20, 2)
+        part -= Pos(0, 5, 0) * GridLocations(10, 0, 3, 1) * Box(2, 4, 6)
+        pegs = Locations((-15, -6, 2), (15, -6, 2)) * Cylinder(1, 2)
+        return {"plate": part + pegs}
 """
 
 
@@ -180,6 +187,23 @@ def test_place_steps_carry_the_placement(model):
     assert places[1]["placement"]["rotation"] == pytest.approx([90, 0, 0])
     assert places[2]["placement"]["position"] == [5, 10, 0]
     assert all(n["inputs"] == [n["target"]] for n in places)
+
+
+def test_a_location_pattern_is_one_step_linked_to_what_uses_it(model):
+    mod, root = model
+    parts, tree, shapes = trace_build(mod.patterned, [root])
+    nodes = [n for _, n in flat(tree["root"])]
+    assert [n["name"] for n in nodes] == [
+        "patterned", "Box", "Box", "pattern", "cut", "Cylinder", "pattern", "fuse"]
+    slots, cut, pegs, fuse = nodes[3], nodes[4], nodes[6], nodes[7]
+    assert (slots["kind"], slots["count"], slots["args"]) == ("transform", 3, "3 locations")
+    assert slots["inputs"] == [2] and slots["target"] == 2 and "placement" not in slots
+    assert slots["result"]["volume"] == pytest.approx(3 * 2 * 4 * 6)
+    assert cut["inputs"] == [1, 3] and cut["target"] == 1       # the copies are the tool
+    assert pegs["count"] == 2 and fuse["inputs"] == [4, 6]
+    assert tree["parts"]["plate"] == {"result": 7, "nodes": list(range(8))}
+    assert len(shapes[3].solids()) == 3                         # all copies, for the step view
+    assert "count" not in cut and parts["plate"].is_valid
 
 
 def test_reflected_operator_is_read_left_to_right(model):
