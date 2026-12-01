@@ -658,9 +658,8 @@ def _light_cutters(p: Params) -> list[Part]:
 
 def _envelope(p: Params) -> Part:
     """Door outline with a 45 deg chamfer on the outer front edges."""
-    W, H, e = p.door_w, p.door_h, p.edge_chamfer
-    env = Box(W, H, p.frame_h - e, align=(Align.CENTER, Align.CENTER, Align.MIN))
-    return env + Pos(0, 0, p.frame_h - e) * extrude(Rectangle(W, H), e, taper=45)
+    env = Box(p.door_w, p.door_h, p.frame_h, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    return chamfer(env.faces().sort_by(Axis.Z)[-1].edges(), p.edge_chamfer)
 
 
 @lru_cache(maxsize=4)
@@ -672,7 +671,7 @@ def front_moulded(p: Params) -> Part:
     zt = tracery_top(p)
     c0 = mullion_profile(p)[-1][0] + p.frame_chamfer_start
     clear = Rectangle(p.inner_w + 2 * c0, p.inner_h + 2 * c0)
-    return body - Pos(0, 0, zt) * extrude(clear, p.frame_h - zt + 1,
+    return body - Pos(0, 0, zt) * extrude(clear, p.frame_h - zt + p.cut_overshoot,
                                           taper=-p.frame_chamfer_angle)
 
 
@@ -713,7 +712,7 @@ def grip_rose_boss(p: Params) -> Grip:
                                            n, taper=-45)             # 45 deg overhang
     cap_h = boss_top(p) - (z1 + 2 * n)
     cap = Pos(0, 0, z1 + 2 * n) * extrude(oct_, cap_h, taper=p.boss_cap_taper)
-    boss = Pos(x, y, 0) * (collar + shaft + neck_in + neck_out + cap)
+    boss = Pos(x, y, 0) * (collar + [shaft, neck_in, neck_out, cap])
     foot = Pos(x, y) * RegularPolygon(r + p.boss_collar_extra, 8)
     return Grip(boss, foot)
 
@@ -991,12 +990,12 @@ class Split:
 
 
 def _frame_pins(p: Params, split_y: float) -> list:
-    W, H, fw = p.door_w, p.door_h, p.frame_w
-    pins = [("y", (s * (W / 2 - fw / 2), split_y, p.pin_z), p.pin_d, p.pin_depth)
-            for s in (-1, 1)]
-    pins += [("x", (0.0, s * (H / 2 - fw / 2), p.pin_z), p.pin_d, p.pin_depth)
-             for s in (-1, 1)]
-    return pins
+    """Pins in the frame: along y in the stiles (across the horizontal seam), along x
+    in the rails (across the vertical seam), on the frame centre-lines."""
+    stiles = Pos(0, split_y, p.pin_z) * GridLocations(p.door_w - p.frame_w, 0, 2, 1)
+    rails = Pos(0, 0, p.pin_z) * GridLocations(0, p.door_h - p.frame_w, 1, 2)
+    return ([("y", tuple(loc.position), p.pin_d, p.pin_depth) for loc in stiles]
+            + [("x", tuple(loc.position), p.pin_d, p.pin_depth) for loc in rails])
 
 
 def seam_crossings(material: Sketch, y: float, x0: float, x1: float
@@ -1021,12 +1020,19 @@ def _seam_pins(p: Params, material: Sketch, y: float) -> list:
     return pins
 
 
+def _quarter_regions(p: Params) -> dict[str, Sketch]:
+    """The four pieces around the seams x = 0 and y = split_y, reaching cut_overshoot
+    past the door outline. One-off regions bounded by the seams: they differ in shape
+    (split_y is not the middle), so they are not a pattern."""
+    x, y, s = p.door_w / 2 + p.cut_overshoot, p.door_h / 2 + p.cut_overshoot, p.split_y
+    return {"front_tl": _rect(-x, s, 0, y), "front_tr": _rect(0, s, x, y),
+            "front_bl": _rect(-x, -y, 0, s), "front_br": _rect(0, -y, x, s)}
+
+
 def split_quarters(p: Params) -> Split:
-    big = 1000.0
     s = p.split_y
-    regions = {"front_tl": _rect(-big, s, 0, big), "front_tr": _rect(0, s, big, big),
-               "front_bl": _rect(-big, -big, 0, s), "front_br": _rect(0, -big, big, s)}
-    return Split(regions, _frame_pins(p, s) + _seam_pins(p, front_elevation(p), s))
+    return Split(_quarter_regions(p),
+                 _frame_pins(p, s) + _seam_pins(p, front_elevation(p), s))
 
 
 def split_rose_and_quarters(p: Params) -> Split:
@@ -1035,18 +1041,16 @@ def split_rose_and_quarters(p: Params) -> Split:
     feats = tracery(p).features
     assert "rose" in feats, "split 'rose_and_quarters' needs a layout with a rose window"
     x, y, r = feats["rose"]
-    big = 1000.0
     s = p.split_y
     disk = _disk(x, y, r)
-    regions = {"front_tl": _rect(-big, s, 0, big), "front_tr": _rect(0, s, big, big),
-               "front_bl": _rect(-big, -big, 0, s), "front_br": _rect(0, -big, big, s)}
-    regions = {k: v - disk for k, v in regions.items()}
+    regions = {k: v - disk for k, v in _quarter_regions(p).items()}
     regions["front_rose"] = disk
     pins = _frame_pins(p, s) + _seam_pins(p, front_elevation(p) - disk, s)
-    for a in p.rose_pin_angles:   # on the rose seam, along y (see assembly order)
-        t = math.radians(a)
-        pins.append(("y", (x + r * math.cos(t), y + r * math.sin(t), p.rose_pin_z),
-                     p.rose_pin_d, p.rose_pin_depth))
+    # on the rose seam, along y (see assembly order). rose_pin_angles is a free list of
+    # angles, not an even division of the circle, hence no PolarLocations.
+    on_seam = [Pos(x, y, p.rose_pin_z) * Rot(0, 0, a) * Pos(r, 0) for a in p.rose_pin_angles]
+    pins += [("y", tuple(loc.position), p.rose_pin_d, p.rose_pin_depth)
+             for loc in on_seam]
     return Split(regions, pins)
 
 
@@ -1073,6 +1077,8 @@ def front_body(p: Params) -> Part:
 
 
 def front_holes(p: Params) -> dict[str, list[Part]]:
+    # a comprehension, not a pattern: the pins differ in shape (axis, diameter, depth);
+    # all holes are cut in one boolean in front()
     holes = {"pins": [_cyl_along(a, c, d + p.pin_hole_clear,
                                  2 * (depth + p.pin_end_clear))
                       for a, c, d, depth in split(p).pins]}
@@ -1091,8 +1097,10 @@ def front(p: Params) -> Part:
 def front_segments(p: Params) -> dict[str, Part]:
     """Front split into glued pieces (door print coordinates, not yet on the bed)."""
     f = front(p)
-    zt = f.bounding_box().max.Z + 2
-    return {k: f & Pos(0, 0, -1) * extrude(r, zt) for k, r in split(p).regions.items()}
+    o = p.cut_overshoot
+    zt = f.bounding_box().max.Z + 2 * o
+    # one intersection per named piece: the regions differ in shape
+    return {k: f & Pos(0, 0, -o) * extrude(r, zt) for k, r in split(p).regions.items()}
 
 
 # --------------------------------------------------------------------------------------
@@ -1133,12 +1141,15 @@ def assembly(p: Params | None = None) -> dict[str, Part]:
     sheet = Pos(0, 0, -p.sheet_t) * extrude(plexi_sheet(p), p.sheet_t)
     out["ref_plexi"] = to_assembly(p, sheet)
     out.update(mount(p).placed)
-    cw, ch, t, d = p.cell_w, p.cell_h, p.board_t, p.ref_cell_depth
-    cell = (
-        _box2(-cw / 2 - t, ch / 2, cw / 2 + t, ch / 2 + t, 0, d)
-        + _box2(-cw / 2 - t, -ch / 2 - t, cw / 2 + t, -ch / 2, 0, d)
-        + _box2(-cw / 2 - t, -ch / 2, -cw / 2, ch / 2, 0, d)
-        + _box2(cw / 2, -ch / 2, cw / 2 + t, ch / 2, 0, d)
-    )
-    out["ref_kallax_cell"] = Rot(-90, 0, 0) * cell
+    out["ref_kallax_cell"] = _ref_cell(p)
     return out
+
+
+def _ref_cell(p: Params) -> Part:
+    """The KALLAX cell boards around the opening (reference geometry), in assembly
+    coordinates: front edges on Y=0, opening centred on the origin."""
+    cw, ch, t, d = p.cell_w, p.cell_h, p.board_t, p.ref_cell_depth
+    top = Pos(0, 0, ch / 2) * Box(cw + 2 * t, d, t,
+                                  align=(Align.CENTER, Align.MIN, Align.MIN))
+    right = Pos(cw / 2, 0, 0) * Box(t, d, ch, align=(Align.MIN, Align.MIN, Align.CENTER))
+    return top + [mirror(top, Plane.XY), right, mirror(right, Plane.YZ)]
