@@ -14,7 +14,7 @@ Params field       registry                     default
 ``layout``         ``TRACERY_LAYOUTS``          ``"rose_two_lancets"`` (2D tracery)
 ``profile``        ``PROFILES``                 ``"roll_fillet"`` (bar cross-section)
 ``split``          ``SPLITS``                   ``"rose_and_quarters"`` (print pieces)
-``mount``          ``MOUNTS``                   ``"magnet_holders"`` (holders + pockets)
+``mount``          ``MOUNTS``                   ``"ledge_holders"`` (holders + pockets)
 ``grip``           ``GRIPS``                    ``"rose_boss"`` (pull)
 =================  ===========================  ======================================
 
@@ -69,7 +69,7 @@ class Params:
     layout: str = "rose_two_lancets"   # TRACERY_LAYOUTS key
     profile: str = "roll_fillet"       # PROFILES key
     split: str = "rose_and_quarters"   # SPLITS key
-    mount: str = "magnet_holders"      # MOUNTS key
+    mount: str = "ledge_holders"       # MOUNTS key
     grip: str = "rose_boss"            # GRIPS key
     # --- KALLAX cell (IKEA customer service: compartments are 33.6 x 33.6 cm) ---
     cell_w: float = 336.0          # mm, inner width of the cell opening
@@ -77,8 +77,8 @@ class Params:
     board_t: float = 15.0          # mm, shelf board thickness (reference geometry only)
     ref_cell_depth: float = 60.0   # mm, depth of the cell boards drawn in assembly renders
     gap_side: float = 2.0          # mm, door edge <-> cell side walls
-    gap_tb: float = 4.5            # mm, door edge <-> cell top / bottom boards (the holder
-    # tongues live here; 4.5 keeps the approved 332 x 327 layout)
+    gap_tb: float = 2.0            # mm, door edge <-> cell top / bottom boards (#7: 2 mm
+    # all round; nothing of the mount may sit in any gap)
     # --- printer (Creality Ender 3 S1, repo default tools.checks.BED) ---
     bed: tuple[float, float, float] = BED
     bed_margin: float = 5.0        # mm, every part must fit (bed - margin) in X and Y
@@ -114,8 +114,8 @@ class Params:
     # --- glazing: opal acrylic glued to the flat back, same outline as the door ---
     sheet_t: float = 3.0           # mm, nominal acrylic thickness
     # --- split "rose_and_quarters" ---
-    split_y: float = 40.0          # mm, horizontal seam (above the lancet apexes: it only
-    # cuts the stiles and the main arch); the rose is a separate round piece
+    split_y: float = 44.0          # mm, horizontal seam, clear above the lancet apexes (it
+    # cuts stile, main arch and rose-ring half per side; bottom piece 210 mm <= 215)
     pin_d: float = 3.0             # mm, frame alignment pins (steel/brass rod, 3 mm dowel)
     pin_hole_clear: float = 0.3    # mm, diameter clearance of pin holes
     pin_depth: float = 10.0        # mm, frame pin hole depth on each side of a seam
@@ -127,6 +127,9 @@ class Params:
     # (all rose / seam-crossing pins run along y so the pieces can be assembled:
     #  TL+TR and BL+BR along x, then rose onto the bottom half and top half along y)
     seam_pin_min_w: float = 3.75   # mm, bars the seam crosses at least this wide get a pin
+    seam_pin_full_w: float = 8.0   # mm, narrower crossings get the short pin depth
+    seam_pin_short_depth: float = 2.0  # mm, pin depth per side in narrow / oblique bars
+    pin_min_wall: float = 1.2      # mm, material around every pin hole (AGENTS.md 6)
     pin_end_clear: float = 0.5     # mm, extra hole depth per side (pin never bottoms)
     # --- mount "magnet_holders" ---
     magnet_d: float = 8.0          # mm, neodymium disc magnet diameter (8 pcs)
@@ -144,6 +147,23 @@ class Params:
     lip_clear: float = 0.3         # mm, side lip thickness = gap_side - lip_clear
     lip_h: float = 10.0            # mm, side lip height above the tongue
     lip_chamfer: float = 3.0       # mm, lead-in chamfer on the lip front
+    # --- mount "ledge_holders" (default): the door hangs on hidden ledges ---
+    ledge_pocket_x0: float = 2.5   # mm, pocket in the door back: distance from side edge
+    ledge_pocket_y0: float = 2.5   # mm, ... and from the bottom edge
+    ledge_pocket_w: float = 8.0    # mm, pocket width (x)
+    ledge_pocket_h: float = 8.0    # mm, pocket height (y); top face bears on the ledge
+    ledge_engage: float = 4.5      # mm, ledge reach into the frame beyond its back plane
+    ledge_tip_clear: float = 1.0   # mm, pocket deeper than the ledge reach (bridge sag)
+    ledge_side_clear: float = 0.3  # mm, per side, pocket vs ledge (self-centring)
+    ledge_lift: float = 1.0        # mm, MAX lift while hooking on: the window is 0..ledge_lift
+    ledge_mouth_chamfer: float = 0.75  # mm, 45 deg lead-in chamfer at the pocket mouth
+    ledge_notch: float = 13.0      # mm, square notch in the acrylic at each bottom corner
+    notch_relief_d: float = 3.0    # mm, relief hole drilled at the notch's inner corner
+    holder_wall_gap: float = 1.0   # mm, holders stop short of the side wall (cell tolerance)
+    bottom_magnet_x_in: float = 21.0  # mm, bottom door magnets: distance from the side edge
+    cut_overshoot: float = 1.0     # mm, boolean cutters overshoot faces by this
+    holder_base_t: float = 3.0     # mm, holder base plate thickness
+    holder_block_clear: float = 3.0  # mm, block height above the ledge top / magnet
     # --- grip "rose_boss" ---
     boss_r: float = 13.0           # mm, octagonal boss circumradius (covers the hub light)
     boss_shaft_h: float = 3.0      # mm, straight octagon above the frame front
@@ -545,9 +565,12 @@ def lights(p: Params) -> tuple[Face, ...]:
 
 
 def plexi_sheet(p: Params | None = None) -> Sketch:
-    """Cutting outline of the opal acrylic sheet: the door outline (glued flush)."""
+    """Cutting outline of the opal acrylic sheet: the door outline (glued flush), minus
+    any notches the mount needs (hidden behind the opaque frame border)."""
     p = p or Params()
-    return Rectangle(p.door_w, p.door_h)
+    sheet = Rectangle(p.door_w, p.door_h)
+    cut = mount(p).sheet_cutouts
+    return sheet if cut is None else sheet - cut
 
 
 def sketches(p: Params | None = None) -> dict[str, Sketch]:
@@ -680,6 +703,7 @@ class Mount:
     parts: dict[str, Part]         # printable parts (print orientation)
     placed: dict[str, Part]        # parts in assembly coordinates (incl. ref_* items)
     door_z: float                  # assembly Z of the door centre (where the mount holds it)
+    sheet_cutouts: Sketch | None = None   # notches the acrylic needs (e.g. for ledges)
 
 
 def door_magnets(p: Params) -> list[tuple[float, float]]:
@@ -696,7 +720,11 @@ def magnet_pocket(p: Params) -> tuple[float, float]:
 
 
 def tongue_t(p: Params) -> float:
-    return p.gap_tb - p.tongue_clear - p.tape_t
+    t = p.gap_tb - p.tongue_clear - p.tape_t
+    if t <= 1.0:
+        raise ValueError(f"mount 'magnet_holders' needs gap_tb > "
+                         f"{p.tongue_clear + p.tape_t + 1.0} mm (tongues sit in the gap)")
+    return t
 
 
 def top_clearance(p: Params) -> float:
@@ -776,8 +804,140 @@ def mount_magnet_holders(p: Params) -> Mount:
     return Mount(cuts, parts, placed, door_z)
 
 
+# ---- mount "ledge_holders" (default, #7): nothing in the 2 mm gaps --------------------
+# Bottom holders carry the door on a ledge that reaches through a notch in the acrylic
+# into a pocket in the back of the frame border (bottom corners, invisible from the
+# front). Top holders carry a magnet facing a magnet in each top frame corner.
+def ledge_pockets(p: Params) -> list[tuple[float, float, float, float]]:
+    """(x0, x1, y0, y1) of the two ledge pockets in the door back (door coordinates)."""
+    W, H = p.door_w, p.door_h
+    out = []
+    for s in (-1, 1):
+        xa = s * (W / 2 - p.ledge_pocket_x0)
+        xb = s * (W / 2 - p.ledge_pocket_x0 - p.ledge_pocket_w)
+        y0 = -H / 2 + p.ledge_pocket_y0
+        out.append((min(xa, xb), max(xa, xb), y0, y0 + p.ledge_pocket_h))
+    return out
+
+
+def ledge_pocket_depth(p: Params) -> float:
+    return p.ledge_engage + p.ledge_tip_clear
+
+
+def ledge_profile(p: Params) -> dict[str, float]:
+    """Ledge geometry in holder coordinates (y from the cell front, z from the tape
+    face). Top face bears on the pocket top; the underside rises at 45 deg towards the
+    tip so it prints without support and clears the frame while hooking on."""
+    z_door = p.gap_tb - p.tape_t                       # door bottom edge, resting
+    z_top = z_door + p.ledge_pocket_y0 + p.ledge_pocket_h
+    y_back = p.door_depth                              # door back / holder front face
+    y_tip = p.frame_h - p.ledge_engage
+    # underside at the frame back must clear the pocket bottom while lifted
+    z_root = z_door + p.ledge_pocket_y0 + p.ledge_lift - p.sheet_t
+    z_tip_under = z_root + (y_back - y_tip)
+    return {"z_door": z_door, "z_top": z_top, "y_back": y_back, "y_tip": y_tip,
+            "z_root": z_root, "z_tip_under": z_tip_under, "tip_t": z_top - z_tip_under}
+
+
+def top_magnets(p: Params) -> list[tuple[float, float]]:
+    """(x, y) of the door's top magnets: top frame corners, under the acrylic."""
+    mx = p.door_w / 2 - p.frame_w / 2
+    my = p.door_h / 2 - p.frame_w / 2
+    return [(-mx, my), (mx, my)]
+
+
+def bottom_magnets(p: Params) -> list[tuple[float, float]]:
+    """(x, y) of the door's bottom magnets: in the bottom rail beside the ledge pockets
+    (under the acrylic). They keep the bottom from sliding forward off the ledges."""
+    mx = p.door_w / 2 - p.bottom_magnet_x_in
+    my = p.door_h / 2 - p.frame_w / 2
+    return [(-mx, -my), (mx, -my)]
+
+
+def ledge_holder_dims(p: Params) -> tuple[float, float]:
+    """(width x, depth y) of the holder base = tape pad (behind the door). The base
+    starts holder_wall_gap from the side wall, so the door (not the wall) locates it."""
+    reach = p.gap_side + p.bottom_magnet_x_in + magnet_pocket(p)[0] / 2 + p.holder_wall
+    width = max(p.tape_w, reach - p.holder_wall_gap)
+    return width, p.holder_block_depth + p.tape_min_len
+
+
+def ledge_holder(p: Params, top: bool = False) -> Part:
+    """Holder in print orientation (tape face on Z=0), for the left wall (x=0 wall,
+    x inwards, y from the cell front into the cell). Everything stays behind the door
+    back (y >= door_depth) except the ledge, which is inside the door's own outline.
+    Bottom holders: ledge + magnet; top holders: magnet."""
+    width, depth = ledge_holder_dims(p)
+    xw = p.holder_wall_gap
+    yb = p.door_depth
+    lp = ledge_profile(p)
+    mz = lp["z_door"] + p.frame_w / 2                  # door magnet height (rail centre)
+    md, mt = magnet_pocket(p)
+    block_h = max(mz + md / 2, lp["z_top"] if not top else 0.0) + p.holder_block_clear
+    h = _box2(xw, yb, xw + width, yb + depth, 0, p.holder_base_t)
+    h += _box2(xw, yb, xw + width, yb + p.holder_block_depth, 0, block_h)
+    mx = p.gap_side + (p.frame_w / 2 if top else p.bottom_magnet_x_in)
+    h -= _cyl_along("y", (mx, yb, mz), md, 2 * mt)
+    if not top:
+        x0 = p.gap_side + p.ledge_pocket_x0 + p.ledge_side_clear
+        x1 = p.gap_side + p.ledge_pocket_x0 + p.ledge_pocket_w - p.ledge_side_clear
+        o = p.cut_overshoot
+        prof = Polygon((yb + o, lp["z_root"] - o), (yb, lp["z_root"]),
+                       (lp["y_tip"], lp["z_tip_under"]), (lp["y_tip"], lp["z_top"]),
+                       (yb + o, lp["z_top"]), align=None)
+        ledge = Plane.YZ * extrude(prof, x1 - x0)
+        h += ledge.translate((x0 - ledge.bounding_box().min.X, 0, 0))
+    return h
+
+
+def acrylic_notches(p: Params) -> Sketch:
+    """Square notches at the two bottom corners (behind the frame border) with a relief
+    hole at each inner corner (drill first, then two saw cuts)."""
+    W, H, n, o = p.door_w, p.door_h, p.ledge_notch, p.cut_overshoot
+    out = None
+    for s in (-1, 1):
+        xe, xi = s * (W / 2 + o), s * (W / 2 - n)
+        sk = _rect(min(xe, xi), -H / 2 - o, max(xe, xi), -H / 2 + n)
+        sk += _disk(xi, -H / 2 + n, p.notch_relief_d / 2)
+        out = sk if out is None else out + sk
+    return out
+
+
+def mount_ledge_holders(p: Params) -> Mount:
+    md, mt = magnet_pocket(p)
+    cuts = [Pos(x, y, 0) * Cylinder(md / 2, 2 * mt)
+            for x, y in top_magnets(p) + bottom_magnets(p)]
+    dpt, c = ledge_pocket_depth(p), p.ledge_mouth_chamfer
+    for x0, x1, y0, y1 in ledge_pockets(p):
+        cuts.append(_box2(x0, y0, x1, y1, -p.cut_overshoot, dpt))
+        # 45 deg lead-in at the mouth (widens towards the bed: no overhang > 45 deg)
+        mouth = Rectangle(x1 - x0 + 2 * c, y1 - y0 + 2 * c)
+        cuts.append(Pos((x0 + x1) / 2, (y0 + y1) / 2, 0) * extrude(mouth, c, taper=45))
+    notches = acrylic_notches(p)
+    parts, placed = {}, {}
+    width, depth = ledge_holder_dims(p)
+    for name, (sx, sy) in holder_placements(p).items():
+        h = ledge_holder(p, top=sy > 0)
+        if sx > 0:
+            h = mirror(h, Plane.YZ)
+        parts[name] = h
+        xw = p.holder_wall_gap
+        tape = _box2(xw, p.door_depth, xw + width, p.door_depth + depth, -p.tape_t, 0)
+        if sx > 0:
+            tape = mirror(tape, Plane.YZ)
+        both = [h, tape]
+        if sy > 0:
+            both = [mirror(b, Plane.XY) for b in both]
+        pos = Pos(sx * p.cell_w / 2, 0, sy * (p.cell_h / 2 - p.tape_t))
+        placed[name] = pos * both[0]
+        placed[f"ref_tape_{name[-2:]}"] = pos * both[1]
+    door_z = -p.cell_h / 2 + p.gap_tb + p.door_h / 2
+    return Mount(cuts, parts, placed, door_z, notches)
+
+
 MOUNTS: dict[str, Callable[[Params], Mount]] = {
-    "magnet_holders": mount_magnet_holders,
+    "ledge_holders": mount_ledge_holders,
+    "magnet_holders": mount_magnet_holders,   # needs gap_tb >= ~3.5 (tongues in the gap)
 }
 
 
@@ -822,8 +982,8 @@ def _seam_pins(p: Params, material: Sketch, y: float) -> list:
     pins = []
     for a, b in seam_crossings(material, y, -hx, hx):
         if b - a >= p.seam_pin_min_w and not (a < 0 < b):
-            pins.append(("y", ((a + b) / 2, y, p.rose_pin_z), p.rose_pin_d,
-                         p.rose_pin_depth))
+            depth = p.rose_pin_depth if b - a >= p.seam_pin_full_w else p.seam_pin_short_depth
+            pins.append(("y", ((a + b) / 2, y, p.rose_pin_z), p.rose_pin_d, depth))
     return pins
 
 
