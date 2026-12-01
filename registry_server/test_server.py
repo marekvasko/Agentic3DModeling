@@ -1,6 +1,7 @@
 """Registry server: sync from git, versions, on-demand builds, cache, access control."""
 from __future__ import annotations
 
+import gzip
 import io
 import json
 import os
@@ -88,6 +89,9 @@ class FakeBuilder:
         (d / "viewer/bracket.json").write_text("{}")
         (d / "viewer/assembly.json").write_text("{}")
         (d / "buildtree.json").write_text('{"format": 1}')
+        with zipfile.ZipFile(d / "steps.zip", "w") as z:
+            z.writestr("4.json.gz", gzip.compress(b'{"step": 4}'))
+            z.writestr("index.json", '{"format": 1, "steps": [4]}')
         (r / f"{model}_iso.png").write_bytes(b"\x89PNG")
         return "exported"
 
@@ -199,6 +203,17 @@ def test_download_builds_and_serves_from_cache(client, up, builder, data):
     assert not any(n.startswith("demo/viewer/") for n in names)  # viewer data is not a deliverable
     assert "demo/buildtree.json" not in names                    # nor is the build tree
     assert client.get(f"/files/demo/{up.first}/buildtree.json").json() == {"format": 1}
+    assert "demo/steps.zip" not in names                         # nor are the step scenes
+    step = client.get(f"/files/demo/{up.first}/steps/4.json")    # one member of steps.zip
+    assert step.json() == {"step": 4}
+    assert step.headers["content-type"] == "application/json"
+    assert step.headers["content-security-policy"] == "sandbox"
+    assert step.headers["content-encoding"] == "gzip"            # as stored in the archive
+    plain = client.get(f"/files/demo/{up.first}/steps/4.json", headers={"Accept-Encoding": "identity"})
+    assert plain.content == b'{"step": 4}' and "content-encoding" not in plain.headers
+    assert client.head(f"/files/demo/{up.first}/steps/4.json").status_code == 200
+    for missing in ("5", "index", "-1", "../4"):
+        assert client.get(f"/files/demo/{up.first}/steps/{missing}.json").status_code in (404, 422)
     assert builder.calls == ["demo:demo v1"]        # one build served all of the above
     assert not list((data / "cache" / "tmp").iterdir())
 

@@ -142,12 +142,69 @@ the top of `tools/buildtree.py`) records what a viewer of step geometry needs:
 - `parts.<name>`: `result`, the part's last step, and `nodes`, everything it is made of.
 
 Readers ignore fields they do not know; the page shows no tree (and no error) for a
-`format` other than the one it reads. The shapes of the steps are not exported:
-`trace_build` hands them to `tools/build.py` (`{step id: shape}`), which does not use
-them yet.
+`format` other than the one it reads. `trace_build` also hands the shapes of the steps
+to `tools/build.py` (`{step id: shape}`), which makes the step view from them.
 
 Like viewer data, the tree is not part of the zip. Every version gets one, old commits
 included, because the registry builds all of them with its current `tools/`.
+
+## Step view
+
+Selecting a step in the build tree shows that step in the 3D view instead of the scene:
+
+| Object | Drawn | What it is |
+|---|---|---|
+| `kept` | as the part | what the step left as it was |
+| `removed` | red, translucent | what was in the step's target before and is gone after (the hole of a cut, not the whole tool) |
+| `added` | green | what is new after the step (the boss of a fuse, the fillet in an inside corner, all of an extrusion) |
+| `before` | grey, translucent | where a placed / moved shape was, or the sketch an extrusion started from |
+| `result` | as the part | a new object (`Box(...)`), or a step with no target to compare with; its inputs are then drawn grey (`input_<id>`) |
+
+A bar over the canvas names the step, says which of these it shows, walks to the
+previous / next step of the scene (the tree's header has the same two buttons) and leads
+back to the scene. A part's steps end at the step that made the part. The camera stays
+where it is from step to step as long as the next step is in about the same place and of
+about the same size; a small tool shape somewhere else is fitted to the window instead.
+A function row shows the result of the function (its `output` step) in one colour.
+The viewer's own object list can hide `removed` / `added` / `kept` one by one.
+
+![Step view: a cut step of room_sensor's cover, the removed slot in red](registry-step-view.png)
+
+**Where the solids come from.** `tools/steps.py` makes them from the step shapes of the
+trace: `removed` = target − result, `added` = result − target, `kept` = what both have
+(only computed when a step both removes and adds). A step whose target is of another
+kind than its result (sketch → solid) is all `added`. `tools/build.py` packs one scene
+per step (gzip) into `exports/<model>/steps.zip`; the registry sends a single step from it,
+still compressed, at
+`/files/<model>/<ver>/steps/<step id>.json` and leaves the archive out of the download
+zip. A version without `steps.zip` simply has no step view.
+
+**Why they are cached with the build and not made when a step is looked at** (#23 asked
+for live solids if they are fast enough). Measured on the development machine:
+
+| | `example_bracket` | `room_sensor` | `kallax_gothic_door` |
+|---|---|---|---|
+| steps | 10 | 142 | 2,440 |
+| traced `build()` (what "live" has to repeat to get the shapes back) | < 0.1 s | 0.6 s | 44 s |
+| memory of the process holding the shapes | 0.4 GB | 0.4 GB | 6.7 GB |
+| one step's solids + tessellation: median / slowest | 3 ms / 62 ms | 1 ms / 59 ms | 3 ms / 7.5 s |
+| all steps: time, `steps.zip` | 0.1 s, 0.04 MB | 1.1 s, 0.4 MB | 71 s, 45 MB |
+| whole build of the version in a local registry (renders included) | 2 s | 15 s | 128 s, 71 s of it for the step scenes |
+| a cached step from the registry: request | 2 ms | 2 ms | 7 ms; 15 ms for the largest (4.6 MB) |
+| ... until it is on screen (headless Chromium) | | | 0.1–0.2 s; 0.3–0.7 s for whole door fronts |
+
+Making one step's solids is real time for nearly every step (nine steps of the door, the
+booleans on whole door fronts, take 3.7–7.5 s). Getting at the shapes is not: they only
+exist while `build()` runs, so a live step needs a process per viewed version that has
+run the traced build (44 s for the door before the first step shows) and keeps
+its shapes (6.7 GB) for as long as someone might click. So the solids are made once, in
+the build that is cached anyway, and a step is then a file read: a few milliseconds.
+
+Limits: a build stops making step scenes after 15 minutes (`tools.steps.BUDGET_S`); the
+steps left over, steps whose shape a later step changed in place (`shape.move(...)`) and
+steps OCCT cannot compare have no 3D view, and the bar says so. `assembly()` is not
+traced, so the `assembly` scene steps through the parts as they lie on the bed, not as
+assembled. Clicking a face to find the step that made it is not implemented.
 
 ## Importing the history
 

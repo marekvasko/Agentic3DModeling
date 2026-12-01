@@ -8,6 +8,7 @@ Usage:
 Output: exports/<model>/<part>.stl|.step, exports/<model>/sketches/<name>.svg|.dxf|.png,
         exports/<model>/viewer/<scene>.json (web viewer scenes, see tools/viewer.py),
         exports/<model>/buildtree.json (what build() did, step by step: tools/buildtree.py),
+        exports/<model>/steps.zip (a viewer scene per step of that tree: tools/steps.py),
         renders/<model>/*.png
 """
 from __future__ import annotations
@@ -22,19 +23,37 @@ from tools.buildtree import trace_build
 from tools.registry import MODELS_DIR, ROOT, load_model, model_names
 
 BUILD_TREE = "buildtree.json"
+STEP_SCENES = "steps.zip"
+
+
+def export_step_scenes(name: str, tree: dict, shapes: dict, d: Path) -> None:
+    """Pack the 3D scene of every step; a model that defeats it is built without them."""
+    from tools.steps import export_steps
+
+    try:
+        index = export_steps(tree, shapes, d / STEP_SCENES)
+    except Exception as e:  # noqa: BLE001 - the model itself is fine
+        (d / STEP_SCENES).unlink(missing_ok=True)
+        print(f"  {name}: no step scenes: {type(e).__name__}: {e}")
+        return
+    size = (d / STEP_SCENES).stat().st_size / 1e6
+    print(f"  {name}: {len(index['steps'])} step scenes in {index['seconds']} s, {size:.1f} MB"
+          + (f" ({index['skipped']} steps without one)" if index["skipped"] else ""))
 
 
 def export_model(name: str, out: Path) -> dict:
     mod = load_model(name)
     # build() runs under a profile hook that records its calls; the model is not changed
-    parts, tree, _step_shapes = trace_build(mod.build, [MODELS_DIR])
+    parts, tree, step_shapes = trace_build(mod.build, [MODELS_DIR])
     d = out / name
     d.mkdir(parents=True, exist_ok=True)
     if tree is not None:
         (d / BUILD_TREE).write_text(json.dumps(tree, separators=(",", ":")))
         print(f"  {name}: build tree with {tree['steps']} steps")
+        export_step_scenes(name, tree, step_shapes, d)
     else:
         (d / BUILD_TREE).unlink(missing_ok=True)     # not the tree of an earlier build
+        (d / STEP_SCENES).unlink(missing_ok=True)
     manifest = {}
     for part, shape in parts.items():
         stl, step = d / f"{part}.stl", d / f"{part}.step"

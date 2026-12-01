@@ -20,6 +20,7 @@ HTTP API (JSON); reads are public, writes need ``Authorization: Bearer $REGISTRY
     GET    /api/models/<model>/versions/<ver>         one version; starts its build
     DELETE /api/models/<model>/versions/<sha>
     GET    /files/<model>/<ver>/<path>                a file; ``?download=1`` forces save
+    GET    /files/<model>/<ver>/steps/<id>.json       3D scene of one build step
     GET    /files/<model>/<ver>.zip                   everything printable in one zip
 
 ``/files/...`` requests of a version that is not built yet wait for the build.
@@ -30,18 +31,21 @@ newest commit).
 from __future__ import annotations
 
 import asyncio
+import gzip
 import hmac
 import os
 import re
 import shutil
 import threading
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Path as FastApiPath
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 
@@ -64,6 +68,7 @@ from registry_server.schemas import (
 )
 from registry_server.sources import (
     MODEL_RE,
+    STEP_SCENES,
     Builder,
     Builds,
     GitError,
@@ -272,6 +277,36 @@ def create_app(data_dir: Path | None = None, token: str | None = None,
         return FileResponse(await built_dir(rec) / "bundle.zip",
                             media_type="application/zip", headers=FILE_HEADERS,
                             filename=f"{model}-{rec.commit[:10]}.zip")
+
+    def read_step(archive: Path, step: int) -> bytes | None:
+        try:
+            with zipfile.ZipFile(archive) as z:
+                return z.read(f"{step}.json.gz")
+        except (OSError, KeyError, zipfile.BadZipFile):
+            return None
+
+    @app.api_route("/files/{model}/{ver}/steps/{step}.json", methods=["GET", "HEAD"],
+                   tags=["files"], response_class=Response, responses=BUILD_ERRORS)
+    async def get_step(request: Request, model: ModelName, ver: VersionRef,
+                       step: Annotated[int, FastApiPath(ge=0, le=10**9)]) -> Response:
+        """The 3D scene of one step of the build tree: what it kept, removed and added.
+
+        `step` is the id of a step in `buildtree.json`. 404 for a step without a scene.
+        """
+        rec = resolve(model, ver)
+        archive = await built_dir(rec) / "files" / STEP_SCENES
+        data = await asyncio.to_thread(read_step, archive, step)
+        if data is None:
+            raise HTTPException(404, "no scene for this step")
+        headers = {**FILE_HEADERS, "Vary": "Accept-Encoding"}
+        if "gzip" in request.headers.get("accept-encoding", ""):
+            headers["Content-Encoding"] = "gzip"        # sent as it is stored
+        else:
+            try:
+                data = await asyncio.to_thread(gzip.decompress, data)
+            except (OSError, EOFError) as e:
+                raise HTTPException(404, "no scene for this step") from e
+        return Response(data, media_type="application/json", headers=headers)
 
     @app.api_route("/files/{model}/{ver}/{path:path}", methods=["GET", "HEAD"], tags=["files"],
                    response_class=FileResponse, responses=BUILD_ERRORS)
