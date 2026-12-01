@@ -34,14 +34,20 @@ from build123d import (
     Axis,
     Box,
     Circle,
+    GridLocations,
+    Location,
+    Locations,
     Part,
+    Plane,
     Pos,
     Rectangle,
     RectangleRounded,
+    RegularPolygon,
     Rot,
     Sketch,
     chamfer,
     extrude,
+    mirror,
 )
 
 from tools.registry import load_model
@@ -336,16 +342,28 @@ def _outer(p: Params, L: Layout, z0: float, z1: float) -> Part:
     return Pos(0, 0, z0) * extrude(sk, z1 - z0)
 
 
-def _diamond_y(x: float, z: float, y0: float, y1: float, b: float) -> Part:
-    """Prism along Y with a square-on-its-corner section (half-diagonal ``b``)."""
-    s = b * 2 ** 0.5
-    return Pos(x, (y0 + y1) / 2, z) * Rot(0, 45, 0) * Box(s, y1 - y0, s)
+def _ridge(length: float, b: float) -> Part:
+    """Prism along Y, centred on the origin, with a square-on-its-corner section
+    (half-diagonal ``b``): the snap bead / its groove."""
+    return extrude(Plane.XZ * RegularPolygon(b, 4), length / 2, both=True)
+
+
+def vent_row(p: Params, L: Layout) -> GridLocations:
+    """Vent slot centres across the sensor bay: a row along X, centred on the cavity
+    (to be placed with ``Pos(L.xc, y, z) * vent_row(p, L)``)."""
+    span = (L.x_hi - L.x_lo) - 2 * p.vent_margin
+    return GridLocations(p.vent_pitch, 0, int(span // p.vent_pitch) + 1, 1)
 
 
 def _vent_xs(p: Params, L: Layout) -> list[float]:
-    span = (L.x_hi - L.x_lo) - 2 * p.vent_margin
-    n = int(span // p.vent_pitch) + 1
-    return [(i - (n - 1) / 2) * p.vent_pitch for i in range(n)]
+    """X of the end-wall vent slots (for the tests)."""
+    return [L.xc + loc.position.X for loc in vent_row(p, L)]
+
+
+def front_vent_xs(p: Params, L: Layout) -> list[float]:
+    """X of the cover's vent slots: the row of the end wall without the slots that
+    would land on the BME280 retaining finger."""
+    return [x for x in _vent_xs(p, L) if abs(x - p.bme_x) >= p.stop_w / 2 + p.vent_w]
 
 
 def window(p: Params, L: Layout) -> tuple[float, float, float, float]:
@@ -425,30 +443,40 @@ def connector_strip(p: Params, L: Layout) -> tuple[float, float]:
     return L.display.y1, L.xiao.y0
 
 
+def bme_rail_span(p: Params) -> tuple[float, float]:
+    """One BME280 rail including its lip, as distances from the PCB centre line
+    (inner edge of the lip, outer face of the web). The other rail is its mirror image."""
+    bm = p.parts.bme
+    return bm.w / 2 - p.bme_lip_w, bm.w / 2 + p.bme_fit + p.bme_rail_t
+
+
 def bme_rail_x(p: Params) -> list[tuple[float, float]]:
     """X ranges of the two BME280 rails including their lips."""
-    bm = p.parts.bme
-    out = []
-    for s in (-1, 1):
-        xe = p.bme_x + s * (bm.w / 2 + p.bme_fit)
-        out.append(tuple(sorted((xe + s * p.bme_rail_t, xe - s * (p.bme_fit + p.bme_lip_w)))))
-    return sorted(out)
+    inner, outer = bme_rail_span(p)
+    return [(p.bme_x - outer, p.bme_x - inner), (p.bme_x + inner, p.bme_x + outer)]
 
 
-def back_vent_xs(p: Params, L: Layout) -> list[float]:
-    """Back-wall vent slot centres under the bay: as many as fit between the rails and
-    the walls, so that slots end up right under the sensor can too."""
+def back_vents(p: Params, L: Layout) -> list[Location]:
+    """Back-wall vent slot centres under the bay (X only): one centred row in each gap
+    between the walls and the rails, as many slots as fit, so that slots end up right
+    under the sensor can too."""
     edges = [L.x_lo + p.vent_margin - p.back_vent_clear]
     for a, b in bme_rail_x(p):
         edges += [a, b]
     edges.append(L.x_hi - p.vent_margin + p.back_vent_clear)
     pitch = p.vent_w + p.back_vent_bar
-    out: list[float] = []
-    for a, b in zip(edges[::2], edges[1::2]):
+    out: list[Location] = []
+    for a, b in zip(edges[::2], edges[1::2]):      # the gaps: each has its own count
         a, b = a + p.back_vent_clear, b - p.back_vent_clear
         n = int((b - a - p.vent_w) // pitch) + 1 if b - a >= p.vent_w else 0
-        out += [(a + b) / 2 + (i - (n - 1) / 2) * pitch for i in range(n)]
+        if n:
+            out += Pos((a + b) / 2) * GridLocations(pitch, 0, n, 1)
     return out
+
+
+def back_vent_xs(p: Params, L: Layout) -> list[float]:
+    """X of the back-wall vent slots (see ``back_vents``)."""
+    return [loc.position.X for loc in back_vents(p, L)]
 
 
 def back_vent_y(p: Params, L: Layout) -> tuple[float, float]:
@@ -479,6 +507,12 @@ def usb_opening(p: Params, L: Layout) -> tuple[float, float, float, float]:
             L.z_mod + xi.t - p.usb_play, L.z_fi)
 
 
+def board_pins(p: Params, L: Layout) -> list[tuple[float, float]]:
+    """Every perfboard hole that gets a pin soldered in: the three modules' headers and
+    the battery header."""
+    return [xy for m in (L.xiao, L.radar, L.display) for xy in m.pins()] + jst_holes(p, L)
+
+
 def lips(p: Params, L: Layout) -> list[tuple[float, float, float, float, int]]:
     """Snap lips of the cover: (x0, x1, y0, y1, outward sign)."""
     y0, y1 = L.ym0 + p.lip_end_inset, L.ym1 - p.lip_end_inset
@@ -496,6 +530,37 @@ def rest_wall(p: Params, L: Layout) -> tuple[float, float, float, float]:
     """Display rest on the carrier (x0, x1, y0, y1): under the display's lower edge."""
     d = L.display
     return (d.x + p.rest_from_centre, d.x1 - p.rest_edge_inset, d.y0, L.by0 - p.fit)
+
+
+# -------------------------------------------------------------- feature shapes
+def _bme_rails(p: Params, L: Layout) -> Part:
+    """The two rails the BME280 PCB slides into from the front, sensor facing the
+    end-wall vents. Built about the origin = PCB centre line (X), partition face (Y),
+    back wall inside (Z): one L-section rail and its mirror image."""
+    bm = p.parts.bme
+    lap = p.fuse_overlap
+    inner, outer = bme_rail_span(p)
+    depth = bm.header.spacer_h + bm.t + p.bme_fit + p.bme_lip_t   # partition to lip face (Y)
+    z_end = L.bme_z + bm.l / 2 - p.back_t                         # front edge of the PCB
+    z_lip = L.bme_pin_zc - bm.header.spacer_w / 2 - p.lip_pin_clear - p.back_t  # clear of joints
+    web = Pos(outer, lap, -lap) * Box(
+        p.bme_rail_t, depth + lap, z_end + lap, align=(Align.MAX, Align.MAX, Align.MIN))
+    lip = Pos(outer, -depth, -lap) * Box(
+        outer - inner, p.bme_lip_t, z_lip + lap, align=(Align.MAX, Align.MIN, Align.MIN))
+    rail = web + lip
+    return Pos(p.bme_x, L.y_bay1, p.back_t) * (rail + mirror(rail, Plane.YZ))
+
+
+def _snap_lip(p: Params, length: float, side: int) -> Part:
+    """One snap lip of the cover with its bead, at the origin: outer face on X = 0 with
+    the bead pointing outwards (+X for ``side`` = 1, mirrored for -1), centred along Y,
+    root on Z = 0 (the cover's inside face), hanging down."""
+    lap = p.fuse_overlap
+    lip = Pos(0, 0, lap) * Box(p.lip_t, length, p.lip_h + lap,
+                               align=(Align.MAX, Align.CENTER, Align.MAX))
+    outer_half = Box(p.bead, length, 2 * p.bead, align=(Align.MIN, Align.CENTER, Align.CENTER))
+    out = lip + Pos(0, 0, -p.bead_z) * (_ridge(length, p.bead) & outer_half)
+    return out if side > 0 else mirror(out, Plane.YZ)
 
 
 # ----------------------------------------------------------------------- the parts
@@ -519,35 +584,25 @@ def base(p: Params | None = None) -> Part:
     ux0, ux1, uz0, uz1 = usb_opening(p, L)
     part -= _box(ux0, ux1, L.ym1 - ov, L.height + ov, uz0, uz1 + ov)
     # snap grooves
-    for x0, x1, y0, y1, s in lips(p, L):
-        xw = L.x_lo if s < 0 else L.x_hi
-        part -= _diamond_y(xw, L.z_fi - p.bead_z, y0 - p.groove_over, y1 + p.groove_over,
-                           p.bead + p.groove_play)
+    # (a loop: the two grooves differ in length when the radar zone cuts a lip short)
+    for _, _, y0, y1, s in lips(p, L):
+        part -= Pos(L.x_lo if s < 0 else L.x_hi, (y0 + y1) / 2, L.z_fi - p.bead_z) * _ridge(
+            y1 - y0 + 2 * p.groove_over, p.bead + p.groove_play)
     # sensor bay vents (bridged slots): both side walls and the end wall the sensor faces
     vz0, vz1 = side_vent_z(p, L)
     part -= _box(L.ox0 - ov, L.ox1 + ov, L.y_bay0, L.y_bay0 + p.side_vent_h, vz0, vz1)
     ez0, ez1 = end_vent_z(p, L)
-    for x in _vent_xs(p, L):
-        part -= _box(x - p.vent_w / 2, x + p.vent_w / 2, -ov, p.wall + ov, ez0, ez1)
+    end_slot = Box(p.vent_w, p.wall + 2 * ov, ez1 - ez0)
+    part -= Pos(L.xc, p.wall / 2, (ez0 + ez1) / 2) * vent_row(p, L) * end_slot
     # partition: slot for the BME280 header pins (open to the rim)
     sx0, sx1, sz0 = pin_slot(p, L)
     part -= _box(sx0, sx1, L.y_bay1 - ov, L.ym0 + ov, sz0, L.z_fi + ov)
     # back-wall vents under the bay (first layers on the bed: plain holes)
     by0, by1 = back_vent_y(p, L)
-    for x in back_vent_xs(p, L):
-        part -= _box(x - p.vent_w / 2, x + p.vent_w / 2, by0, by1, -ov, p.back_t + ov)
+    back_slot = Box(p.vent_w, by1 - by0, p.back_t + 2 * ov)
+    part -= Pos(0, (by0 + by1) / 2, p.back_t / 2) * Locations(*back_vents(p, L)) * back_slot
     # BME280 rails: the PCB slides in from the front, sensor facing the end-wall vents
-    y_face = L.bme_y - bm.t                     # sensor-side face of the PCB
-    z_end = L.bme_z + bm.l / 2                  # front edge of the PCB
-    z_lip = L.bme_pin_zc - bm.header.spacer_w / 2 - p.lip_pin_clear   # clear of joints
-    for s in (-1, 1):
-        xe = p.bme_x + s * (bm.w / 2 + p.bme_fit)
-        web = sorted((xe, xe + s * p.bme_rail_t))
-        lip = sorted((xe + s * p.bme_rail_t, xe - s * (p.bme_fit + p.bme_lip_w)))
-        part += _box(web[0], web[1], y_face - p.bme_fit - p.bme_lip_t, L.y_bay1 + lap,
-                     p.back_t - lap, z_end)
-        part += _box(lip[0], lip[1], y_face - p.bme_fit - p.bme_lip_t, y_face - p.bme_fit,
-                     p.back_t - lap, z_lip)
+    part += _bme_rails(p, L)
     # rib on the partition behind the PCB's rear half: stops it tilting off the lips
     z_rear = L.bme_z - bm.l / 2
     part += _box(p.bme_x - p.back_rib_w / 2, p.bme_x + p.back_rib_w / 2, L.bme_y + p.bme_fit,
@@ -599,13 +654,9 @@ def cover(p: Params | None = None) -> Part:
     plate = _outer(p, L, L.z_fi, L.depth)
     part = chamfer(plate.edges().group_by(Axis.Z)[-1], p.front_chamfer)
     # snap lips with beads
-    zb = L.z_fi - p.bead_z
+    # (a loop: the two lips differ in length when the radar zone cuts one short)
     for x0, x1, y0, y1, s in lips(p, L):
-        part += _box(x0, x1, y0, y1, L.z_fi - p.lip_h, L.z_fi + lap)
-        xf = x0 if s < 0 else x1
-        part += _diamond_y(xf, zb, y0, y1, p.bead) & _box(
-            min(xf, xf + s * p.bead), max(xf, xf + s * p.bead), y0, y1, zb - p.bead,
-            zb + p.bead)
+        part += Pos(x0 if s < 0 else x1, (y0 + y1) / 2, L.z_fi) * _snap_lip(p, y1 - y0, s)
     # board hold-down rib on the board's free left margin, beside the XIAO
     x0 = L.x_lo + p.slide
     part += _box(x0, x0 + p.hold_w, L.display.y1 + p.hold_clear, L.ym1 - p.lip_end_inset,
@@ -637,11 +688,9 @@ def cover(p: Params | None = None) -> Part:
     part += _box(sx0 + p.slide, sx1 - p.slide, L.y_bay1 + 2 * p.slide, L.ym0 + p.tongue_extra,
                  z_pins, L.z_fi + lap)
     # vents in front of the sensor bay
-    for x in _vent_xs(p, L):
-        if abs(x - p.bme_x) < p.stop_w / 2 + p.vent_w:
-            continue
-        part -= _box(x - p.vent_w / 2, x + p.vent_w / 2, L.y_bay0 + p.front_vent_inset, L.y_bay1 - p.front_vent_inset,
-                     L.z_fi - ov, L.depth + ov)
+    front_slot = Box(p.vent_w, p.bay_h - 2 * p.front_vent_inset, p.front_t + 2 * ov)
+    part -= Pos(0, (L.y_bay0 + L.y_bay1) / 2, (L.z_fi + L.depth) / 2) * Locations(
+        *((x, 0) for x in front_vent_xs(p, L))) * front_slot
     return part
 
 
@@ -702,10 +751,6 @@ def sketches(p: Params | None = None) -> dict[str, Sketch]:
     p = p or Params()
     L = layout(p)
     pb = p.parts.board
-    sk = Sketch() + Pos(L.board_x, (L.by0 + L.by1) / 2) * Rectangle(pb.w, L.by1 - L.by0)
-    for m in (L.xiao, L.radar, L.display):
-        for x, y in m.pins():
-            sk -= Pos(x, y) * Circle(pb.hole_d / 2)
-    for x, y in jst_holes(p, L):
-        sk -= Pos(x, y) * Circle(pb.hole_d / 2)
-    return {"board_layout": sk}
+    outline = Pos(L.board_x, (L.by0 + L.by1) / 2) * Rectangle(pb.w, L.by1 - L.by0)
+    holes = Locations(*board_pins(p, L)) * Circle(pb.hole_d / 2)
+    return {"board_layout": Sketch() + outline - holes}
