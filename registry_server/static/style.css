@@ -219,7 +219,7 @@ body.fixed .viewer { min-height: 0; overflow: hidden; }
 .bt-ref { font: inherit; color: inherit; cursor: pointer; margin: 0 4px 0 0; padding: 0 6px; border-radius: 999px;
   border: 1px solid var(--line); background: none; }
 .bt-ref:hover { border-color: var(--tcv-theme-blue, var(--accent)); }
-@media (max-width: 999px) {
+@media (max-width: 999px) {   /* app.js: treeNarrow */
   .btree { position: absolute; inset: 0; z-index: 1000; width: auto; border-left: 0; background: var(--tcv-bg-color, var(--panel)); }
   .treebtn .label { display: none; }
 }
@@ -316,3 +316,11 @@ body.fixed .viewer { min-height: 0; overflow: hidden; }
   border: 3px solid var(--chip); border-top-color: var(--accent, #4f7cff); animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 4s; } }
+/* Touch: rows and buttons a finger can hit. */
+@media (pointer: coarse) {
+  .btree { font-size: 14px; }
+  .bt-row { min-height: 34px; }
+  .bt-twist { width: 28px; height: 28px; }
+  .bt-btn, .bt-ref { min-height: 30px; padding-left: 10px; padding-right: 10px; }
+  .treebtn { padding: 6px 10px; }
+}

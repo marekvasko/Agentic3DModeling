@@ -222,7 +222,7 @@ async function showModel(token, model, ver) {
     icon("tree"), h("span", { class: "label" }, "Build tree"));
   // On a narrow window the tree lies over the canvas: get it out of the way (without
   // forgetting that it was wanted) when the model is what is asked for.
-  const closeCover = () => { if (tree && !treeBox.hidden && innerWidth < TREE_BESIDE_PX) setTree(false, false); };
+  const closeCover = () => { if (tree && !treeBox.hidden && treeNarrow.matches) setTree(false, false); };
   const showScene = (name) => {
     scene = name;
     for (const b of tabs.children) b.setAttribute("aria-selected", b.dataset.scene === name);
@@ -339,11 +339,14 @@ async function showModel(token, model, ver) {
   if (v.scenes.length) {
     let wanted = "";
     try { wanted = decodeURIComponent(location.hash.slice(1)); } catch { /* malformed hash */ }
-    let open = null;
-    try { open = localStorage.getItem("buildtree"); } catch { /* private mode */ }
-    // open unless it was closed before; on a small screen it would cover the model, so
-    // there it only opens when asked for
-    if (tree && open !== "0" && innerWidth >= TREE_BESIDE_PX) setTree(true, false);
+    // Open unless it was closed before. On a narrow window it would cover the model, so
+    // there it only opens when asked for - also when a wide window is made narrow (or a
+    // tablet is turned) while the tree is open; back on a wide one it returns.
+    const treeWanted = () => { try { return localStorage.getItem("buildtree") !== "0"; } catch { return true; } };
+    if (tree) {
+      if (treeWanted() && !treeNarrow.matches) setTree(true, false);
+      treeNarrow.onchange = () => setTree(!treeNarrow.matches && treeWanted(), false);
+    }
     showScene(v.scenes.includes(wanted) ? wanted : v.scenes[0]);
   }
 }
@@ -353,7 +356,8 @@ async function showModel(token, model, ver) {
 // order. "function" nodes are functions of the model's source, the other kinds are the
 // build123d steps they made. Rows are created when their parent is opened, so a tree of
 // thousands of steps costs nothing until it is looked at.
-const TREE_BESIDE_PX = 1000;   // narrower windows show the tree over the canvas, on demand
+// Narrower windows show the tree over the canvas, on demand (style.css has the same width).
+const treeNarrow = matchMedia("(max-width: 999px)");
 const TREE_AUTO_OPEN_ROWS = 40;
 const TREE_MAX_INDENT = 10;    // levels; deeper rows are not indented further
 const STEP_KINDS = ["function", "create", "boolean", "transform", "operation"];
@@ -635,7 +639,7 @@ async function route() {
   const token = ++routeToken;
   sceneToken++;
   disposeViewer();
-  window.onresize = document.onclick = document.onkeydown = null;
+  window.onresize = document.onclick = document.onkeydown = treeNarrow.onchange = null;
   document.body.classList.remove("fixed");
   setDrawer = () => {};
   const m = location.pathname.match(/^\/m\/([a-z0-9_]+)(?:\/([^/]+))?\/?$/);
