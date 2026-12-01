@@ -38,6 +38,12 @@ MODEL = """
     def build():
         return {"plate": plate(20), "knob": knob(), "spare": blank(20)}
 
+    def gathered():
+        part = Part()                                # empty start: nothing to show, no error
+        for x in (0, 5):
+            part += Pos(x, 0, 0) * Box(1, 1, 1)
+        return part
+
     def stood_up():
         return Plane.XZ * Box(1, 2, 3)               # Shape.__rmul__: the reflected operator
 
@@ -255,6 +261,15 @@ def test_failed_calls_leave_no_step_and_classmethods_are_constructors(model):
         ("function", "tolerant"), ("create", "Box"), ("create", "Face.make_rect")]
     assert nodes[2]["args"] == "width=4, height=5"       # no cls, no default plane
     assert shapes[2] is result and set(shapes) == {1, 2}
+
+
+def test_an_empty_object_is_no_step_and_does_not_stop_the_capture(model):
+    mod, root = model
+    result, tree, shapes = trace_build(mod.gathered, [root])
+    assert tree is not None                              # ``.wrapped`` of an empty Part asserts
+    steps = [(n["kind"], n["name"]) for _, n in flat(tree["root"]) if n["kind"] != "function"]
+    assert steps == [("create", "Box"), ("transform", "place"), ("boolean", "fuse")] * 2
+    assert shapes[max(shapes)] is result
 
 
 def test_deep_recursion_is_recorded(model):
