@@ -22,6 +22,7 @@ from tools.sketch import _wire_xy, section_2d
 M = load_model("quiz_medal")
 P = M.Params()
 STYLES = ("grooved", "flat")
+SMALLEST = 80.0   # mm, smallest diameter that keeps every feature >= 0.8 mm (A9)
 
 
 @pytest.fixture(scope="module")
@@ -45,14 +46,14 @@ def up_levels(part):
                    if f.geom_type.name == "PLANE" and f.normal_at().Z > 0.999})
 
 
-def thin_spots(sketch, width, px=0.05):
+def thin_spots(sketch, width, px=0.04):
     """(x, y, extent) of every region of the sketch narrower than `width`.
 
     Same rule as tools.checks.assert_min_feature_width (opening with a disc of diameter
     `width`; chips shorter than 2 x width at sharp corners are ignored), but on a raster
     of `px` mm: the offset-based check reports whole faces of this artwork as thin,
-    because OCCT cannot offset its spline and many-arc outlines. Regions down to
-    `width` - 3 px pass, to stay clear of raster noise.
+    because OCCT cannot offset its spline and many-arc outlines. One pixel of slack
+    (regions down to `width` - 2 px pass) keeps raster noise out.
     """
     bb = sketch.bounding_box()
     xs = np.arange(bb.min.X - 1, bb.max.X + 1, px)
@@ -66,7 +67,7 @@ def thin_spots(sketch, width, px=0.05):
         pts = np.column_stack([gx.ravel(), gy.ravel()])
         for wire in [f.outer_wire(), *f.inner_wires()]:          # even-odd: holes stay open
             mask[j0:j1, i0:i1] ^= MplPath(_wire_xy(wire)).contains_points(pts).reshape(gx.shape)
-    r = width / 2 / px - 1.5
+    r = width / 2 / px - 1.0
     core = ndimage.distance_transform_edt(mask) > r
     opened = ndimage.distance_transform_edt(~core) <= r
     labels, _ = ndimage.label(mask & ~opened)
@@ -116,7 +117,7 @@ def test_r1_every_artwork_length_scales():
     block = names[names.index("art_field_r") + 1:]
     unscaled = {n for n in block if getattr(q, n) == getattr(P, n)}
     # texts, counts, angles (deg) and ratios are the same at every size
-    assert unscaled == {"quiz_text", "winner_text", "year", "star_inner", "laurel_from",
+    assert unscaled == {"quiz_text", "winner_text", "year", "star_points", "star_inner", "laurel_from",
                         "laurel_to", "laurel_tip", "laurel_tail", "laurel_leaves",
                         "laurel_splay"}
 
@@ -215,19 +216,28 @@ def test_r5_wording(groups):
     assert (P.quiz_text, P.winner_text) == ("QUIZ", "WINNER")
     assert len(groups["wording"].faces()) == len("QUIZ") + len("WINNER")
     assert bbox2d(M.lettering("H", 5.0))[1] == pytest.approx(5.0, abs=1e-3)
-    quiz, winner = M.lettering("QUIZ", P.quiz_cap_h), M.lettering("WINNER", P.winner_cap_h)
-    assert winner.bounding_box().min.Y == pytest.approx(0, abs=0.05)       # on its baseline
-    assert winner.bounding_box().max.Y == pytest.approx(P.winner_cap_h, abs=0.05)
-    for line in (quiz, winner):                                # centred on the medal
-        assert line.bounding_box().center().X == pytest.approx(0, abs=0.2)
-    assert P.winner_y + P.winner_cap_h < P.quiz_y              # two lines, QUIZ on top
+    # on the medal: two rows of glyphs, QUIZ (4) above WINNER (6), each centred
+    glyphs = groups["wording"].faces()
+    split = (P.quiz_y + P.winner_y + P.winner_cap_h) / 2
+    rows = {"QUIZ": Sketch() + [f for f in glyphs if f.center().Y > split],
+            "WINNER": Sketch() + [f for f in glyphs if f.center().Y < split]}
+    for (txt, row), base, cap in zip(rows.items(), (P.quiz_y, P.winner_y),
+                                     (P.quiz_cap_h, P.winner_cap_h)):
+        bb = row.bounding_box()
+        assert len(row.faces()) == len(txt)
+        assert bb.center().X == pytest.approx(0, abs=0.2)
+        assert bb.max.Y == pytest.approx(base + cap, abs=0.15)   # round letters overshoot
+        assert bb.min.Y == pytest.approx(base, abs=0.5)          # baseline (the Q's tail dips)
+    assert rows["WINNER"].bounding_box().max.Y < rows["QUIZ"].bounding_box().min.Y
     assert min(P.quiz_cap_h, P.winner_cap_h) >= 5.0            # readable at arm's length
 
 
 def test_r6_star_and_year(groups):
     star = groups["star"].faces()
     assert len(star) == 1 and len(star[0].vertices()) == 10    # five tips, five notches
-    assert star[0].center().X == pytest.approx(0, abs=1e-6)
+    sb = star[0].bounding_box()
+    assert (star[0].center().X, sb.max.Y) == pytest.approx((0, P.star_y + P.star_r), abs=1e-6)
+    assert sb.size.X == pytest.approx(2 * P.star_r * math.cos(math.radians(18)), abs=1e-6)
     assert P.year == "2026"
     row = groups["year_row"]
     digits = [f for f in row.faces() if f.bounding_box().size.Y > 2 * P.bar_w]
@@ -242,6 +252,9 @@ def test_r6_year_is_configurable():
     row = M.year_row(replace(P, year="2031", bar_len=0))
     assert len(row.faces()) == 4
     assert row.area != pytest.approx(M.year_row(replace(P, bar_len=0)).area, rel=1e-3)
+    for bad in ("", "202"):                                    # cannot be halved
+        with pytest.raises(ValueError):
+            replace(P, year=bad)
 
 
 # --- R7 laurels --------------------------------------------------------------------------
@@ -251,11 +264,15 @@ def test_r7_laurels(groups):
     assert left.area == pytest.approx(right.area, rel=1e-6)    # mirror images
     assert left.center().Y == pytest.approx(right.center().Y, abs=1e-6)
     assert left.center().X == pytest.approx(-right.center().X, abs=1e-6)
-    # every leaf adds its tip and two sides to the outline: far more than the bare stem
-    n_leaves = 2 * P.laurel_leaves + 1
-    one = M.leaf(P).area
-    assert n_leaves == 11
-    assert 0.6 * n_leaves * one < left.area < n_leaves * one + P.laurel_r * 2 * P.stem_w
+    # 11 leaves: each one's far half is part of the laurel, and it ends at its tip
+    locs = M.laurel_leaf_locations(P)
+    assert len(locs) == 11
+    for loc in locs:
+        at = Pos(P.laurel_cx, P.laurel_cy) * loc
+        assert left.is_inside((at * Pos(0.9 * P.leaf_len, 0)).position)
+        assert not left.is_inside((at * Pos(P.leaf_len + 0.3, 0)).position)
+    feet = {(round(loc.position.X, 3), round(loc.position.Y, 3)) for loc in locs}
+    assert len(feet) == 11                                     # no two on the same spot
 
 
 # --- R8 layout ---------------------------------------------------------------------------
@@ -331,8 +348,13 @@ def test_r10_feature_sizes(fronts):
 
 
 def test_r10_smallest_printable_size():
-    # the artwork scales with the medal; at 80 mm it still has no feature under 0.8 mm
-    assert thin_spots(M.front_elevation(replace(P, diameter=80.0)), 0.8) == []
+    # the artwork scales with the medal: no feature under 0.8 mm down to this size ...
+    small = replace(P, diameter=SMALLEST)
+    assert thin_spots(M.front_elevation(small), 0.8) == []
+    # ... and the motifs still keep their distance
+    art = M.artwork_groups(small)
+    assert art["star"].distance_to(art["year_row"]) >= 0.8
+    assert art["wording"].distance_to(art["year_row"]) >= 0.8
 
 
 def test_thin_spots_finds_thin_features():

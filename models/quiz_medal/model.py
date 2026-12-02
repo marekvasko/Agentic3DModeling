@@ -97,6 +97,7 @@ class Params:
     loop_wall: float = 3.0          # mm, material around the slot
     loop_r: float = 2.5             # mm, outer corner radius of the lug
     loop_gap: float = 1.0           # mm, slot above the disc's edge
+    display_gap: float = 6.0        # mm, between the two variants in assembly()
     # --- artwork: sizes in mm, positions from the medal centre, all drawn for a field of
     # radius art_field_r. On another diameter or rim width every length below is scaled by
     # field_r / art_field_r (see art_params), so it always fills the field the same way.
@@ -118,10 +119,11 @@ class Params:
     winner_text: str = "WINNER"
     winner_cap_h: float = 7.0       # mm
     winner_y: float = -27.9         # mm, baseline
-    year: str = "2026"              # split in two halves around the star
-    year_cap_h: float = 5.0         # mm
+    year: str = "2026"              # even number of characters: halves around the star
+    year_cap_h: float = 5.6         # mm
     star_y: float = -32.8           # mm, centre of the star / year row
     star_r: float = 2.7             # mm, tip radius
+    star_points: int = 5
     star_inner: float = 0.42        # inner / tip radius (0.382 = regular pentagram)
     star_gap: float = 1.6           # mm, star <-> year halves <-> bars
     bar_len: float = 5.0            # mm, rule left and right of the year (0 = none)
@@ -143,6 +145,14 @@ class Params:
     def __post_init__(self) -> None:
         if self.rim_style not in RIM_STYLES:
             raise ValueError(f"rim_style must be one of {RIM_STYLES}, got {self.rim_style!r}")
+        if not self.year or len(self.year) % 2:
+            raise ValueError(f"year needs an even number of characters, got {self.year!r}")
+        if self.laurel_leaves < 2:
+            raise ValueError("laurel_leaves must be at least 2")
+        if self.relief_height + self.helix_extra >= self.rim_height:
+            raise ValueError("the relief (relief_height + helix_extra) must stay below the rim")
+        if self.edge_chamfer >= self.rim_band_w or self.bed_chamfer >= self.field_thickness:
+            raise ValueError("chamfers must be smaller than the rim band / the field thickness")
 
     @property
     def radius(self) -> float:
@@ -328,8 +338,9 @@ def wording(p: Params) -> Sketch:
 
 
 def star(p: Params) -> Sketch:
-    tips = PolarLocations(p.star_r, 5, start_angle=90, rotate=False)
-    notches = PolarLocations(p.star_r * p.star_inner, 5, start_angle=126, rotate=False)
+    n, up = p.star_points, 90
+    tips = PolarLocations(p.star_r, n, start_angle=up, rotate=False)
+    notches = PolarLocations(p.star_r * p.star_inner, n, start_angle=up + 180 / n, rotate=False)
     pts = [loc.position for pair in zip(tips, notches) for loc in pair]
     return Pos(0, p.star_y) * (Sketch() + Polygon(*[(v.X, v.Y) for v in pts], align=None))
 
@@ -358,27 +369,29 @@ def leaf(p: Params) -> Sketch:
                       RadiusArc((p.leaf_len, 0), (0, 0), r)])
 
 
-def laurel(p: Params) -> Sketch:
-    """Left laurel: a stem arc, leaves alternating outside / inside, one leaf at the tip."""
-    centre = Pos(p.laurel_cx, p.laurel_cy)
+def laurel_leaf_locations(p: Params) -> list:
+    """Foot and direction (+X) of every leaf of the left laurel, about the arc's centre:
+    outer leaves, inner leaves half a pitch further up, then the tip leaf."""
     span = p.laurel_to - p.laurel_from
     half_pitch = span / (p.laurel_leaves - 1) / 2
     outer = PolarLocations(p.laurel_r, p.laurel_leaves, p.laurel_from, span, endpoint=True)
     inner = PolarLocations(p.laurel_r, p.laurel_leaves, p.laurel_from + half_pitch, span,
                            endpoint=True)
     tip = PolarLocations(p.laurel_r, 1, p.laurel_tip)
-    # PolarLocations turns each leaf so that its +X is radial; the stem grows clockwise,
-    # i.e. at -90 deg from there. A leaf is turned about its own origin (its foot on the
-    # stem) before it is patterned, so this pre-rotation does not shift it.
-    one = leaf(p)
-    leaves = (outer * (Rot(0, 0, -90 + p.laurel_splay) * one)
-              + inner * (Rot(0, 0, -90 - p.laurel_splay) * one)
-              + tip * (Rot(0, 0, -90) * one))
+    # PolarLocations makes +X radial; the stem grows clockwise, i.e. at -90 deg from
+    # there, and a leaf is splayed off that direction, outwards or inwards
+    turns = ((outer, p.laurel_splay), (inner, -p.laurel_splay), (tip, 0))
+    return [loc * Rot(0, 0, -90 + splay) for pattern, splay in turns for loc in pattern]
+
+
+def laurel(p: Params) -> Sketch:
+    """Left laurel: a stem arc, leaves alternating outside / inside, one leaf at the tip."""
+    leaves = laurel_leaf_locations(p) * leaf(p)
     start = p.laurel_from + p.laurel_tail
     # the stem runs on a little past the top leaf's foot, inside that leaf
     end = p.laurel_tip - p.laurel_tail
     stem = trace(CenterArc((0, 0), p.laurel_r, start, end - start), p.stem_w)
-    return centre * (Sketch() + leaves + stem)
+    return Pos(p.laurel_cx, p.laurel_cy) * (Sketch() + leaves + stem)
 
 
 def laurels(p: Params) -> Sketch:
@@ -388,7 +401,10 @@ def laurels(p: Params) -> Sketch:
 
 # ---------------------------------------------------------------------------- everything
 def artwork_groups(p: Params) -> dict[str, Sketch]:
-    """Every raised motif of the face, by name, scaled to this medal's field."""
+    """Every raised motif of the face, by name, scaled to this medal's field.
+
+    The motif functions above take the artwork lengths as they are: call them with
+    art_params(p) (the same as p at the default size)."""
     q = art_params(p)
     return {"letters": letters(q), "helix": helix(q), "wording": wording(q),
             "star": star(q), "year_row": year_row(q), "laurels": laurels(q)}
@@ -406,7 +422,7 @@ def medal(p: Params) -> Part:
     body = extrude(outline(p), p.field_thickness) + extrude(rim_band(p), p.thickness)
     # chamfer the outer outline only (top face of the band, bottom face of the plate),
     # before the artwork adds hundreds of edges at the same heights
-    top, bottom = body.faces().sort_by(Axis.Z)[-1], body.faces().sort_by(Axis.Z)[0]
+    top = body.faces().sort_by(Axis.Z)[-1]
     body = chamfer(top.outer_wire().edges(), p.edge_chamfer)
     bottom = body.faces().sort_by(Axis.Z)[0]
     body = chamfer(bottom.outer_wire().edges(), p.bed_chamfer)
@@ -434,7 +450,7 @@ def assembly(p: Params | None = None) -> dict[str, Part]:
     """The two variants side by side, face up."""
     p = p or Params()
     parts = build(p)
-    shift = p.diameter / 2 + p.loop_wall
+    shift = (p.diameter + p.display_gap) / 2
     return {"medal_grooved": Pos(-shift, 0, 0) * parts["medal_grooved"],
             "medal_flat": Pos(shift, 0, 0) * parts["medal_flat"]}
 

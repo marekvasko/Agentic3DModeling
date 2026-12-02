@@ -20,7 +20,7 @@ outline style (with an inlay / groove, or flat all around).
 | Monogram | J (bar, stem, crescent hook) and F (serif foot, two arms), traced from the reference, 36.9 mm high; the helix crosses both, with a 0.5 mm channel cut into the letters around it |
 | Helix | two strands 1.3 mm (one sine period: two lobes), rungs 1.0 mm at 2.1 mm pitch, three Ø 2.2 dots at each end |
 | Wording | "QUIZ" 6.6 mm and "WINNER" 7.0 mm capitals, TeX Gyre Heros Bold |
-| Star row | "— 20 ★ 26 —": star Ø 5.4, year halves 5.0 mm high, rules 5 × 1 mm |
+| Star row | "— 20 ★ 26 —": star Ø 5.4, year halves 5.6 mm high, rules 5 × 1 mm |
 | Laurels | per side a stem arc with 5 outer + 5 inner leaves (alternating) and a tip leaf, 8.8 × 3.0 mm; right = mirror of left |
 | Ribbon loop | lug 22 mm wide, slot 16 × 4 mm, 3 mm wall; `loop=False` gives a plain disc |
 | Print | face up, back on the bed, no supports; 22 cm³ ≈ 28 g PLA |
@@ -41,7 +41,7 @@ outline style (with an inlay / groove, or flat all around).
 | R7 | Laurel left and right, mirror images, 11 leaves each | `test_r7_laurels` |
 | R8 | Layout: every motif ≥ 1.0 mm inside the rim; motifs ≥ 0.8 mm apart (so they do not fuse in print); every sketch face looks up | `test_r8_*` |
 | R9 | Ribbon loop: slot 16 × 4 mm right through, centred, clear of the disc, 3 mm wall | `test_r9_loop` |
-| R10 | Printability: each part one valid watertight solid, flat back on Z = 0, fits the Ender 3 S1 (≤ 215 mm); no supports (only the back and the 45° bed chamfer look down); field ≥ 2 mm, relief ≥ 0.6 mm high, no feature narrower than 0.8 mm, also at Ø 80 | `test_r10_*`, `test_thin_spots_finds_thin_features` |
+| R10 | Printability: each part one valid watertight solid, flat back on Z = 0, fits the Ender 3 S1 (≤ 215 mm); no supports (only the back and the 45° bed chamfer look down); field ≥ 2 mm, relief ≥ 0.6 mm high, no feature narrower than 0.8 mm, checked at Ø 90 and Ø 80 with 0.04 mm raster slack | `test_r10_*`, `test_thin_spots_finds_thin_features` |
 | R11 | 2D deliverables `front_grooved` / `front_flat` (DXF/SVG/PNG, 1:1) are exactly what stands above the field in the 3D parts | `test_r11_front_elevation_is_the_relief` |
 | R12 | All dimensions are `Params` fields; every artwork length scales with the field | `test_r1_every_artwork_length_scales` + review |
 | R13 | Looks like the reference: proportions and position of monogram, laurels, wording, star row; helix reads as a DNA strand | render only: `docs/preview.png`, `docs/detail.png` — a likeness to a raster image cannot be asserted |
@@ -83,5 +83,13 @@ outline style (with an inlay / groove, or flat all around).
   OCCT cannot offset its spline / many-arc outlines. `test_model.py` therefore runs the
   same rule (opening with a Ø 0.8 disc) on a 0.05 mm raster (`thin_spots`), with a test
   that it does find thin features.
+- The 0.5 mm channel between helix and letters is narrower than a 0.4 mm nozzle
+  resolves and may close up in print; the helix then reads by its 0.4 mm step alone
+  (`helix_gap`, `helix_extra`). Part of R14.
+- Face-up as a coaster, a glass narrower than the field (Ø 82) stands on the relief
+  (highest point: the helix, 0.2 mm below the rim), not on the rim.
+- `Params` rejects a year that cannot be halved, a relief higher than the rim and
+  chamfers larger than the rim band / field. Below about Ø 65 the lug no longer blends
+  into the disc and the chamfer fails.
 - `tools.render` shades by face direction, so a low relief seen from above is one flat
   colour. `drawings.py` tints by height instead (`docs/preview.png`).
