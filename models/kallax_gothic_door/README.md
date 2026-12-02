@@ -53,7 +53,7 @@ The model is built from five swappable components. Each one is a plain function 
 | `grip` | `GRIPS` | `f(Params) -> Grip(solid, footprint)` | `"rose_boss"` (also `"none"`) |
 
 To add a variant (new issue, `model/kallax_gothic_door-<variant>` branch):
-1. Write the new function. For a new tracery, return the bars and cusps inside the field as a `Sketch` built from the helpers `_arch_band`, `_ring`, `_line_stroke` and `_foils`. Put any features other components need (e.g. `"rose"`) in `features`. Add it to the registry and any new dimensions to `Params`.
+1. Write the new function. For a new tracery, return the bars and cusps inside the field as a `Sketch`: build each bar once at the origin with the helpers `_arch_band`, `_ring`, `_foils` (or a plain `Rectangle`), place it with `Pos` / `GridLocations` / `PolarLocations` / `Locations`, and fuse the whole list in one boolean (AGENTS.md §3a; `strokes()` and `cusps()` show the pattern). Put any features other components need (e.g. `"rose"`) in `features`. Add it to the registry and any new dimensions to `Params`.
 2. Select it with `Params(layout="my_layout", ...)`. To make it the model's default, change the `Params` default. Components that need a feature (the rose split and the rose boss need `"rose"`) assert on it, so pair them with `split="quarters"` / `grip="none"` or provide an equivalent.
 3. Render the `front_elevation` sketch first and get it approved (AGENTS.md §5a). Then run the tests and extend `REQUIREMENTS.md`. The tests use the default `Params`. `test_r16_variant_builds` shows how to smoke-test a variant: add a test like it for the new variant, or point `P` at the variant in its own test module.
 4. Notes:

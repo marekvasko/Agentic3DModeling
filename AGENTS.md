@@ -139,9 +139,13 @@ the fallback.
 **5. Draft and flare with `extrude(sketch, h, taper=angle)`**, not a `loft` between two
 hand-sized copies of the same outline.
 
-**6. Cutter overshoot is a parameter.** A cutter that must stick out of the face it cuts
-uses one `Params` field (`cut_overshoot`), not bare lengths (`0.01`, `0.1`, `1.0`)
-added to its size. (A count such as `n + 1` is not an overshoot.) The ready-made hole
+**6. Overshoot and overlap are parameters.** A cutter that must stick out of the face
+it cuts uses one `Params` field (`cut_overshoot`, around 1 mm), not bare lengths
+(`0.01`, `0.1`, `1.0`) added to its size. An added feature that must sink into its
+parent so the two fuse into one body uses a second field (`fuse_overlap`, around
+0.01 mm): it is small because, unlike a cutter, it must not come out of the other side
+of a thin wall. Neither may change the solid: a test that varies them and compares the
+volumes shows that. (A count such as `n + 1` is not an overshoot.) The ready-made hole
 objects bring their own overshoot on the mouth side; give them
 `depth = thickness + cut_overshoot`.
 
