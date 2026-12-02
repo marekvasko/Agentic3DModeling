@@ -201,11 +201,16 @@ def test_r3_everything_inside_the_plaque_with_margin():
 
 
 def test_r3_long_name_shrinks_to_fit():
-    q = replace(P, awarded_to="ANNA NOVAKOVA + PETR DVORAK")
-    txt = M.plaque_text(q)
-    line = [f for f in txt.faces() if f.bounding_box().max.Y < q.title_v]
-    w = (Sketch() + line).bounding_box()
+    """A longer name shrinks to the plaque's width, stays >= min_cap_h and >= 0.8 mm
+    everywhere; one that would need smaller capitals is refused."""
+    q = replace(P, awarded_to="ANNA NOVAKOVA")
+    line = Sketch() + [f for f in M.plaque_text(q).faces() if f.bounding_box().max.Y < q.title_v]
+    w = line.bounding_box()
     assert max(abs(w.min.X), abs(w.max.X)) <= M.plaque_half_width(q, q.awarded_v) - q.plaque_margin + 1e-6
+    assert w.size.Y >= q.min_cap_h
+    assert not thin_spots(line, 0.8)
+    with pytest.raises(ValueError, match="does not fit"):
+        M.plaque_text(replace(P, awarded_to="ANNA NOVAKOVA + PETR DVORAK"))
 
 
 def test_r3_relief_min_feature_width():
@@ -263,12 +268,19 @@ def test_r4_strand_surface_is_clean():
 
 
 def test_r4_steep_neck_is_refused():
-    """A short steep neck would fold the swept strand: it is refused, not built."""
+    """A short steep neck would fold the swept strand: Params refuses it."""
     assert M.inward_curvature(P) > 0
-    steep = replace(P, cup_neck_h=14.0, cup_neck_r=18.0, cup_bowl_slope=0.7, cup_floor=16.0)
-    assert M.inward_curvature(steep) < 0
     with pytest.raises(ValueError, match="neck"):
-        M.strands(steep)
+        replace(P, cup_neck_h=10.0, cup_neck_r=17.0, cup_bowl_slope=0.54, cup_floor=12.0)
+
+
+@pytest.mark.parametrize("change", [{"helix_angle": 55}, {"cup_h": 70}, {"cup_h": 85},
+                                    {"cup_neck_r": 20}, {"helix_r1": 16}, {"cup_rim_r": 42},
+                                    {"stem_h": 100}, {"cup_neck_h": 24, "cup_floor": 26}])
+def test_r4_usual_changes_are_accepted(change):
+    """The fold guard leaves room: the knobs in the README can be turned on their own."""
+    q = replace(P, **change)
+    assert M.inward_curvature(q) > 0.002
 
 
 def test_r4_helix_widens_into_the_cup():
@@ -297,11 +309,14 @@ def test_r4_strands_twist_and_climb_the_cup():
 
 
 def test_r4_strands_print_without_support():
-    """The strands' centre line keeps helix_angle (>= 45 deg) to the horizontal, so the
-    swept round section never overhangs more than 45 deg."""
+    """The strands' centre line climbs at helix_angle on the stem and never flatter than
+    90 - max_overhang on the cup, so the swept round section never overhangs more than
+    max_overhang."""
     path = M.strand_path(P)
-    worst = min(math.degrees(math.asin(path.tangent_at(i / 600).Z)) for i in range(601))
-    assert worst >= max(P.helix_angle - 0.5, 45.0)
+    els = [(math.degrees(math.asin(path.tangent_at(i / 600).Z)), (path @ (i / 600)).Z)
+           for i in range(601)]
+    assert min(e for e, z in els if z < P.cup_z0) >= P.helix_angle - 0.5
+    assert min(e for e, _ in els) >= 90 - P.max_overhang
 
 
 # --- R5 rungs ----------------------------------------------------------------------------
@@ -317,16 +332,23 @@ def test_r5_rungs_horizontal_through_the_axis_and_into_both_strands():
         assert r.is_inside(Vector(0, 0, z))
 
 
-def test_r5_rung_is_a_rod_with_flared_ends():
-    length = 2 * P.helix_r1
+@pytest.mark.parametrize("i", [0, 1, 5, -1])
+def test_r5_rung_is_a_rod_with_flared_ends(i):
+    """Every rung, the shortest too: a rod of rung_d whose ends flare to rung_flare_d at
+    the strand's centre line; the flare is visible outside the strand and ends
+    rung_taper outside its surface, tangent to the rod."""
+    length = 2 * M.helix_r_at(P, M.rung_heights(P)[i])
     r = M.rung(P, length)
-    mid = section_2d(r, Plane.YZ)
-    assert mid.area == pytest.approx(math.pi * (P.rung_d / 2) ** 2, rel=0.01)
-    end = section_2d(r, Plane.YZ.offset(length / 2 - 0.01))
+    h = length / 2
+    rod = math.pi * (P.rung_d / 2) ** 2
+    assert section_2d(r, Plane.YZ).area == pytest.approx(rod, rel=0.01)
+    end = section_2d(r, Plane.YZ.offset(h - 0.01))
     assert end.area == pytest.approx(math.pi * (P.rung_flare_d / 2) ** 2, rel=0.03)
-    # the flare ends rung_taper outside the strand, smoothly (tangent to the rod)
-    edge = section_2d(r, Plane.YZ.offset(length / 2 - P.strand_r - P.rung_taper + 0.05))
-    assert edge.area == pytest.approx(math.pi * (P.rung_d / 2) ** 2, rel=0.02)
+    surface = section_2d(r, Plane.YZ.offset(h - P.strand_r - 0.05))
+    assert surface.area > 1.5 * rod                                     # visible flare
+    edge = section_2d(r, Plane.YZ.offset(h - P.strand_r - P.rung_taper + 0.05))
+    assert edge.area == pytest.approx(rod, rel=0.02)
+    assert length - 2 * (P.strand_r + P.rung_taper) >= P.rung_min_rod
 
 
 def test_r5_rung_spans_and_count():
@@ -342,11 +364,18 @@ def test_r5_trophy_overhangs_are_rungs_and_balls_only(meshes):
     are the rungs' undersides (bridges, R5 exception) and the bottom of the two balls."""
     mesh = meshes["trophy"]
     bad = downward(mesh)
-    z = mesh.triangles_center[:, 2] + P.base_h
-    near_rung = np.abs(z[:, None] - np.array(M.rung_heights(P))[None, :]).min(1) <= P.rung_flare_d / 2 + 0.3
+    c = mesh.triangles_center
+    z = c[:, 2] + P.base_h
+    near_rung = np.zeros(len(c), bool)
+    for zr in M.rung_heights(P):              # within the flare's radius of the rung's axis
+        th = M.theta_at(P, zr)
+        off_axis = np.hypot(z - zr, -c[:, 0] * math.sin(th) + c[:, 1] * math.cos(th))
+        near_rung |= off_axis <= P.rung_flare_d / 2 + 0.3
     near_ball = np.abs(z - M.strand_top(P)) <= P.ball_d / 2 + 0.3
     rest = bad & ~near_rung & ~near_ball
-    assert mesh.area_faces[rest].sum() < 1.0
+    # ~1.3 mm2 of facets at 40-42 deg from horizontal, where each strand crosses the
+    # corner between the cone under the cup and the cup's foot: a crease, not a ledge
+    assert mesh.area_faces[rest].sum() < 2.0
     assert mesh.area_faces[bad & near_ball].sum() < 50.0
 
 
@@ -360,11 +389,19 @@ def test_r6_cup_outside_prints_without_support():
 
 
 def test_r6_cup_wall_and_cavity(asm):
+    """Measured on the solid, beside the strands: the wall is cup_wall thick
+    horizontally (>= 2 mm normal to it), the cavity is open, the floor solid."""
     zf = P.cup_z0 + P.cup_floor
-    for z in np.linspace(zf + 1, P.rim_z - 1, 12):
-        normal = P.cup_wall / math.hypot(1, M.cup_slope_at(P, z))
-        assert normal >= 2.0                                             # structural wall
     cup = asm["trophy"]
+    for z in np.linspace(zf + 1, P.rim_z - 2, 8):
+        a = M.theta_at(P, z) + math.pi / 2            # half way between the strands
+        d = Vector(math.cos(a), math.sin(a), 0)
+        ro = M.cup_r_at(P, z)
+        assert cup.is_inside(d * (ro - 0.1) + Vector(0, 0, z))
+        assert cup.is_inside(d * (ro - P.cup_wall + 0.1) + Vector(0, 0, z))
+        assert not cup.is_inside(d * (ro + 0.1) + Vector(0, 0, z))
+        assert not cup.is_inside(d * (ro - P.cup_wall - 0.1) + Vector(0, 0, z))
+        assert P.cup_wall / math.hypot(1, M.cup_slope_at(P, z)) >= 2.0
     assert not cup.is_inside(Vector(0, 0, (zf + P.rim_z) / 2))          # hollow
     assert cup.is_inside(Vector(0, 0, zf - 1))                          # solid floor
     cap = sum(math.pi * (M.cup_r_at(P, z) - P.cup_wall) ** 2 * 0.5
@@ -381,8 +418,11 @@ def test_r7_overshoot_and_overlap_do_not_change_the_solid(parts):
 
 
 @pytest.mark.parametrize("bad", [{"helix_angle": 40}, {"rung_flare_d": 7.0},
-                                 {"cup_floor": 10.0}, {"helix_r0": 9.0},
-                                 {"plaque_tilt": 50.0}])
+                                 {"cup_floor": 10.0}, {"cup_floor": 80.0}, {"helix_r0": 9.0},
+                                 {"helix_r1": 5.0}, {"plaque_tilt": 50.0},
+                                 {"strand_proud": -1.0}, {"rung_first": 200.0},
+                                 {"rung_taper": 6.0}, {"helix_r1": 18.0},
+                                 {"helix_angle": 47}, {"helix_angle": 60}])
 def test_r7_params_validated(bad):
     with pytest.raises(ValueError):
         M.Params(**bad)

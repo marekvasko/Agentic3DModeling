@@ -74,6 +74,12 @@ def helix(p) -> None:
     part = M.assembly(p)["trophy"]
     mesh = to_trimesh(part, tolerance=0.05, angular_tolerance=0.1)
     tri, n = mesh.vertices[mesh.faces], mesh.face_normals
+    # leave out the socket inside the collar (the painter's algorithm would show it)
+    c = tri.mean(axis=1)
+    socket_r = p.peg_r + p.joint_clearance + p.socket_chamfer + 0.1
+    socket_top = p.base_h + p.peg_h + p.joint_clearance + socket_r
+    hidden = (c[:, 2] < socket_top) & (np.hypot(c[:, 0], c[:, 1]) < socket_r)
+    tri, n = tri[~hidden], n[~hidden]
     # front view: x right, z up, looking along +Y; nearer = lower Y
     yc = tri[:, :, 1].mean(axis=1)
     depth = np.clip((p.cup_rim_r - (yc + p.cup_rim_r)) / (2 * p.cup_rim_r) + 0.5, 0, 1)

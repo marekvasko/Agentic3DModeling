@@ -22,6 +22,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from functools import cache
+from types import MappingProxyType
 
 from build123d import (
     Axis,
@@ -62,7 +63,6 @@ class Params:
     base_drum_top: float = 61.0     # mm, top of the drum
     base_h: float = 64.0            # mm, top face of the base (45 deg step in to it)
     bed_chamfer: float = 0.6        # mm, bottom outer edge (hides elephant foot)
-    # front plaque: a flat cut through the front of the drum, leaning back
     # front plaque: a flat cut through the front of the drum, leaning back; from the
     # bottom up it carries the awardee line, the title line and the logo. Heights (v) are
     # measured up the face from its bottom edge.
@@ -71,14 +71,15 @@ class Params:
     plaque_margin: float = 3.0      # mm, lettering / logo <-> plaque edge, at the least
     awarded_to: str = "ORGANIZERS"  # lower, bigger line: who the trophy goes to
     awarded_cap_h: float = 6.5      # mm, capital height (shrinks if the line is too long)
+    min_cap_h: float = 4.0          # mm, a line may shrink to this, no further (strokes
+    #                                 stay >= 0.8 mm); a longer name is refused
     awarded_v: float = 4.0          # mm, baseline
     title: str = "QUIZ 2026"        # the line above it, smaller
     title_cap_h: float = 5.0        # mm
     title_v: float = 15.0           # mm, baseline
-    text_relief: float = 1.0        # mm, lettering stands proud of the plaque
+    text_relief: float = 1.0        # mm, lettering and logo stand proud of the plaque
     logo_h: float = 28.0            # mm, monogram height (top of the J to the foot of the F)
     logo_v: float = 37.0            # mm, centre of the logo's bounding box
-    logo_relief: float = 1.0        # mm, letters / back strand / rungs above the plaque
     logo_extra: float = 0.4         # mm, the front strand above the rest (as on the medal)
     # joint: D-shaped peg on the base, socket in the trophy's collar, glued
     peg_r: float = 6.0              # mm
@@ -86,6 +87,7 @@ class Params:
     peg_flat: float = 1.5           # mm, the D's flat is this far inside the circle (at +Y)
     peg_chamfer: float = 0.6        # mm, top edge of the peg
     joint_clearance: float = 0.2    # mm per side, socket over peg
+    socket_chamfer: float = 0.4     # mm, 45 deg lead-in at the socket's mouth (elephant foot)
     # --- trophy: collar, helix stem, cup ---------------------------------------------
     collar_r: float = 15.0          # mm, the knop the helix rises from
     collar_h: float = 18.0          # mm
@@ -94,26 +96,29 @@ class Params:
     helix_r0: float = 6.0           # mm, strand centre radius at the collar's top
     helix_r1: float = 15.0          # mm, at the top of the stem (it widens linearly)
     stem_h: float = 90.0            # mm, collar top to the cup's foot
-    helix_angle: float = 50.0       # deg, strands' slope from horizontal, everywhere (3D
-    #                                 tangent; >= 45: no support)
+    helix_angle: float = 50.0       # deg, strands' slope from horizontal on the stem; the
+    #                                 horizontal twist rate is kept up the cup (where the
+    #                                 wall also leans out, a little flatter: >= 90 -
+    #                                 max_overhang is checked)
     helix_phase: float = 0.0        # deg, where strand A leaves the collar (0 = +X)
     strand_sink: float = 5.0        # mm, strands start this far down inside the collar
     rung_d: float = 3.0             # mm, rod of a rung
     rung_flare_d: float = 5.2       # mm, a rung's end, at the strand's centre line
-    rung_taper: float = 3.0         # mm, flare length outside the strand
+    rung_taper: float = 2.5         # mm, flare length outside the strand's surface
+    rung_min_rod: float = 1.5       # mm, straight rod left between the two flares, at least
     rung_pitch: float = 7.0         # mm, height between rungs
     rung_first: float = 6.0         # mm, lowest rung above the collar's top
     rung_max_span: float = 25.0     # mm, longest allowed bridge between the strands
     # cup outside: a neck that continues the stem's cone and opens to bowl_slope, then a
     # bowl that rounds up to the rim (two cubic pieces, slope continuous)
     cup_h: float = 75.0             # mm, cup foot to the rim
-    cup_neck_h: float = 30.0        # mm, height of the neck
-    cup_neck_r: float = 21.0        # mm, outside radius at the top of the neck
-    cup_bowl_slope: float = 0.5     # dr/dz where neck and bowl meet (<= 1: 45 deg)
-    cup_rim_r: float = 42.0         # mm, outside radius at the rim
-    cup_rim_slope: float = 0.05     # dr/dz of the outside at the rim
+    cup_neck_h: float = 18.0        # mm, height of the neck
+    cup_neck_r: float = 19.0        # mm, outside radius at the top of the neck
+    cup_bowl_slope: float = 0.5     # dr/dz where neck and bowl meet (its steepest)
+    cup_rim_r: float = 40.0         # mm, outside radius at the rim
+    cup_rim_slope: float = 0.1      # dr/dz of the outside at the rim
     cup_wall: float = 2.8           # mm, wall, measured horizontally
-    cup_floor: float = 32.0         # mm, cavity floor above the cup's foot (above the neck)
+    cup_floor: float = 20.0         # mm, cavity floor above the cup's foot (above the neck)
     strand_proud: float = 1.8       # mm, strand centre outside the cup's surface
     strand_top_gap: float = 7.0     # mm, strand's end below the rim
     ball_d: float = 8.0             # mm, the ball each strand ends in (the logo's dots)
@@ -140,8 +145,13 @@ class Params:
             raise ValueError("plaque_tilt must be 0..45 deg")
         if self.base_drum_r >= self.base_r or self.base_h <= self.base_drum_top:
             raise ValueError("the base must step in going up")
-        if self.cup_floor < self.cup_neck_h:
-            raise ValueError("the cavity's floor must be above the neck")
+        if not self.cup_neck_h <= self.cup_floor < self.cup_h - self.cup_wall:
+            raise ValueError("the cavity's floor must be above the neck and below the rim")
+        if self.helix_r1 <= self.helix_r0:
+            raise ValueError("the helix must widen: helix_r1 > helix_r0")
+        if max(self.strand_d, self.ball_d) / 2 - self.strand_proud >= self.cup_wall:
+            raise ValueError("strand / ball would break through the cup's wall")
+        _check_layout(self)
 
     # derived layout -------------------------------------------------------------------
     @property
@@ -183,6 +193,28 @@ class Params:
         return (self.helix_r1 - self.helix_r0) / self.stem_h
 
 
+def _check_layout(p: Params) -> None:
+    """Checks that need the derived layout (called by Params; the functions are below)."""
+    if not rung_heights(p):
+        raise ValueError("no rung fits on the stem: lower rung_first / rung_pitch")
+    if 2 * helix_r_at(p, rung_heights(p)[0]) < 2 * (p.strand_r + p.rung_taper) + p.rung_min_rod:
+        raise ValueError("the lowest rung is too short for its flares: lower rung_taper, "
+                         "or widen helix_r0")
+    if max(rung_spans(p)) > p.rung_max_span:
+        raise ValueError(f"rungs bridge more than rung_max_span ({max(rung_spans(p)):.1f} mm)")
+    if not any(z <= belly_lowest(p) for z in rung_heights(p)):
+        raise ValueError("no rung low enough to hold the tip of the cone under the cup")
+    run = max(math.hypot(1 / math.tan(math.radians(p.helix_angle)), s) for s in cup_slopes(p))
+    if run > math.tan(math.radians(p.max_overhang)) + 1e-9:
+        raise ValueError("on the cup the strands would climb flatter than 90 - max_overhang: "
+                         "make the cup open less steeply or raise helix_angle")
+    if inward_curvature(p) <= 0:
+        raise ValueError("the cup's neck bends the strands outwards harder than the helix "
+                         "bends them in (their Frenet sweep would fold): make the neck "
+                         "longer / gentler (cup_neck_h, cup_neck_r, cup_bowl_slope) or "
+                         "lower helix_angle")
+
+
 # ------------------------------------------------------------------- shared helpers
 @cache
 def medal():
@@ -214,7 +246,9 @@ def base_r_at(p: Params, z: float) -> float:
 
 def base_profile(p: Params) -> list[tuple[float, float]]:
     """(r, z) outline of the plinth and its peg: foot band, 45 deg step, drum, 45 deg
-    step, top face, peg."""
+    step, top face, peg. The bed and peg chamfers are drawn into the profile (AGENTS.md
+    §3a rule 4: the revolve gives true cones; chamfering the revolved edges would add a
+    step for nothing)."""
     pc = p.peg_chamfer
     return [(0, 0), (p.base_r - p.bed_chamfer, 0), (p.base_r, p.bed_chamfer),
             (p.base_r, p.base_foot_h), (p.base_drum_r, p.drum_bottom),
@@ -253,15 +287,20 @@ def plaque_cutter(p: Params) -> Part:
     return extrude(Plane.YZ * make_face(Polyline(*side, close=True)), p.base_r + o, both=True)
 
 
-def _fit(txt: str, cap_h: float, width: float) -> Sketch:
-    """Lettering at cap_h, or smaller so that it is no wider than `width`."""
+def _fit(txt: str, cap_h: float, width: float, min_cap_h: float) -> Sketch:
+    """Lettering at cap_h, or smaller so that it is no wider than `width` (centred); a
+    line that would need capitals under min_cap_h is refused."""
     def half(sk):             # centred by advance width: the ink is not quite symmetric
         bb = sk.bounding_box()
         return max(-bb.min.X, bb.max.X)
 
     sk = lettering(txt, cap_h)
-    if half(sk) > width / 2:
-        sk = lettering(txt, cap_h * width / 2 / half(sk) * 0.99)   # not quite linear
+    while half(sk) > width / 2:  # the width is not quite proportional to the size
+        cap_h *= width / 2 / half(sk)
+        if cap_h < min_cap_h:
+            raise ValueError(f"{txt!r} does not fit the plaque with capitals of "
+                             f"{min_cap_h} mm: shorten it or split it")
+        sk = lettering(txt, cap_h)
     return sk
 
 
@@ -276,17 +315,17 @@ def plaque_text(p: Params) -> Sketch:
     """The plaque's two lines of lettering in its own frame (x across, y up the face,
     0 = the middle of its bottom edge)."""
     lines = ((p.title, p.title_cap_h, p.title_v), (p.awarded_to, p.awarded_cap_h, p.awarded_v))
-    return Sketch() + [Pos(0, v) * _fit(txt, cap, _line_width(p, v, cap))
+    return Sketch() + [Pos(0, v) * _fit(txt, cap, _line_width(p, v, cap), p.min_cap_h)
                        for txt, cap, v in lines if txt]
 
 
 @cache
-def logo(p: Params) -> dict[str, Sketch]:
+def logo(p: Params) -> MappingProxyType:
     """The medal's monogram, logo_h high, centred on its bounding box: 'base' (letters,
     back strand, rungs) and 'raised' (front strand and its dot)."""
     m = medal().monogram(medal().Params(monogram_h=p.logo_h))
     c = m["all"].bounding_box().center()
-    return {k: Pos(-c.X, -c.Y) * m[k] for k in ("base", "raised", "all")}
+    return MappingProxyType({k: Pos(-c.X, -c.Y) * m[k] for k in ("base", "raised", "all")})
 
 
 def plaque_art(p: Params) -> dict[str, Sketch]:
@@ -330,6 +369,13 @@ def _piece(p: Params, z: float):
     return pieces[0] if z <= pieces[0][1] else pieces[1]
 
 
+@cache
+def cup_slopes(p: Params) -> tuple[float, ...]:
+    """dr/dz of the cup's outside every 0.2 mm (and of the stem's cone)."""
+    return (p.stem_slope, *(cup_slope_at(p, p.cup_z0 + i * 0.2)
+                            for i in range(int(p.cup_h / 0.2) + 1)))
+
+
 def cup_r_at(p: Params, z: float) -> float:
     """Cup outside radius at height z."""
     z0, z1, r0, r1, s0, s1 = _piece(p, z)
@@ -371,20 +417,20 @@ def strand_top(p: Params) -> float:
 
 @cache
 def helix_samples(p: Params) -> tuple[tuple[float, float, float], ...]:
-    """(z, r, theta) along strand A's centre line, every PATH_STEP mm of height. The angle
-    grows so that the strand's tangent keeps helix_angle to the horizontal: its horizontal
-    run per mm of rise is cot(angle) = sqrt(dr/dz^2 + (r dtheta/dz)^2). Where the cup
-    opens faster than that (dr/dz > cot), the strand climbs straight up the wall.
+    """(z, r, theta) along strand A's centre line, every PATH_STEP mm of height. The strand
+    goes round the axis at a constant rate: r dtheta/dz = cot(helix_angle), so on the stem
+    (a narrow cone) it climbs at helix_angle. On the cup the wall also leans out and the
+    strand climbs a little flatter (Params checks it stays printable); keeping the twist
+    up there keeps the path's curvature pointing at the axis (see strands()).
     theta in radians, from helix_phase."""
     z, z1 = p.stem_z0 - p.strand_sink, strand_top(p)
-    th, cot2 = math.radians(p.helix_phase), 1 / math.tan(math.radians(p.helix_angle)) ** 2
+    th, cot = math.radians(p.helix_phase), 1 / math.tan(math.radians(p.helix_angle))
     out = [(z, helix_r_at(p, z), th)]
     n = math.ceil((z1 - z) / PATH_STEP)
     dz = (z1 - z) / n / THETA_STEPS
     for i in range(n * THETA_STEPS):
         zm = z + (i + 0.5) * dz
-        dr = (helix_r_at(p, zm + dz / 2) - helix_r_at(p, zm - dz / 2)) / dz
-        th += dz * math.sqrt(max(cot2 - dr * dr, 0.0)) / helix_r_at(p, zm)
+        th += dz * cot / helix_r_at(p, zm)
         if (i + 1) % THETA_STEPS == 0:
             zz = z + (i + 1) * dz
             out.append((zz, helix_r_at(p, zz), th))
@@ -422,26 +468,23 @@ def inward_curvature(p: Params) -> float:
 
 
 @cache
-def strands(p: Params) -> list[Part]:
+def strands(p: Params) -> tuple[Part, ...]:
     """Both strands: a round section swept (Frenet frame) along the path, ending in a
     ball; strand B is strand A turned half a turn.
 
     The Frenet frame follows the path's curvature. Where the cup's neck is concave, its
     curvature points away from the axis, against the helix's own curvature; on a short,
     steep neck the two cancel, the frame spins about the path and the tube's surface
-    folds (test_r4_strand_surface_is_clean); inward_curvature() detects that up front. The corrected-Frenet sweep does not fold, but its
-    surface does not fuse reliably with the rungs and the ball."""
-    if inward_curvature(p) <= 0:
-        raise ValueError("the cup's neck bends the strands outwards harder than the helix "
-                         "bends them in (the sweep would fold): make cup_neck_h longer or "
-                         "cup_bowl_slope / cup_neck_r smaller")
+    folds (test_r4_strand_surface_is_clean). Params refuses such a shape
+    (inward_curvature()). The corrected-Frenet sweep does not fold, but its surface did
+    not fuse reliably with the rungs and the ball."""
     path = strand_path(p)
     tube = sweep(Plane(origin=path @ 0, z_dir=path % 0) * Circle(p.strand_r), path,
                  is_frenet=True)
     r = p.ball_d / 2
     ball = Sphere(r) & Box(2 * r, 2 * r, 2 * (r - p.pole_flat))        # poles cut flat
     a = Part() + [tube, Plane(origin=path @ 1, z_dir=path % 1) * ball]
-    return PolarLocations(0, 2) * a
+    return tuple(PolarLocations(0, 2) * a)
 
 
 def rung_heights(p: Params) -> list[float]:
@@ -455,9 +498,11 @@ def rung_heights(p: Params) -> list[float]:
 def rung(p: Params, length: float) -> Part:
     """One rung along X, centred on the origin, `length` between the strand centre lines:
     a rod of rung_d whose ends flare (S-curve, tangent at both ends) to rung_flare_d at
-    the strand's centre line; the flare ends rung_taper outside the strand. Revolved."""
+    the strand's centre line; the flare ends rung_taper outside the strand's surface
+    (Params checks that even the shortest rung keeps rung_min_rod of straight rod).
+    Revolved."""
     h, rf, rr = length / 2, p.rung_flare_d / 2, p.rung_d / 2
-    a = min(p.strand_r + p.rung_taper, h * 0.45)
+    a = p.strand_r + p.rung_taper
     # cubic Bezier with level end tangents: an S that never leaves rr..rf
     right = Bezier((h - a, rr), (h - a / 2, rr), (h - a / 2, rf), (h, rf))
     left = Bezier((-h, rf), (-h + a / 2, rf), (-h + a / 2, rr), (-h + a, rr))
@@ -472,27 +517,32 @@ def rung_spans(p: Params) -> list[float]:
 
 
 @cache
-def rungs(p: Params) -> list[Part]:
+def rungs(p: Params) -> tuple[Part, ...]:
     """Every rung, through the axis at its height, along the strands' direction there.
     The rungs differ in length (the helix widens), so each is its own shape (AGENTS.md
     §3a rule 1, last point); they are fused in one boolean by the caller."""
-    return [Pos(0, 0, z) * Rot(0, 0, math.degrees(theta_at(p, z)))
-            * rung(p, 2 * helix_r_at(p, z)) for z in rung_heights(p)]
+    return tuple(Pos(0, 0, z) * Rot(0, 0, math.degrees(theta_at(p, z)))
+                 * rung(p, 2 * helix_r_at(p, z)) for z in rung_heights(p))
 
 
 def collar_profile(p: Params) -> list[tuple[float, float]]:
+    """(r, z) outline of the collar. Its edges (bed chamfer, 45 deg top) are drawn into
+    the revolved profile rather than chamfered afterwards (AGENTS.md §3a rule 4): the
+    profile is the one place both are defined, and the revolve gives true cones."""
     z0, z1, c = p.base_h, p.stem_z0, p.collar_chamfer
     return [(0, z0), (p.collar_r - p.bed_chamfer, z0), (p.collar_r, z0 + p.bed_chamfer),
             (p.collar_r, z1 - c), (p.collar_r - c, z1), (0, z1)]
 
 
 def socket(p: Params) -> Part:
-    """The D-shaped hole for the base's peg, from the collar's bottom, with a 45 deg cone
-    roof (no bridge when the trophy prints standing on its collar)."""
-    r = p.peg_r + p.joint_clearance
+    """The D-shaped hole for the base's peg, from the collar's bottom, with a 45 deg
+    lead-in at the mouth and a 45 deg cone roof (no bridge when the trophy prints
+    standing on its collar)."""
+    r, c = p.peg_r + p.joint_clearance, p.socket_chamfer
     z0, z1 = p.base_h - p.cut_overshoot, p.base_h + p.peg_h + p.joint_clearance
     f = p.pole_flat                                       # no point at the cone's tip
-    hole = _revolve_profile(Polyline((0, z0), (r, z0), (r, z1), (f, z1 + r - f),
+    hole = _revolve_profile(Polyline((0, z0), (r + c, z0), (r + c, p.base_h),
+                                     (r, p.base_h + c), (r, z1), (f, z1 + r - f),
                                      (0, z1 + r - f), close=True))
     flat_y = p.peg_r - p.peg_flat + p.joint_clearance
     keep_out = Pos(0, flat_y + r, z0) * extrude(
@@ -500,11 +550,15 @@ def socket(p: Params) -> Part:
     return hole - keep_out
 
 
+def belly_lowest(p: Params) -> float:
+    """Highest the tip of the cone under the cup may be (belly_max_angle from vertical)."""
+    return p.cup_z0 - p.cup_foot_r / math.tan(math.radians(p.belly_max_angle))
+
+
 def belly_apex(p: Params) -> float:
     """Height of the cone under the cup's floor: on the highest rung that keeps the
     cone within belly_max_angle of vertical (the rung holds its tip up)."""
-    lowest = p.cup_z0 - p.cup_foot_r / math.tan(math.radians(p.belly_max_angle))
-    return max(z for z in rung_heights(p) if z <= lowest)
+    return max(z for z in rung_heights(p) if z <= belly_lowest(p))
 
 
 def cup_profile(p: Params) -> list:
