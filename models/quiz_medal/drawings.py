@@ -8,7 +8,6 @@ side walls are shaded by a light from the upper left, which shows the relief lev
 """
 from __future__ import annotations
 
-from dataclasses import replace
 from pathlib import Path
 
 import matplotlib
@@ -55,7 +54,7 @@ def draw_edge(ax, part, p, title: str):
     on the side wall, which the top views above do not show)."""
     mesh = to_trimesh(part, tolerance=0.02, angular_tolerance=0.15)
     centre = mesh.triangles_center
-    keep = (centre[:, 1] < -p.radius * 0.72) & (np.abs(centre[:, 0]) < p.radius * 0.45)
+    keep = (centre[:, 1] < -p.radius * 0.80) & (np.abs(centre[:, 0]) < p.radius * 0.55)
     tri, n = mesh.vertices[mesh.faces][keep], mesh.face_normals[keep]
     light = np.array([-0.35, -0.75, 0.55])
     shade = 0.30 + 0.70 * np.clip(n @ (light / np.linalg.norm(light)), 0, 1)
@@ -66,8 +65,8 @@ def draw_edge(ax, part, p, title: str):
     mid, span = (lo + hi) / 2, (hi - lo).max() / 2
     for k, setlim in enumerate((ax.set_xlim, ax.set_ylim, ax.set_zlim)):
         setlim(mid[k] - span, mid[k] + span)
-    ax.set_box_aspect((1, 1, 1), zoom=1.9)
-    ax.view_init(28, -90)
+    ax.set_box_aspect((1, 1, 1), zoom=2.6)
+    ax.view_init(12, -90)
     ax.set_proj_type("ortho")
     ax.set_axis_off()
     ax.set_title(title, fontsize=10)
@@ -93,12 +92,9 @@ def main() -> None:
     draw_face(ax, parts["medal"], p, "laurel", zoom=(-41, -20, -20, 30))
     fig.savefig(DOCS / "laurel.png", bbox_inches="tight")
     plt.close(fig)
-    styles = [st for st in M.EDGE_STYLES if st != "plain"]
-    fig = plt.figure(figsize=(5.5 * len(styles), 4), dpi=140)
-    for i, style in enumerate(styles):
-        q = replace(p, edge_style=style)
-        draw_edge(fig.add_subplot(1, len(styles), i + 1, projection="3d"), M.medal(q), q,
-                  f'edge_style = "{style}"' + ("  (default)" if style == p.edge_style else ""))
+    fig = plt.figure(figsize=(11, 4.4), dpi=150)
+    draw_edge(fig.add_subplot(1, 1, 1, projection="3d"), parts["medal"], p,
+              "outside wall, lower front of the medal: the double helix groove")
     fig.savefig(DOCS / "edges.png", bbox_inches="tight")
     plt.close(fig)
     print(DOCS / "preview.png", DOCS / "detail.png")

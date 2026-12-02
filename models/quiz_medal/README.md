@@ -32,9 +32,9 @@ laurels with veined leaves, "QUIZ WINNER", a star and the year, inside a flat ri
 | `vein_w`, `vein_depth` | 0.9 / 0.5 | mm, widest and deepest point of the V-groove along each leaf |
 | `back_top`, `back_bottom` | "NCBR" / "CEITEC" | the two names in the heart on the back |
 | `heart_w`, `heart_h`, `back_depth` | 44 / 40 / 0.4 | mm, heart size and engraving depth |
-| `edge_style` | "reeded" | pattern around the outside edge: "reeded", "twisted", "wavy" or "plain" (`docs/edges.png`) |
-| `edge_depth`, `edge_pitch`, `edge_twist` | 0.6 / 2.4 / 35 | mm, mm, deg: flutes of the reeded and twisted edge |
-| `wave_depth`, `wave_pitch` | 0.9 / 9 | mm, scallops of the wavy edge |
+| `edge_style` | "helix" | double helix grooved around the outside wall; "plain" for none (`docs/edges.png`) |
+| `edge_period`, `edge_amplitude` | 12 / 1.1 | mm, length of one twist along the edge and swing of each strand |
+| `edge_groove_w`, `edge_groove_depth` | 0.8 / 0.4 | mm, the V-groove |
 | `year` | "2026" | split in two halves around the star |
 | `loop` | True | False = plain disc |
 | `loop_slot_w` | 16 | mm, for a 15 mm ribbon |

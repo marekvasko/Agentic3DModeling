@@ -24,10 +24,8 @@ from build123d import (
     CenterArc,
     Circle,
     Compound,
-    Cylinder,
+    Face,
     GridLocations,
-    Location,
-    Locations,
     Part,
     Plane,
     PolarLocations,
@@ -53,7 +51,8 @@ from build123d import (
 
 FONT = Path(__file__).parent / "fonts" / "texgyreheros-bold.otf"
 
-EDGE_STYLES = ("plain", "reeded", "twisted", "wavy")
+EDGE_STYLES = ("helix", "plain")
+EDGE_SAMPLES = 12   # cross-sections per twist of an edge strand (the loft is smooth between)
 TRACE = Path(__file__).parent / "monogram_trace.json"
 
 
@@ -66,14 +65,15 @@ class Params:
     relief_height: float = 1.0      # mm, letters / laurels / star above the field
     helix_extra: float = 0.4        # mm, front strand of the helix above letters / back strand
     rim_w: float = 4.0              # mm, flat raised band all around; the field is inside it
-    # --- pattern around the outside edge (the ribbon lug stays plain) ---
-    edge_style: str = "reeded"      # "plain", "reeded" (coin flutes), "twisted" (slanted
-    #                                 flutes) or "wavy" (wide shallow scallops)
-    edge_depth: float = 0.6         # mm, depth of a flute (reeded, twisted); it is 2 x wide
-    edge_pitch: float = 2.4         # mm, flute to flute along the edge (reeded, twisted)
-    edge_twist: float = 35.0        # deg, lean of the flutes off vertical (twisted; <= 45)
-    wave_depth: float = 0.9         # mm, depth of a scallop (wavy)
-    wave_pitch: float = 9.0         # mm, scallop to scallop along the edge (wavy)
+    # --- double helix around the outside wall: two V-grooves that wind around each
+    # other all the way round (the ribbon lug's stretch is left plain) ---
+    edge_style: str = "helix"       # "helix" or "plain"
+    edge_period: float = 12.0       # mm along the edge for one full twist (two crossings);
+    #                                 rounded so that a whole number fits the edge
+    edge_amplitude: float = 1.1     # mm, each strand swings this far above / below centre
+    #                                 (less if the wall is lower: see edge_swing)
+    edge_groove_w: float = 0.8      # mm, width of the V-groove at the surface
+    edge_groove_depth: float = 0.4  # mm, depth of the V (w / 2 = 45 deg sides, no support)
     edge_chamfer: float = 0.6       # mm, top outer edge
     bed_chamfer: float = 0.4        # mm, bottom outer edge (hides elephant foot)
     # --- ribbon loop ---
@@ -153,8 +153,10 @@ class Params:
     def __post_init__(self) -> None:
         if self.edge_style not in EDGE_STYLES:
             raise ValueError(f"edge_style must be one of {EDGE_STYLES}, got {self.edge_style!r}")
-        if not 0 <= self.edge_twist <= 45:
-            raise ValueError("edge_twist must be 0..45 deg (steeper flutes need support)")
+        if self.edge_groove_depth > self.edge_groove_w / 2 + 1e-9:
+            raise ValueError("edge groove steeper than 45 deg: depth must be <= width / 2")
+        if self.edge_style == "helix" and self.edge_swing < self.edge_groove_w / 2:
+            raise ValueError("the wall between the edge chamfers is too low for the edge helix")
         if not self.year or len(self.year) % 2:
             raise ValueError(f"year needs an even number of characters, got {self.year!r}")
         if self.laurel_leaves < 2:
@@ -171,6 +173,13 @@ class Params:
     @property
     def radius(self) -> float:
         return self.diameter / 2
+
+    @property
+    def edge_swing(self) -> float:
+        """How far each strand of the edge helix really swings: edge_amplitude, or less on
+        a thin medal, so that the grooves stay on the flat wall between the chamfers."""
+        wall = (self.thickness - self.edge_chamfer - self.bed_chamfer) / 2
+        return min(self.edge_amplitude, wall - self.edge_groove_w / 2)
 
     @property
     def field_r(self) -> float:
@@ -229,53 +238,60 @@ def outline(p: Params) -> Sketch:
     return disc + lug - loop_slot(p)
 
 
-def edge_pattern(p: Params, z: float | None = None) -> tuple[list[Location], float]:
-    """Where the edge is cut, and with which radius: (centres of the round cutters
-    around the disc at height z, cutter radius). Reeded and twisted: half-round flutes
-    centred on the edge. Wavy: wide arcs that meet in cusps on the edge. Twisted flutes
-    lean, so their centres move along the edge with z (default: mid-height).
-    The stretch under the ribbon lug is left out."""
-    wavy = p.edge_style == "wavy"
-    pitch, depth = (p.wave_pitch, p.wave_depth) if wavy else (p.edge_pitch, p.edge_depth)
-    r = (pitch ** 2 / 4 + depth ** 2) / (2 * depth) if wavy else depth
-    # angular room the lug takes (plus half a pitch each side), 0 without a loop
-    lug = p.loop_slot_w / 2 + p.loop_wall + pitch / 2
+def edge_twists(p: Params) -> tuple[float, int, float]:
+    """The edge helix's layout: (start angle, number of twists, angle of one twist), in
+    degrees. It runs counter-clockwise from one side of the ribbon lug to the other (all
+    the way round without a loop), in a whole number of twists."""
+    lug = p.loop_slot_w / 2 + p.loop_wall + p.edge_groove_w
     skip = 2 * math.degrees(math.asin(lug / p.radius)) if p.loop else 0.0
     arc = 360 - skip
-    n = int(math.radians(arc) * p.radius // pitch)
-    lean = 0.0
-    if p.edge_style == "twisted" and z is not None:
-        # (turning the bar by +twist about the radial axis leans its top clockwise)
-        lean = -math.degrees((z - p.thickness / 2) * math.tan(math.radians(p.edge_twist)) / p.radius)
-    # centred on the bottom of the medal, so the pattern is symmetric left / right
-    start = 270 - arc / 2 + arc / n / 2 + lean
-    return list(PolarLocations(p.radius + r - depth, n, start, arc)), r
+    n = max(1, round(math.radians(arc) * p.radius / p.edge_period))
+    return 90 + skip / 2, n, arc / n
 
 
-def edge_footprint(p: Params, z: float | None = None) -> Sketch:
-    """What the edge pattern removes from the silhouette at height z (nothing if plain)."""
-    if p.edge_style == "plain":
-        return Sketch()
-    locations, r = edge_pattern(p, z)
-    return Sketch() + locations * Circle(r)
+def edge_height(p: Params, t: float, sign: float) -> float:
+    """Height of a strand above the bed, t twists along the edge: a cosine around the
+    middle of the wall. sign +1 / -1 gives the two strands; they start apart (t = 0),
+    cross at t = 1/4 and 3/4 and are apart again, swapped, at t = 1/2."""
+    z0 = (p.bed_chamfer + p.thickness - p.edge_chamfer) / 2
+    return z0 + sign * p.edge_swing * math.cos(2 * math.pi * t)
+
+
+def edge_groove(p: Params, sign: float) -> Part:
+    """One twist of one strand as a cutter, starting at angle 0: a V whose point is
+    edge_groove_depth inside the wall, lofted smoothly (B-spline surfaces) through its
+    cross-sections at EDGE_SAMPLES + 1 exact positions of the strand's curve. Outside
+    the wall the V simply continues by cut_overshoot.
+
+    A loft through sections and not a sweep along the curve: OCCT's pipe sweep failed on
+    the full-length path and gave solids that broke the cut when made twist by twist.
+    """
+    _, _, step = edge_twists(p)
+    d, out = p.edge_groove_depth, p.cut_overshoot
+    half_mouth = p.edge_groove_w / 2 * (d + out) / d
+
+    def section(t: float) -> Face:
+        z = edge_height(p, t, sign)
+        # in the radial plane through the axis: X = radius, Y = height
+        v = Plane.XZ * Polygon((p.radius - d, z), (p.radius + out, z - half_mouth),
+                               (p.radius + out, z + half_mouth), align=None)
+        return (Rot(0, 0, t * step) * v).face()
+
+    return loft([section(i / EDGE_SAMPLES) for i in range(EDGE_SAMPLES + 1)])
 
 
 def edge_cutters(p: Params) -> list[Part]:
-    """The edge pattern as cutters: one round bar, placed all around, leaning along the
-    edge for the twisted style."""
-    locations, r = edge_pattern(p)
-    twist = p.edge_twist if p.edge_style == "twisted" else 0.0
-    length = (p.thickness + 2 * p.cut_overshoot) / math.cos(math.radians(twist)) + 2 * r
-    # the bar is turned about its own middle (about the radial axis) before it is
-    # patterned, which does not move it
-    bar = Rot(twist, 0, 0) * Cylinder(r, length)
-    return Pos(0, 0, p.thickness / 2) * Locations(*locations) * bar
+    """The double helix all around: one twist of each strand, repeated. A twist begins
+    and ends where the strands are furthest apart, so neighbouring cutters meet in one
+    cross-section each and the two strands never end on the same spot."""
+    start, n, step = edge_twists(p)
+    around = PolarLocations(0, n, start, n * step)
+    return around * edge_groove(p, 1) + around * edge_groove(p, -1)
 
 
 def rim_band(p: Params) -> Sketch:
-    """The flat raised rim, with the ribbon lug and the edge pattern (as it is at the
-    level of the field)."""
-    return outline(p) - Circle(p.field_r) - edge_footprint(p, p.field_thickness)
+    """The flat raised rim, with the ribbon lug."""
+    return outline(p) - Circle(p.field_r)
 
 
 # ------------------------------------------------------------------------------ monogram
@@ -515,6 +531,8 @@ def medal(p: Params) -> Part:
     body = chamfer(top.outer_wire().edges(), p.edge_chamfer)
     bottom = body.faces().sort_by(Axis.Z)[0]
     body = chamfer(bottom.outer_wire().edges(), p.bed_chamfer)
+    if p.edge_style == "helix":
+        body -= edge_cutters(p)          # while the body is still a plain disc
     relief = Sketch() + [f for name in ("letters", "helix_back", "wording", "star", "year_row",
                                         "laurels")
                          for f in art[name].faces()]
@@ -528,10 +546,7 @@ def medal(p: Params) -> Part:
     # the back is the bed side: its engraving is cut mirrored, so it reads from behind
     engraving = Pos(0, 0, -p.cut_overshoot) * extrude(
         mirror(back_art(p), Plane.YZ), p.back_depth + p.cut_overshoot)
-    cutters = [left, mirror(left, Plane.YZ), engraving]
-    if p.edge_style != "plain":
-        cutters += edge_cutters(p)       # after the chamfers: the flutes cut through them
-    return part - cutters
+    return part - [left, mirror(left, Plane.YZ), engraving]
 
 
 def build(p: Params | None = None) -> dict[str, Part]:

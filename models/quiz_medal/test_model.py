@@ -80,6 +80,12 @@ def thin_spots(sketch, width, px=0.04):
     return spots
 
 
+def inside_wall(sketch):
+    """The sketch without its outermost 0.6 mm: the edge grooves (R16) cut into the wall
+    at some heights and are checked on their own."""
+    return sketch - (Sketch() + Circle(P.diameter) - Circle(P.radius - 0.6))
+
+
 def ring_area(r_outer, r_inner):
     return math.pi * (r_outer ** 2 - r_inner ** 2)
 
@@ -87,9 +93,8 @@ def ring_area(r_outer, r_inner):
 # --- R1 size ---------------------------------------------------------------------------
 def test_r1_envelope(parts):
     x, y, z = bbox(parts["medal"])
-    # coaster-sized disc + ribbon lug (a flute of the edge pattern may sit on an extreme)
-    assert 90 - 2 * P.edge_depth <= x <= 90 + 1e-6
-    assert 90 + P.loop_rise - P.edge_depth <= y <= 90 + P.loop_rise + 1e-6
+    assert x == pytest.approx(90, abs=0.01)                    # coaster-sized disc
+    assert y == pytest.approx(90 + P.loop_rise, abs=0.01)      # + ribbon lug
     assert z == pytest.approx(P.field_thickness + P.rim_height, abs=0.01)
     assert 80 <= P.diameter <= 110                             # coaster range
 
@@ -137,8 +142,8 @@ def test_r2_field_thickness_is_configurable(t):
     assert levels[0] == pytest.approx(t)                       # the flat field
     assert levels[-1] == pytest.approx(t + p.rim_height)
     # a cut inside the plate is the full silhouette: nothing is hollow
-    solid = M.outline(p) - M.edge_footprint(p, t / 2)
-    assert_iou_at_least(section_2d(part, Plane.XY.offset(t / 2)), solid, 0.999)
+    assert_iou_at_least(inside_wall(section_2d(part, Plane.XY.offset(t / 2))),
+                        inside_wall(M.outline(p)), 0.999)
     assert_single_body(part)
 
 
@@ -151,7 +156,7 @@ def test_r3_flat_rim(parts):
     for z in (P.field_thickness + 0.1, P.thickness - P.edge_chamfer - 0.1):
         rim = section_2d(part, Plane.XY.offset(z)) - Circle(P.field_r)
         assert len(rim.faces()) == 1
-        assert rim.area == pytest.approx(band.area, rel=1e-3)
+        assert inside_wall(rim).area == pytest.approx(inside_wall(band).area, rel=1e-3)
     assert P.field_r == pytest.approx(P.radius - P.rim_w)
     top = part.faces().sort_by(Axis.Z)[-1]                     # the band's flat top
     assert top.center().Z == pytest.approx(P.thickness)
@@ -385,7 +390,9 @@ def test_r7_leaf_veins(parts):
 
 def test_cut_overshoot_does_not_change_the_solid(parts):
     other = M.medal(replace(P, cut_overshoot=2.5))
-    assert other.volume == pytest.approx(parts["medal"].volume, rel=1e-9)
+    # (0.2 mm3 of 22 400: the edge grooves' lofted walls differ by microns between the
+    # cross-sections when the cutter is taller; everything else is exact)
+    assert other.volume == pytest.approx(parts["medal"].volume, abs=0.3)
 
 
 # --- R8 layout ---------------------------------------------------------------------------
@@ -436,20 +443,26 @@ def test_r10_printable(parts):
     assert part.bounding_box().min.Z == pytest.approx(0, abs=1e-6)
     # flat back on the bed: everything but the engraving (and the bed chamfer's width)
     back = sum(f.area for f in part.faces().filter_by(Axis.Z).group_by(Axis.Z)[0])
-    flat = M.outline(P).area - M.back_art(P).area - (M.edge_footprint(P, 0) & M.outline(P)).area
-    assert back == pytest.approx(flat, rel=0.02)
+    assert back == pytest.approx(M.outline(P).area - M.back_art(P).area, rel=0.02)
 
 
 def test_r10_no_supports(parts):
     part = parts["medal"]
-    steepest = -math.sin(math.radians(45)) - 1e-6
+    steepest = -math.sin(math.radians(45)) - 0.02              # 45 deg, + spline wobble
+    grid = (0.1, 0.3, 0.5, 0.7, 0.9)
     for f in part.faces():
-        nz = [f.normal_at(f.position_at(u, v)).Z for u in (0.25, 0.75) for v in (0.25, 0.75)]
+        nz = [f.normal_at(f.position_at(u, v)).Z for u in grid for v in grid]
         if min(nz) < -1e-6:
-            # the only faces that look down: the back, the 45 deg bed chamfer above it
-            # and the ceilings of the engraving in the back (narrow bridges, R15)
-            assert f.bounding_box().max.Z <= max(P.bed_chamfer, P.back_depth) + 1e-6
-            assert max(nz) <= -1 + 1e-6 or min(nz) >= steepest
+            if max(nz) <= -1 + 1e-6:
+                # flat and looking straight down: the back, or a ceiling of the
+                # engraving in the back (narrow bridges, R15)
+                assert f.bounding_box().max.Z <= P.back_depth + 1e-6
+            else:
+                # sloping: the bed chamfer and the upper walls of the edge grooves (R16),
+                # none steeper than 45 deg
+                assert min(nz) >= steepest
+                near_wall = abs(math.hypot(f.center().X, f.center().Y) - P.radius) < 1.5
+                assert f.bounding_box().max.Z <= P.bed_chamfer + 1e-6 or near_wall
 
 
 def test_r10_feature_sizes(fronts):
@@ -491,72 +504,76 @@ def test_thin_spots_finds_thin_features():
     assert thin_spots(M.helix(P), 2.0)
 
 
-# --- R16 edge pattern --------------------------------------------------------------------
-def on_edge(part, p, angle_deg, z, inset=0.15):
+# --- R16 edge: double helix around the outside wall --------------------------------------
+def wall_point(p, turns, sign, inset, dz=0.0):
+    """Point `inset` inside the wall on a strand, `turns` twists from the helix's start."""
+    start, _, step = M.edge_twists(p)
+    a = math.radians(start + turns * step)
     r = p.radius - inset
-    a = math.radians(angle_deg)
-    return part.is_inside((r * math.cos(a), r * math.sin(a), z))
+    return (r * math.cos(a), r * math.sin(a), M.edge_height(p, turns, sign) + dz)
 
 
-def cutter_angles(p, z=None):
-    locs, _ = M.edge_pattern(p, z)
-    return [math.degrees(math.atan2(v.position.Y, v.position.X)) % 360 for v in locs]
-
-
-def test_r16_reeded_edge_is_the_default(parts):
-    # coin-like flutes all around the outside (user), the ribbon lug left plain
-    assert P.edge_style == "reeded"
+def test_r16_edge_helix(parts):
+    # user: a double helix as V-grooves, twisting all the way round the outside
+    assert P.edge_style == "helix"
     part = parts["medal"]
-    angles = cutter_angles(P)
-    pitch = (angles[1] - angles[0]) % 360
-    assert math.radians(pitch) * P.radius == pytest.approx(P.edge_pitch, rel=0.03)
-    assert len(angles) >= 100
-    for z in (P.bed_chamfer + 0.3, P.thickness / 2, P.thickness - P.edge_chamfer - 0.3):
-        for a in angles[::9]:
-            assert not on_edge(part, P, a, z)                  # a flute, top to bottom
-            assert on_edge(part, P, a + pitch / 2, z)          # the land between two
-            assert on_edge(part, P, a, z, inset=P.edge_depth + 0.15)   # and no deeper
-    # symmetric left / right, and nothing cut near the lug
-    assert sorted(round((180 - a) % 360, 6) for a in angles) == sorted(round(a, 6) for a in angles)
+    start, n, step = M.edge_twists(P)
+    d, w, amp = P.edge_groove_depth, P.edge_groove_w, P.edge_swing
+    assert math.radians(step) * P.radius == pytest.approx(P.edge_period, rel=0.05)
+    assert n >= 20 and n * step > 320                          # all around ...
     lug_half = math.degrees(math.asin((P.loop_slot_w / 2 + P.loop_wall) / P.radius))
-    assert all(abs(a - 90) > lug_half for a in angles)
-    assert min(P.edge_depth, P.edge_pitch - 2 * P.edge_depth) >= 0.6   # flute and land print
+    assert start - 90 > lug_half and 90 + 360 - (start + n * step) > lug_half   # ... but the lug
+    # two strands that wind around each other: apart, crossing, apart and swapped
+    assert M.edge_height(P, 0, 1) - M.edge_height(P, 0, -1) == pytest.approx(2 * amp)
+    assert M.edge_height(P, 0.25, 1) == pytest.approx(M.edge_height(P, 0.25, -1))
+    assert M.edge_height(P, 0.5, -1) - M.edge_height(P, 0.5, 1) == pytest.approx(2 * amp)
+    # in the part: on each strand a groove exactly edge_groove_depth deep, a V in section
+    # (half as deep a quarter width off its line), solid wall between the strands
+    for k in (0, 3, n // 2, n - 1):                            # twists all around
+        # clear of the crossings (1/4, 3/4); 0.01 / 0.99: right beside a joint of two twists
+        for frac in (0.01, 0.1, 0.4, 0.5, 0.9, 0.99):
+            t = k + frac
+            for sign in (1, -1):
+                assert not part.is_inside(wall_point(P, t, sign, d - 0.06))
+                assert part.is_inside(wall_point(P, t, sign, d + 0.06))
+                assert not part.is_inside(wall_point(P, t, sign, d / 2 - 0.06, dz=w / 4))
+                assert part.is_inside(wall_point(P, t, sign, d / 2 + 0.08, dz=w / 4))
+        mid = (M.edge_height(P, k, 1) + M.edge_height(P, k, -1)) / 2
+        a = math.radians(start + k * step)
+        r = P.radius - 0.05
+        assert part.is_inside((r * math.cos(a), r * math.sin(a), mid))
+    # the grooves stay on the flat of the wall, between the two edge chamfers
+    assert M.edge_height(P, 0, 1) + w / 2 <= P.thickness - P.edge_chamfer + 1e-9
+    assert M.edge_height(P, 0, -1) - w / 2 >= P.bed_chamfer - 1e-9
+    # printable sideways: 45 deg V, wide enough for two layers each side
+    assert d <= w / 2 + 1e-9 and w >= 0.8
 
 
-@pytest.mark.parametrize("style", ["plain", "twisted", "wavy"])
-def test_r16_other_edge_styles(parts, style):
-    p = replace(P, edge_style=style)
-    part = M.medal(p)
-    assert_valid_solid(part)
-    assert_single_body(part)
-    assert_watertight(part)
-    plain = style == "plain"
-    assert (part.volume < parts["medal"].volume + 400) and (
-        part.volume > parts["medal"].volume if plain else True)
-    if plain:
-        assert not M.edge_footprint(p).faces()
-        return
-    mid = p.thickness / 2
-    a = cutter_angles(p)[40 if style == "twisted" else 10]
-    assert not on_edge(part, p, a, mid)                        # cut where the pattern says
-    if style == "twisted":
-        # the flute leans: higher up it has moved along the edge, as edge_pattern(z) says
-        low, high = mid - 0.8, mid + 0.8
-        lo, hi = cutter_angles(p, low)[40], cutter_angles(p, high)[40]
-        assert lo - hi == pytest.approx(math.degrees(
-            (high - low) * math.tan(math.radians(p.edge_twist)) / p.radius), abs=1e-6)
-        assert not on_edge(part, p, lo, low) and not on_edge(part, p, hi, high)
-        assert on_edge(part, p, hi, low) and on_edge(part, p, lo, high)   # land there
-        assert p.edge_twist <= 45                              # prints without support
-    else:
-        # scallops meet in cusps on the original edge: there the medal keeps its radius
-        angles = cutter_angles(p)
-        cusp = (angles[10] + angles[11]) / 2
-        assert on_edge(part, p, cusp, mid, inset=0.25)
-        assert not on_edge(part, p, angles[10], mid, inset=p.wave_depth - 0.1)
-        assert on_edge(part, p, angles[10], mid, inset=p.wave_depth + 0.15)
+def test_r16_edge_grooves_are_smooth(parts):
+    # user: a real curve (NURBS), not a polyline: the cutter's long faces are B-spline
+    # surfaces through the curve, and the groove walls in the part are not planar facets
+    cutter = M.edge_groove(P, 1)
+    kinds = sorted(f.geom_type.name for f in cutter.faces())
+    assert kinds == ["BSPLINE", "BSPLINE", "BSPLINE", "PLANE", "PLANE"]
+    curved = [f for f in parts["medal"].faces() if f.geom_type.name == "BSPLINE"
+              and abs(f.center().length - P.radius) < 1.0]
+    assert len(curved) >= 2 * 2 * M.edge_twists(P)[1] * 0.9    # 2 walls x 2 strands x twists
+
+
+def test_r16_plain_edge_and_overshoot(parts):
+    plain = M.medal(replace(P, edge_style="plain"))
+    removed = plain.volume - parts["medal"].volume
+    _, n, step = M.edge_twists(P)
+    # two strands, V of w x d / 2 in section, each a little longer than the edge
+    edge_len = math.radians(n * step) * P.radius
+    v = P.edge_groove_w * P.edge_groove_depth / 2
+    assert 2 * edge_len * v * 0.9 < removed < 2 * edge_len * v * 1.1
     with pytest.raises(ValueError):
-        replace(P, edge_style="knurled")
+        replace(P, edge_style="reeded")                        # the earlier styles are gone
+    # a strand never leaves the flat wall: the swing shrinks on a thinner medal
+    assert replace(P, edge_amplitude=5.0).edge_swing == pytest.approx(
+        (P.thickness - P.edge_chamfer - P.bed_chamfer) / 2 - P.edge_groove_w / 2)
+    assert replace(P, field_thickness=2.0).edge_swing < P.edge_swing == P.edge_amplitude
 
 
 # --- R15 back --------------------------------------------------------------------------
@@ -616,5 +633,5 @@ def test_r15_back_engraving_prints_on_the_bed(fronts):
 # --- R11 2D deliverables = the 3D parts --------------------------------------------------
 def test_r11_front_elevation_is_the_relief(parts, fronts):
     cut = section_2d(parts["medal"], Plane.XY.offset(P.field_thickness + 0.3))
-    assert_iou_at_least(cut, fronts["front"], 0.999)
+    assert_iou_at_least(inside_wall(cut), inside_wall(fronts["front"]), 0.999)
     assert bbox2d(fronts["front"]) == pytest.approx((90, 90 + P.loop_rise), abs=0.01)
