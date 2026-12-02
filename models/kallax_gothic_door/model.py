@@ -31,6 +31,15 @@ How the geometry is made:
 
 Print coordinates: X = door width, Y = door height (front view), Z = out of the front
 face (back on the bed). Assembly coordinates follow AGENTS.md (Y = depth, Z = up).
+
+Modeling idioms (AGENTS.md 3a): repeated features are one shape built at the origin x
+a location pattern x one boolean. Known deviations, each commented at the spot:
+
+- the bar profile is sampled into points and realised as one draft prism per light and
+  segment (``_arc_pts``, ``_light_cutters``) - rule 7, the construction needs segments;
+- the door is modelled in print coordinates and moved to the assembly by
+  ``to_assembly`` - rule 8 (the front is a height field over the 2D elevation, which
+  lives on XY like every sketch).
 """
 from __future__ import annotations
 
@@ -42,19 +51,25 @@ from functools import lru_cache
 
 from build123d import (
     Align,
+    Axis,
     Box,
     Circle,
     Cylinder,
     Face,
+    GridLocations,
     Kind,
+    Location,
+    Locations,
     Part,
     Plane,
+    PolarLocations,
     Polygon,
     Pos,
     Rectangle,
     RegularPolygon,
     Rot,
     Sketch,
+    chamfer,
     extrude,
     mirror,
     offset,
@@ -98,8 +113,18 @@ class Params:
     rose_head_frac: float = 0.55   # spoke outer end radius / rose clear radius
     sub_trefoil_top: float = 0.62  # top foil = head scaled by this about the apex
     sub_trefoil_side: float = 0.55  # side foil radius / clear half width of sub-lancet
+    oculus_foils: int = 4          # foils in each oculus (quatrefoil)
+    oculus_foil_phase: float = 45.0  # deg, direction of the first oculus foil, from +X
     oculus_foil_frac: float = 0.5  # quatrefoil foil radius / oculus clear radius
+    roundel_foils: int = 3         # foils in each spandrel roundel (trefoil)
+    roundel_foil_phase: float = 90.0  # deg, direction of the first roundel foil, from +X
     roundel_foil_frac: float = 0.54  # trefoil foil radius / roundel clear radius
+    roundel_r_min: float = 1.0     # mm, lower bound of the roundel radius search
+    roundel_r_max: float = 200.0   # mm, upper bound of the roundel radius search
+    roundel_solver_steps: int = 60  # bisection steps of the roundel radius search
+    roundel_solver_tol: float = 1e-9  # mm, the search must close its bracket to this
+    rose_clip_factor: float = 3.0  # petal clip sector radius / rose clear radius (any
+    # value that reaches past the rose ring; the ring covers the petal tips)
     spoke_overlap: float = 0.5     # mm, spokes run this far into the petal heads
     min_light_area: float = 25.0   # mm2, smaller slivers are filled solid (not printable)
     light_tip_r: float = 0.6       # mm, acute light corners are rounded to this radius
@@ -129,6 +154,9 @@ class Params:
     seam_pin_min_w: float = 3.75   # mm, bars the seam crosses at least this wide get a pin
     seam_pin_full_w: float = 8.0   # mm, narrower crossings get the short pin depth
     seam_pin_short_depth: float = 2.0  # mm, pin depth per side in narrow / oblique bars
+    seam_probe_h: float = 0.01     # mm, height of the strip that probes the seam line for
+    # the bars it crosses; seam pins sit mid-way across what the strip finds, so on
+    # oblique bars their x follows it slightly (keep it small)
     pin_min_wall: float = 1.2      # mm, material around every pin hole (AGENTS.md 6)
     pin_end_clear: float = 0.5     # mm, extra hole depth per side (pin never bottoms)
     # --- mount "magnet_holders" ---
@@ -141,6 +169,7 @@ class Params:
     holder_front_recess: float = 1.0   # mm, holder tongue stops this far behind the front
     holder_block_depth: float = 10.0   # mm, stop block behind the door (magnet carrier)
     holder_block_h: float = 20.0   # mm, stop block height above the board
+    tongue_min_t: float = 1.0      # mm, thinnest printable tongue (else ValueError)
     tongue_clear: float = 0.75     # mm, tongue = gap_tb - tongue_clear - tape_t; the door
     # has 2 x tongue_clear vertical clearance (lift-off + cell tolerance)
     holder_wall: float = 2.0       # mm, holder wall beside the magnet pocket
@@ -156,19 +185,28 @@ class Params:
     ledge_tip_clear: float = 1.0   # mm, pocket deeper than the ledge reach (bridge sag)
     ledge_side_clear: float = 0.3  # mm, per side, pocket vs ledge (self-centring)
     ledge_lift: float = 1.0        # mm, MAX lift while hooking on: the window is 0..ledge_lift
-    ledge_mouth_chamfer: float = 0.75  # mm, 45 deg lead-in chamfer at the pocket mouth
+    ledge_mouth_chamfer: float = 0.75  # mm, lead-in chamfer at the pocket mouth (height)
+    ledge_mouth_angle: float = 45.0  # deg from vertical, flare of that lead-in
     ledge_notch: float = 13.0      # mm, square notch in the acrylic at each bottom corner
     notch_relief_d: float = 3.0    # mm, relief hole drilled at the notch's inner corner
     holder_wall_gap: float = 1.0   # mm, holders stop short of the side wall (cell tolerance)
     bottom_magnet_x_in: float = 21.0  # mm, bottom door magnets: distance from the side edge
-    cut_overshoot: float = 1.0     # mm, boolean cutters overshoot faces by this
     holder_base_t: float = 3.0     # mm, holder base plate thickness
     holder_block_clear: float = 3.0  # mm, block height above the ledge top / magnet
+    # --- modelling (no effect on the finished shape) ---
+    cut_overshoot: float = 1.0     # mm, cutters stick out of the faces they cut by this
+    fuse_overlap: float = 0.01     # mm, added features sink into their parent by this
     # --- grip "rose_boss" ---
+    boss_sides: int = 8            # sides of the boss polygon (octagon)
     boss_r: float = 13.0           # mm, octagonal boss circumradius (covers the hub light)
     boss_shaft_h: float = 3.0      # mm, straight octagon above the frame front
-    boss_neck: float = 2.5         # mm, depth of the 45 deg necking groove (finger hold)
+    boss_neck: float = 2.5         # mm, height of each flank of the necking groove (finger
+    # hold); its radial depth is boss_neck * tan(boss_neck_angle)
+    boss_neck_angle: float = 45.0  # deg from vertical, both flanks of the necking groove
+    # (the upper flank is an overhang: keep <= 45)
     boss_cap_taper: float = 50.0   # deg from vertical, faces of the pyramidal finial
+    boss_cap_frac: float = 0.97    # finial height / height of the full pyramid (< 1: the
+    # tip is a small flat, not a degenerate point)
     boss_collar: float = 2.0       # mm, collar step (wider ring) height at the boss foot
     boss_collar_extra: float = 2.0  # mm, collar radius beyond the boss
 
@@ -198,7 +236,11 @@ class Params:
 # Moulded bar section
 # --------------------------------------------------------------------------------------
 def _arc_pts(d0, z0, r, convex, n):
-    """Quarter arc from (d0, z0) rising by r in d and z. convex = roll, else cove."""
+    """Quarter arc from (d0, z0) rising by r in d and z. convex = roll, else cove.
+
+    Sampled into n points on purpose (AGENTS.md 3a rule 7): the profile is realised as
+    a stack of draft prisms, one per segment (:func:`_light_cutters`). Replacing it by
+    true arcs / a sweep is a separate spike (issue #25)."""
     pts = []
     for i in range(1, n + 1):
         t = (math.pi / 2) * i / n
@@ -273,49 +315,47 @@ def tracery_top(p: Params) -> float:
 
 
 # --------------------------------------------------------------------------------------
-# 2D helpers
+# 2D helpers: every shape is built at the origin and placed by the caller (AGENTS.md 3a)
 # --------------------------------------------------------------------------------------
 def _disk(x, y, r) -> Sketch:
+    """Disk by absolute centre: for one-off features only (the rose split, tests)."""
     return Pos(x, y) * Circle(r)
 
 
 def _rect(x0, y0, x1, y1) -> Sketch:
+    """Rectangle by absolute corners: for one-off regions bounded by layout coordinates
+    (split regions, the seam probe), never for a repeated feature."""
     return Pos((x0 + x1) / 2, (y0 + y1) / 2) * Rectangle(abs(x1 - x0), abs(y1 - y0))
 
 
-def _pointed(cx, half, rho, ys) -> Sketch:
-    """Pointed-arch region above ys: intersection of two disks of radius rho whose
-    boundaries are vertical at x = cx +- half on the springing line."""
-    left = _disk(cx - half + rho, ys, rho)
-    right = _disk(cx + half - rho, ys, rho)
-    return left & right & _rect(cx - half - 1, ys, cx + half + 1, ys + 2 * rho)
+def _pointed(half, rho, overshoot) -> Sketch:
+    """Pointed-arch region above the X axis (the springing line), centred on the origin:
+    intersection of two disks of radius rho whose boundaries are vertical at x = +-half
+    on the springing line."""
+    disk_a, disk_b = GridLocations(2 * (rho - half), 0, 2, 1) * Circle(rho)
+    above = Rectangle(2 * (half + overshoot), 2 * rho, align=(Align.CENTER, Align.MIN))
+    return disk_a & disk_b & above
 
 
-def _apex_y(half, rho, ys):
-    return ys + math.sqrt(rho**2 - (rho - half) ** 2)
+def _apex_y(half, rho):
+    """Apex height of :func:`_pointed` above its springing line."""
+    return math.sqrt(rho**2 - (rho - half) ** 2)
 
 
-def _ring(x, y, r, w) -> Sketch:
-    return _disk(x, y, r + w / 2) - _disk(x, y, r - w / 2)
+def _ring(r, w) -> Sketch:
+    """Circular bar of width w on a centre-line of radius r, centred on the origin."""
+    return Circle(r + w / 2) - Circle(r - w / 2)
 
 
-def _line_stroke(x0, y0, x1, y1, w) -> Sketch:
-    ln = math.hypot(x1 - x0, y1 - y0)
-    ang = math.degrees(math.atan2(y1 - y0, x1 - x0))
-    return Pos((x0 + x1) / 2, (y0 + y1) / 2) * Rot(0, 0, ang) * Rectangle(ln, w)
-
-
-def _foils(x, y, r_clear, n, phase_deg, rf_frac=0.5) -> Sketch:
-    """Cusp material for an n-foil inside a circle of clear radius r_clear."""
+def _foils(r_clear, n, phase_deg, rf_frac, overlap) -> Sketch:
+    """Cusp material for an n-foil inside a circle of clear radius r_clear, centred on
+    the origin. It reaches `overlap` into the surrounding ring so that the two fuse
+    over an area, not along a coincident boundary."""
     rf = r_clear * rf_frac
     a = r_clear - rf
-    lobes = None
-    for i in range(n):
-        t = math.radians(phase_deg + 360 * i / n)
-        d = _disk(x + a * math.cos(t), y + a * math.sin(t), rf)
-        lobes = d if lobes is None else lobes + d
     assert rf >= a, "foils must cover the centre (rf_frac >= 0.5)"
-    return _disk(x, y, r_clear + 0.01) - lobes
+    lobes = PolarLocations(a, n, phase_deg, rotate=False) * Circle(rf)
+    return Circle(r_clear + overlap) - lobes
 
 
 # --------------------------------------------------------------------------------------
@@ -339,6 +379,40 @@ def _oculus(cx, span, k, ys):
     return cx, ys + h, r
 
 
+def _roundel(p: Params, R, ys):
+    """Right-hand spandrel roundel (x, y, r): centre-line tangent to the frame top and
+    side edges and to the main arch centre-line (radius R), so the bars merge with full
+    overlap (never a zero-width touching point, which would make the solid
+    non-manifold). Solved by bisection on the radius."""
+    hx, hy = p.inner_w / 2, p.inner_h / 2
+    cxa = -(R - p.inner_w / 2)       # centre of the right-hand arc of the main arch
+
+    def gap(rr):   # > 0: a roundel of radius rr does not reach the arch yet
+        return math.hypot(hx - rr - cxa, hy - rr - ys) - (R + rr)
+
+    lo, hi = p.roundel_r_min, p.roundel_r_max
+    if not (gap(lo) > 0 >= gap(hi)):
+        raise ValueError(f"roundel radius is not between roundel_r_min = {lo} and "
+                         f"roundel_r_max = {hi} mm: widen the search bounds")
+    for _ in range(p.roundel_solver_steps):
+        rr = (lo + hi) / 2
+        if gap(rr) > 0:
+            lo = rr
+        else:
+            hi = rr
+    if hi - lo > p.roundel_solver_tol:
+        raise ValueError(f"roundel radius search did not converge ({hi - lo:.3g} mm "
+                         f"left): raise roundel_solver_steps")
+    return hx - lo, hy - lo, lo
+
+
+def _twins(circle):
+    """A right-hand circle (x, y, r) and its mirror image about the door axis, left
+    one first."""
+    x, y, r = circle
+    return (-x, y, r), (x, y, r)
+
+
 def layout(p: Params) -> Layout:
     """Construction geometry of the ``"rose_two_lancets"`` layout."""
     span = p.inner_w
@@ -346,33 +420,29 @@ def layout(p: Params) -> Layout:
     rise = math.sqrt(R**2 - (R - span / 2) ** 2)
     ys = p.springing_y if p.springing_y is not None else p.inner_h / 2 - rise
     rose = _oculus(0.0, span, p.arch_k, ys)
-    oculi = tuple(_oculus(s * span / 4, span / 2, p.arch_k, ys) for s in (-1, 1))
-    # spandrel roundels: centre-line tangent to the frame top & side edges and to the
-    # main arch centre-line, so the bars merge with full overlap (never a zero-width
-    # touching point, which would make the solid non-manifold).
-    roundels = []
-    hx, hy = p.inner_w / 2, p.inner_h / 2
-    for s in (-1, 1):
-        # arch arc on side s is centred at (-s*(R - span/2), ys)
-        cxa = -s * (R - span / 2)
-        lo, hi = 1.0, 200.0
-        for _ in range(60):
-            rr = (lo + hi) / 2
-            qx, qy = s * (hx - rr), hy - rr
-            if math.hypot(qx - cxa, qy - ys) - (R + rr) > 0:
-                lo = rr
-            else:
-                hi = rr
-        roundels.append((s * (hx - lo), hy - lo, lo))
-    return Layout(ys, span, rose, oculi, tuple(roundels))
+    oculi = _twins(_oculus(span / 4, span / 2, p.arch_k, ys))
+    roundels = _twins(_roundel(p, R, ys))
+    return Layout(ys, span, rose, oculi, roundels)
 
 
-def _arch_band(cx, span, k, ys, w) -> Sketch:
-    """Bar region of a pointed arch whose centre-line springs at cx +- span/2."""
+def _centres(circles) -> Locations:
+    """The centres of layout circles ((x, y, r), ...) as a location pattern."""
+    return Locations(*[(x, y) for x, y, _ in circles])
+
+
+def _common_radius(circles) -> float:
+    """The radius mirrored layout circles share (they are one shape, placed twice)."""
+    r = circles[0][2]
+    assert all(math.isclose(c[2], r) for c in circles), "twin circles differ in radius"
+    return r
+
+
+def _arch_band(span, k, w, overshoot) -> Sketch:
+    """Bar region of a pointed arch whose centre-line springs at (+-span/2, 0)."""
     R = k * span
     half = span / 2
-    outer = _pointed(cx, half + w / 2, R + w / 2, ys)
-    inner = _pointed(cx, half - w / 2, R - w / 2, ys)
+    outer = _pointed(half + w / 2, R + w / 2, overshoot)
+    inner = _pointed(half - w / 2, R - w / 2, overshoot)
     return outer - inner
 
 
@@ -381,34 +451,35 @@ def strokes(p: Params) -> Sketch:
     L = layout(p)
     w1, w2 = p.bar_primary, p.bar_secondary
     hx, hy = p.inner_w / 2, p.inner_h / 2
-    ys, span, k = L.ys, L.span, p.arch_k
-    parts: list[Sketch] = []
-    # main arch + its jambs (half buried in the frame)
-    parts.append(_arch_band(0, span, k, ys, w1))
-    parts += [_rect(s * hx - w1 / 2, -hy - 1, s * hx + w1 / 2, ys) for s in (-1, 1)]
-    # two lancets + central mullion
-    for s in (-1, 1):
-        parts.append(_arch_band(s * span / 4, span / 2, k, ys, w1))
-    parts.append(_rect(-w1 / 2, -hy - 1, w1 / 2, ys))
-    # four sub-lancets + sub-mullions
-    for s in (-1, 1):
-        for t in (-1, 1):
-            parts.append(_arch_band(s * span / 4 + t * span / 8, span / 4, k, ys, w2))
-        parts.append(_rect(s * span / 4 - w2 / 2, -hy - 1, s * span / 4 + w2 / 2, ys))
-    # oculi in the lancet heads
-    for x, y, r in L.oculi:
-        parts.append(_ring(x, y, r, w2))
-    # rose window
-    x, y, r = L.rose
-    parts.append(_ring(x, y, r, w1))
-    parts += _rose_strokes(p, x, y, r - w1 / 2)
-    # spandrel roundels
-    for x, y, r in L.roundels:
-        parts.append(_ring(x, y, r, w2))
-    out = parts[0]
-    for s_ in parts[1:]:
-        out = out + s_
-    return out & _rect(-hx - 1, -hy - 1, hx + 1, hy + 1)
+    span, k, o = L.span, p.arch_k, p.cut_overshoot
+    # every arch springs from the line y = ys and every mullion hangs from it, down to
+    # (past) the bottom of the field; jambs are half buried in the frame
+    spring = Pos(0, L.ys)
+    drop = L.ys + hy + o
+    mullion1 = Rectangle(w1, drop, align=(Align.CENTER, Align.MAX))
+    mullion2 = Rectangle(w2, drop, align=(Align.CENTER, Align.MAX))
+    halves = GridLocations(span / 2, 0, 2, 1)       # the two lancets
+    quarters = GridLocations(span / 4, 0, 4, 1)     # the four sub-lancets
+    rose_x, rose_y, rose_r = L.rose
+    rose = Pos(rose_x, rose_y)
+    bars = (
+        [spring * _arch_band(span, k, w1, o)]                          # main arch
+        + spring * GridLocations(span / 2, 0, 3, 1) * mullion1         # jambs, mullion
+        + spring * halves * _arch_band(span / 2, k, w1, o)             # lancets
+        + spring * quarters * _arch_band(span / 4, k, w2, o)           # sub-lancets
+        + spring * halves * mullion2                                   # sub-mullions
+        + _centres(L.oculi) * _ring(_common_radius(L.oculi), w2)       # oculi
+        + [rose * _ring(rose_r, w1)]                                   # rose window
+        + rose * _rose_strokes(p, rose_r - w1 / 2)
+        + _centres(L.roundels) * _ring(_common_radius(L.roundels), w2)  # roundels
+    )
+    return (Sketch() + bars) & Rectangle(2 * (hx + o), 2 * (hy + o))
+
+
+def _rose_phase(p: Params) -> float:
+    """Angle (deg) of the first spoke: no spoke on the vertical axis (the x = 0 seam of
+    a quarters split)."""
+    return 90 + 180 / p.rose_spokes
 
 
 def _rose_geometry(p: Params, x, y, rc):
@@ -417,22 +488,28 @@ def _rose_geometry(p: Params, x, y, rc):
     r_tip = rc  # petal tips end on the ring's inner edge (they merge into the ring)
     r_hub = p.rose_hub_frac * (rc + p.bar_primary / 2)
     r_end = p.rose_head_frac * rc
-    phase = 90 + 180 / n   # no spoke on the vertical axis (x = 0 seam of a quarters split)
-    angles = [math.radians(phase + 360 * i / n) for i in range(n)]
+    # spoke angles for the tests; the geometry places the spokes with PolarLocations
+    # from the same phase and count (_rose_strokes)
+    angles = [math.radians(_rose_phase(p) + 360 * i / n) for i in range(n)]
     return n, r_hub, r_end, r_tip, angles
 
 
-def _petal_arcs(x, y, a0, a1, r_end, r_tip):
-    """Two arcs of a pointed petal between spokes at angles a0 < a1.
+def _polar(r, a) -> tuple[float, float]:
+    """Point at radius r, angle a (rad) from the origin."""
+    return r * math.cos(a), r * math.sin(a)
+
+
+def _petal_arcs(a0, a1, r_end, r_tip):
+    """Two arcs of a pointed petal between spokes at angles a0 < a1 (rad), rose centre
+    on the origin.
 
     Each arc starts tangent to its spoke at radius r_end and meets the other at the tip
     (radius r_tip, mid angle). Returns [(cx, cy, rho), (cx, cy, rho)].
     """
-    am = (a0 + a1) / 2
-    tip = (x + r_tip * math.cos(am), y + r_tip * math.sin(am))
+    tip = _polar(r_tip, (a0 + a1) / 2)
     arcs = []
     for a, sgn in ((a0, 1), (a1, -1)):
-        A = (x + r_end * math.cos(a), y + r_end * math.sin(a))
+        A = _polar(r_end, a)
         nrm = (-math.sin(a) * sgn, math.cos(a) * sgn)   # tangential, into the petal
         dx, dy = tip[0] - A[0], tip[1] - A[1]
         rho = (dx * dx + dy * dy) / (2 * (dx * nrm[0] + dy * nrm[1]))
@@ -440,67 +517,73 @@ def _petal_arcs(x, y, a0, a1, r_end, r_tip):
     return arcs
 
 
-def _rose_strokes(p: Params, x, y, rc) -> list[Sketch]:
-    n, r_hub, r_end, r_tip, angles = _rose_geometry(p, x, y, rc)
+def _rose_petal(p: Params, rc, r_end, r_tip) -> Sketch:
+    """One pointed petal head of the rose (centre on the origin), lying along +X
+    between the spokes at -half and +half of the spoke pitch."""
     w2 = p.bar_secondary
-    out = [_ring(x, y, r_hub, w2)]
-    for a in angles:
-        out.append(_line_stroke(x + r_hub * math.cos(a), y + r_hub * math.sin(a),
-                                x + (r_end + p.spoke_overlap) * math.cos(a),
-                                y + (r_end + p.spoke_overlap) * math.sin(a), w2))
-    for i in range(n):
-        a0, a1 = angles[i], angles[i] + 2 * math.pi / n
-        (c0x, c0y, rho0), (c1x, c1y, rho1) = _petal_arcs(x, y, a0, a1, r_end, r_tip)
-        outer = _disk(c0x, c0y, rho0 + w2 / 2) & _disk(c1x, c1y, rho1 + w2 / 2)
-        inner = _disk(c0x, c0y, rho0 - w2 / 2) & _disk(c1x, c1y, rho1 - w2 / 2)
-        # keep only the outer (tip) side of the chord between the spoke ends
-        wedge = Polygon((x, y),
-                        (x + 3 * rc * math.cos(a0), y + 3 * rc * math.sin(a0)),
-                        (x + 3 * rc * math.cos((a0 + a1) / 2),
-                         y + 3 * rc * math.sin((a0 + a1) / 2)),
-                        (x + 3 * rc * math.cos(a1), y + 3 * rc * math.sin(a1)),
-                        align=None)
-        ea = (x + r_end * math.cos(a0), y + r_end * math.sin(a0))
-        eb = (x + r_end * math.cos(a1), y + r_end * math.sin(a1))
-        chord_cut = Polygon((x, y), ea, eb, align=None)
-        band = (outer - inner) & (wedge - chord_cut)
-        out.append(band)
-    return out
+    half = math.pi / p.rose_spokes
+    (c0x, c0y, rho0), (c1x, c1y, rho1) = _petal_arcs(-half, half, r_end, r_tip)
+    outer = Pos(c0x, c0y) * Circle(rho0 + w2 / 2) & Pos(c1x, c1y) * Circle(rho1 + w2 / 2)
+    inner = Pos(c0x, c0y) * Circle(rho0 - w2 / 2) & Pos(c1x, c1y) * Circle(rho1 - w2 / 2)
+    # keep only the petal's own sector, on the outer (tip) side of the chord between
+    # the spoke ends; the sector reaches well beyond the rose
+    far = p.rose_clip_factor * rc
+    keep = Polygon(_polar(r_end, -half), _polar(far, -half), _polar(far, 0),
+                   _polar(far, half), _polar(r_end, half), align=None)
+    return (outer - inner) & keep
 
 
-def cusps(p: Params) -> Sketch | None:
+def _rose_strokes(p: Params, rc) -> list[Sketch]:
+    """Bars inside a rose of clear radius rc centred on the origin: hub ring, radial
+    spokes, one pointed petal head between each pair of spokes."""
+    n, r_hub, r_end, r_tip, _ = _rose_geometry(p, 0, 0, rc)
+    w2 = p.bar_secondary
+    spoke = Rectangle(r_end + p.spoke_overlap - r_hub, w2, align=(Align.MIN, Align.CENTER))
+    return (
+        [_ring(r_hub, w2)]
+        + PolarLocations(r_hub, n, _rose_phase(p)) * spoke
+        + PolarLocations(0, n, _rose_phase(p) + 180 / n) * _rose_petal(p, rc, r_end, r_tip)
+    )
+
+
+def _sub_lancet_cusps(p: Params, sub) -> Sketch:
+    """Cusp material of one trefoil sub-lancet head (centre-line span `sub`), centred
+    on the origin with the springing line on the X axis."""
+    w2, o = p.bar_secondary, p.cut_overshoot
+    half_c = sub / 2 - w2 / 2          # clear half width of the light
+    rho_c = p.arch_k * sub - w2 / 2    # intrados radius
+    head = _pointed(half_c, rho_c, o)
+    # top foil: a smaller pointed lens sharing the apex, left unclipped below its
+    # own springing so it overlaps the side foils -> two cusps per side
+    f = p.sub_trefoil_top
+    h_t, r_t = f * half_c, f * rho_c
+    y_t = (1 - f) * _apex_y(half_c, rho_c)
+    top_a, top_b = Pos(0, y_t) * GridLocations(2 * (r_t - h_t), 0, 2, 1) * Circle(r_t)
+    rf = p.sub_trefoil_side * half_c
+    side_foils = GridLocations(2 * (half_c - rf), 0, 2, 1) * Circle(rf)
+    return head - [top_a & top_b, *side_foils]
+
+
+def cusps(p: Params) -> Sketch:
     """Cusp material (foils) added inside lights: trefoil sub-lancet heads, quatrefoil
     oculi, trefoil spandrel roundels."""
     L = layout(p)
-    _w1, w2 = p.bar_primary, p.bar_secondary
-    span, k, ys = L.span, p.arch_k, L.ys
-    parts = []
-    for x, y, r in L.oculi:
-        parts.append(_foils(x, y, r - w2 / 2, 4, 45, p.oculus_foil_frac))
-    for x, y, r in L.roundels:
-        parts.append(_foils(x, y, r - w2 / 2, 3, 90, p.roundel_foil_frac))
-    # trefoil heads of the sub-lancets
-    for s in (-1, 1):
-        for t in (-1, 1):
-            cx = s * span / 4 + t * span / 8
-            sub = span / 4
-            half_c = sub / 2 - w2 / 2          # clear half width of the light
-            rho_c = k * sub - w2 / 2           # intrados radius
-            head = _pointed(cx, half_c, rho_c, ys)
-            apex = _apex_y(half_c, rho_c, ys)
-            # top foil: a smaller pointed lens sharing the apex, left unclipped below its
-            # own springing so it overlaps the side foils -> two cusps per side
-            f = p.sub_trefoil_top
-            h_t, r_t = f * half_c, f * rho_c
-            y_t = apex - f * (apex - ys)
-            top_foil = _disk(cx - h_t + r_t, y_t, r_t) & _disk(cx + h_t - r_t, y_t, r_t)
-            rf = p.sub_trefoil_side * half_c
-            side = _disk(cx - half_c + rf, ys, rf) + _disk(cx + half_c - rf, ys, rf)
-            parts.append(head - top_foil - side)
-    out = parts[0]
-    for s_ in parts[1:]:
-        out = out + s_
-    return out
+    w2 = p.bar_secondary
+    # oculi and roundels: the right-hand one and its mirror image, so the door stays
+    # symmetric for any foil count and phase (the layout lists the left twin first)
+    (_, (ox, oy, o_r)), (_, (rx, ry, r_r)) = L.oculi, L.roundels
+    right = [
+        Pos(ox, oy) * _foils(o_r - w2 / 2, p.oculus_foils, p.oculus_foil_phase,
+                             p.oculus_foil_frac, p.fuse_overlap),
+        Pos(rx, ry) * _foils(r_r - w2 / 2, p.roundel_foils, p.roundel_foil_phase,
+                             p.roundel_foil_frac, p.fuse_overlap),
+    ]
+    sub_lancets = Pos(0, L.ys) * GridLocations(L.span / 4, 0, 4, 1)
+    return Sketch() + (
+        right
+        + [mirror(foils, Plane.YZ) for foils in right]
+        + sub_lancets * _sub_lancet_cusps(p, L.span / 4)
+    )
 
 
 # --------------------------------------------------------------------------------------
@@ -542,26 +625,27 @@ def front_elevation(p: Params | None = None) -> Sketch:
     sketch (its holes are the lights), so the approved 2D layout and the part can't drift.
     """
     p = p or Params()
-    hx, hy = p.inner_w / 2, p.inner_h / 2
-    field_ = _rect(-hx, -hy, hx, hy)
-    open_ = field_ - tracery(p).material
+    open_ = Rectangle(p.inner_w, p.inner_h) - tracery(p).material
     glazed = [f for f in open_.faces() if f.area >= p.min_light_area]
     # round the acute tips of the lights (r = light_tip_r): no knife-edge corners for
     # the nozzle to trace and no degenerate near-tangent vertices for the offsets
     r = p.light_tip_r
     glazed = [g for f in glazed for g in offset(offset(f, -r, kind=Kind.ARC), r,
                                                   kind=Kind.ARC).faces()]
-    out = Rectangle(p.door_w, p.door_h)
-    for f in glazed:
-        out = out - f
-    return out
+    return Rectangle(p.door_w, p.door_h) - glazed
 
 
 @lru_cache(maxsize=4)
 def lights(p: Params) -> tuple[Face, ...]:
-    """All open (glazed) regions = the holes of :func:`front_elevation`."""
+    """All open (glazed) regions = the holes of :func:`front_elevation`, every face
+    with its normal along +Z.
+
+    A hole wire can come out of the boolean with either orientation, and a face made
+    from a reversed wire points down: its draft prisms (:func:`_light_cutters`) would
+    then be extruded the wrong way and leave that light's moulding uncut."""
     (mat,) = front_elevation(p).faces()
-    return tuple(Face(w) for w in mat.inner_wires())
+    faces = (Face(w) for w in mat.inner_wires())
+    return tuple(f if f.normal_at().Z > 0 else -f for f in faces)
 
 
 def plexi_sheet(p: Params | None = None) -> Sketch:
@@ -583,19 +667,15 @@ def sketches(p: Params | None = None) -> dict[str, Sketch]:
 # Generic 3D helpers
 # --------------------------------------------------------------------------------------
 def _box2(x0, y0, x1, y1, z0, z1) -> Part:
+    """Box by absolute corners: for one-off features bounded by layout coordinates (the
+    holder base / block / lip, tape pads), never for a repeated feature."""
     return Pos((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2) * Box(x1 - x0, y1 - y0, z1 - z0)
 
 
 def _cyl_along(axis: str, c, d, length) -> Part:
-    """Cylinder of diameter d centred at c along 'x', 'y', 'z' or an angle (deg, in XY)."""
-    cyl = Cylinder(d / 2, length)
-    if axis == "x":
-        cyl = Rot(0, 90, 0) * cyl
-    elif axis == "y":
-        cyl = Rot(90, 0, 0) * cyl
-    elif axis != "z":
-        cyl = Rot(0, 0, float(axis)) * Rot(0, 90, 0) * cyl
-    return Pos(*c) * cyl
+    """Cylinder of diameter d centred at c along 'x' or 'y'."""
+    turn = {"x": Rot(0, 90, 0), "y": Rot(90, 0, 0)}[axis]
+    return Pos(*c) * turn * Cylinder(d / 2, length)
 
 
 def _light_cutters(p: Params) -> list[Part]:
@@ -623,9 +703,8 @@ def _light_cutters(p: Params) -> list[Part]:
 
 def _envelope(p: Params) -> Part:
     """Door outline with a 45 deg chamfer on the outer front edges."""
-    W, H, e = p.door_w, p.door_h, p.edge_chamfer
-    env = Box(W, H, p.frame_h - e, align=(Align.CENTER, Align.CENTER, Align.MIN))
-    return env + Pos(0, 0, p.frame_h - e) * extrude(Rectangle(W, H), e, taper=45)
+    env = Box(p.door_w, p.door_h, p.frame_h, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    return chamfer(env.faces().sort_by(Axis.Z)[-1].edges(), p.edge_chamfer)
 
 
 @lru_cache(maxsize=4)
@@ -637,7 +716,7 @@ def front_moulded(p: Params) -> Part:
     zt = tracery_top(p)
     c0 = mullion_profile(p)[-1][0] + p.frame_chamfer_start
     clear = Rectangle(p.inner_w + 2 * c0, p.inner_h + 2 * c0)
-    return body - Pos(0, 0, zt) * extrude(clear, p.frame_h - zt + 1,
+    return body - Pos(0, 0, zt) * extrude(clear, p.frame_h - zt + p.cut_overshoot,
                                           taper=-p.frame_chamfer_angle)
 
 
@@ -656,8 +735,8 @@ def grip_none(p: Params) -> Grip:
 
 def boss_top(p: Params) -> float:
     """Height of the rose boss finial tip above the back plane."""
-    r_in = p.boss_r * math.cos(math.pi / 8)
-    cap_h = 0.97 * r_in / math.tan(math.radians(p.boss_cap_taper))
+    r_in = p.boss_r * math.cos(math.pi / p.boss_sides)
+    cap_h = p.boss_cap_frac * r_in / math.tan(math.radians(p.boss_cap_taper))
     return p.frame_h + p.boss_shaft_h + 2 * p.boss_neck + cap_h
 
 
@@ -668,18 +747,21 @@ def grip_rose_boss(p: Params) -> Grip:
     feats = tracery(p).features
     assert "rose" in feats, "grip 'rose_boss' needs a layout with a rose window"
     x, y, _ = feats["rose"]
-    r, n = p.boss_r, p.boss_neck
-    oct_ = RegularPolygon(r, 8)
+    r, n, sides, ang = p.boss_r, p.boss_neck, p.boss_sides, p.boss_neck_angle
+    oct_ = RegularPolygon(r, sides)
     z1 = p.frame_h + p.boss_shaft_h
-    collar = extrude(RegularPolygon(r + p.boss_collar_extra, 8), tracery_top(p) + p.boss_collar)
+    collar = extrude(RegularPolygon(r + p.boss_collar_extra, sides),
+                     tracery_top(p) + p.boss_collar)
     shaft = extrude(oct_, z1)
-    neck_in = Pos(0, 0, z1) * extrude(oct_, n, taper=45)                 # shrinks: OK
-    neck_out = Pos(0, 0, z1 + n) * extrude(RegularPolygon(r - n / math.cos(math.pi / 8), 8),
-                                           n, taper=-45)             # 45 deg overhang
+    neck_in = Pos(0, 0, z1) * extrude(oct_, n, taper=ang)                # shrinks: OK
+    # circumradius at the bottom of the groove: the faces moved in by n * tan(ang)
+    r_neck = r - n * math.tan(math.radians(ang)) / math.cos(math.pi / sides)
+    neck_out = Pos(0, 0, z1 + n) * extrude(RegularPolygon(r_neck, sides),
+                                           n, taper=-ang)                # overhang
     cap_h = boss_top(p) - (z1 + 2 * n)
     cap = Pos(0, 0, z1 + 2 * n) * extrude(oct_, cap_h, taper=p.boss_cap_taper)
-    boss = Pos(x, y, 0) * (collar + shaft + neck_in + neck_out + cap)
-    foot = Pos(x, y) * RegularPolygon(r + p.boss_collar_extra, 8)
+    boss = Pos(x, y, 0) * (collar + [shaft, neck_in, neck_out, cap])
+    foot = Pos(x, y) * RegularPolygon(r + p.boss_collar_extra, sides)
     return Grip(boss, foot)
 
 
@@ -709,9 +791,12 @@ class Mount:
 def door_magnets(p: Params) -> list[tuple[float, float]]:
     """(x, y) of the door magnets: in the frame corners, behind the glued acrylic.
     (Assumes a rectangular frame of width frame_w, as every layout here has.)"""
-    mx = p.door_w / 2 - p.frame_w / 2
-    my = p.door_h / 2 - p.frame_w / 2
-    return [(sx * mx, sy * my) for sx in (-1, 1) for sy in (-1, 1)]
+    return _xy(GridLocations(p.door_w - p.frame_w, p.door_h - p.frame_w, 2, 2))
+
+
+def _xy(locations) -> list[tuple[float, float]]:
+    """(x, y) of each location of a pattern (the form the tests and docs use)."""
+    return [(loc.position.X, loc.position.Y) for loc in locations]
 
 
 def magnet_pocket(p: Params) -> tuple[float, float]:
@@ -719,11 +804,24 @@ def magnet_pocket(p: Params) -> tuple[float, float]:
     return p.magnet_d + p.magnet_clear, p.magnet_t + p.magnet_clear
 
 
+def _magnet_pocket_cutter(p: Params) -> Part:
+    """Cutter of one magnet pocket, at the origin: mouth on the XY plane, pocket into
+    +Z; it sticks cut_overshoot out of the mouth."""
+    md, mt = magnet_pocket(p)
+    return Pos(0, 0, -p.cut_overshoot) * Cylinder(
+        md / 2, mt + p.cut_overshoot, align=(Align.CENTER, Align.CENTER, Align.MIN))
+
+
+#: turns a pocket cutter (mouth on XY, into +Z) to face the cell front: mouth on XZ, into +Y
+_FACING_FRONT = Rot(-90, 0, 0)
+
+
 def tongue_t(p: Params) -> float:
     t = p.gap_tb - p.tongue_clear - p.tape_t
-    if t <= 1.0:
+    if t <= p.tongue_min_t:
         raise ValueError(f"mount 'magnet_holders' needs gap_tb > "
-                         f"{p.tongue_clear + p.tape_t + 1.0} mm (tongues sit in the gap)")
+                         f"{p.tongue_clear + p.tape_t + p.tongue_min_t} mm "
+                         f"(tongues sit in the gap)")
     return t
 
 
@@ -757,18 +855,15 @@ def magnet_holder(p: Params, top: bool = False) -> Part:
     width, depth = holder_dims(p)
     y0, yd = p.holder_front_recess, p.door_depth
     t = tongue_t(p)
-    h = _box2(0, y0, width, y0 + depth, 0, t)                                # tongue/base
-    h += _box2(0, yd, width, y0 + depth, 0, p.holder_block_h)                # stop block
-    lip_w = p.gap_side - p.lip_clear
-    lip = _box2(0, y0, lip_w, yd, t, t + p.lip_h)
-    # lead-in chamfer on the lip's top front corner
-    lip -= Pos(lip_w / 2, y0, t + p.lip_h) * Rot(45, 0, 0) * Box(
-        lip_w * 2, p.lip_chamfer * math.sqrt(2), p.lip_chamfer * math.sqrt(2))
-    h += lip
-    md, mt = magnet_pocket(p)
+    base = _box2(0, y0, width, y0 + depth, 0, t)                             # tongue/base
+    block = _box2(0, yd, width, y0 + depth, 0, p.holder_block_h)             # stop block
+    lip = _box2(0, y0, p.gap_side - p.lip_clear, yd, t, t + p.lip_h)
+    # lead-in chamfer on the lip's top front edge
+    top_front = lip.edges().filter_by(Axis.X).group_by(Axis.Z)[-1].sort_by(Axis.Y)[0]
+    lip = chamfer(top_front, p.lip_chamfer)
     mx = p.gap_side + p.frame_w / 2
-    h -= _cyl_along("y", (mx, yd, holder_magnet_z(p, top)), md, 2 * mt)
-    return h
+    pocket = Pos(mx, yd, holder_magnet_z(p, top)) * _FACING_FRONT * _magnet_pocket_cutter(p)
+    return base + [block, lip] - pocket
 
 
 def holder_placements(p: Params) -> dict[str, tuple[int, int]]:
@@ -777,29 +872,33 @@ def holder_placements(p: Params) -> dict[str, tuple[int, int]]:
             "holder_tr": (1, 1)}
 
 
-def _holder_printed(p: Params, sx: int, sy: int) -> Part:
-    h = magnet_holder(p, top=sy > 0)
-    return mirror(h, Plane.YZ) if sx > 0 else h
+def _corner_holders(p: Params, holder: Callable[[bool], Part], tape: Part
+                    ) -> tuple[dict[str, Part], dict[str, Part]]:
+    """The four corner holders of a mount: (printable parts in print orientation, the
+    same parts with their tape pads in assembly coordinates).
+
+    `holder(top)` is the left-wall holder, `tape` its pad (reference geometry). A loop
+    and not a location pattern: the four are named parts that differ in shape (left /
+    right mirror images, top / bottom variants), not one shape in four places."""
+    parts, placed = {}, {}
+    for name, (sx, sy) in holder_placements(p).items():
+        both = [holder(sy > 0), tape]
+        if sx > 0:
+            both = [mirror(b, Plane.YZ) for b in both]
+        parts[name] = both[0]
+        if sy > 0:
+            both = [mirror(b, Plane.XY) for b in both]
+        corner = Pos(sx * p.cell_w / 2, 0, sy * (p.cell_h / 2 - p.tape_t))
+        placed[name], placed[f"ref_tape_{name[-2:]}"] = corner * both
+    return parts, placed
 
 
 def mount_magnet_holders(p: Params) -> Mount:
-    md, mt = magnet_pocket(p)
-    cuts = [Pos(x, y, 0) * Cylinder(md / 2, 2 * mt) for x, y in door_magnets(p)]
-    parts, placed = {}, {}
+    cuts = Locations(*door_magnets(p)) * _magnet_pocket_cutter(p)
     width, depth = holder_dims(p)
-    for name, (sx, sy) in holder_placements(p).items():
-        h = _holder_printed(p, sx, sy)
-        parts[name] = h
-        tape = _box2(0, p.holder_front_recess, width, p.holder_front_recess + depth,
-                     -p.tape_t, 0)
-        if sx > 0:
-            tape = mirror(tape, Plane.YZ)
-        both = [h, tape]
-        if sy > 0:
-            both = [mirror(b, Plane.XY) for b in both]
-        pos = Pos(sx * p.cell_w / 2, 0, sy * (p.cell_h / 2 - p.tape_t))
-        placed[name] = pos * both[0]
-        placed[f"ref_tape_{name[-2:]}"] = pos * both[1]
+    tape = _box2(0, p.holder_front_recess, width, p.holder_front_recess + depth,
+                 -p.tape_t, 0)
+    parts, placed = _corner_holders(p, lambda top: magnet_holder(p, top), tape)
     door_z = -p.cell_h / 2 + p.tape_t + tongue_t(p) + p.door_h / 2
     return Mount(cuts, parts, placed, door_z)
 
@@ -808,16 +907,18 @@ def mount_magnet_holders(p: Params) -> Mount:
 # Bottom holders carry the door on a ledge that reaches through a notch in the acrylic
 # into a pocket in the back of the frame border (bottom corners, invisible from the
 # front). Top holders carry a magnet facing a magnet in each top frame corner.
+def ledge_pocket_centres(p: Params) -> list[Location]:
+    """Centres of the two ledge pockets on the door back (door coordinates)."""
+    between = p.door_w - 2 * p.ledge_pocket_x0 - p.ledge_pocket_w   # centre to centre
+    cy = -p.door_h / 2 + p.ledge_pocket_y0 + p.ledge_pocket_h / 2
+    return Pos(0, cy) * GridLocations(between, 0, 2, 1)
+
+
 def ledge_pockets(p: Params) -> list[tuple[float, float, float, float]]:
     """(x0, x1, y0, y1) of the two ledge pockets in the door back (door coordinates)."""
-    W, H = p.door_w, p.door_h
-    out = []
-    for s in (-1, 1):
-        xa = s * (W / 2 - p.ledge_pocket_x0)
-        xb = s * (W / 2 - p.ledge_pocket_x0 - p.ledge_pocket_w)
-        y0 = -H / 2 + p.ledge_pocket_y0
-        out.append((min(xa, xb), max(xa, xb), y0, y0 + p.ledge_pocket_h))
-    return out
+    w, h = p.ledge_pocket_w, p.ledge_pocket_h
+    return [(x - w / 2, x + w / 2, y - h / 2, y + h / 2)
+            for x, y in _xy(ledge_pocket_centres(p))]
 
 
 def ledge_pocket_depth(p: Params) -> float:
@@ -841,17 +942,15 @@ def ledge_profile(p: Params) -> dict[str, float]:
 
 def top_magnets(p: Params) -> list[tuple[float, float]]:
     """(x, y) of the door's top magnets: top frame corners, under the acrylic."""
-    mx = p.door_w / 2 - p.frame_w / 2
     my = p.door_h / 2 - p.frame_w / 2
-    return [(-mx, my), (mx, my)]
+    return _xy(Pos(0, my) * GridLocations(p.door_w - p.frame_w, 0, 2, 1))
 
 
 def bottom_magnets(p: Params) -> list[tuple[float, float]]:
     """(x, y) of the door's bottom magnets: in the bottom rail beside the ledge pockets
     (under the acrylic). They keep the bottom from sliding forward off the ledges."""
-    mx = p.door_w / 2 - p.bottom_magnet_x_in
     my = p.door_h / 2 - p.frame_w / 2
-    return [(-mx, -my), (mx, -my)]
+    return _xy(Pos(0, -my) * GridLocations(p.door_w - 2 * p.bottom_magnet_x_in, 0, 2, 1))
 
 
 def ledge_holder_dims(p: Params) -> tuple[float, float]:
@@ -872,67 +971,53 @@ def ledge_holder(p: Params, top: bool = False) -> Part:
     yb = p.door_depth
     lp = ledge_profile(p)
     mz = lp["z_door"] + p.frame_w / 2                  # door magnet height (rail centre)
-    md, mt = magnet_pocket(p)
+    md, _ = magnet_pocket(p)
     block_h = max(mz + md / 2, lp["z_top"] if not top else 0.0) + p.holder_block_clear
-    h = _box2(xw, yb, xw + width, yb + depth, 0, p.holder_base_t)
-    h += _box2(xw, yb, xw + width, yb + p.holder_block_depth, 0, block_h)
+    base = _box2(xw, yb, xw + width, yb + depth, 0, p.holder_base_t)
+    raised = [_box2(xw, yb, xw + width, yb + p.holder_block_depth, 0, block_h)]   # block
     mx = p.gap_side + (p.frame_w / 2 if top else p.bottom_magnet_x_in)
-    h -= _cyl_along("y", (mx, yb, mz), md, 2 * mt)
+    pocket = Pos(mx, yb, mz) * _FACING_FRONT * _magnet_pocket_cutter(p)
     if not top:
         x0 = p.gap_side + p.ledge_pocket_x0 + p.ledge_side_clear
         x1 = p.gap_side + p.ledge_pocket_x0 + p.ledge_pocket_w - p.ledge_side_clear
-        o = p.cut_overshoot
-        prof = Polygon((yb + o, lp["z_root"] - o), (yb, lp["z_root"]),
+        # the ledge roots fuse_overlap inside the block; its underside line is continued
+        # there, but never below the tape face
+        o = p.fuse_overlap
+        prof = Polygon((yb + o, max(lp["z_root"] - o, 0.0)), (yb, lp["z_root"]),
                        (lp["y_tip"], lp["z_tip_under"]), (lp["y_tip"], lp["z_top"]),
                        (yb + o, lp["z_top"]), align=None)
-        ledge = Plane.YZ * extrude(prof, x1 - x0)
-        h += ledge.translate((x0 - ledge.bounding_box().min.X, 0, 0))
-    return h
+        raised.append(extrude(Plane.YZ.offset(x0) * prof, x1 - x0, dir=(1, 0, 0)))  # ledge
+    return base + raised - pocket
 
 
 def acrylic_notches(p: Params) -> Sketch:
     """Square notches at the two bottom corners (behind the frame border) with a relief
     hole at each inner corner (drill first, then two saw cuts)."""
     W, H, n, o = p.door_w, p.door_h, p.ledge_notch, p.cut_overshoot
-    out = None
-    for s in (-1, 1):
-        xe, xi = s * (W / 2 + o), s * (W / 2 - n)
-        sk = _rect(min(xe, xi), -H / 2 - o, max(xe, xi), -H / 2 + n)
-        sk += _disk(xi, -H / 2 + n, p.notch_relief_d / 2)
-        out = sk if out is None else out + sk
-    return out
+    # one notch with its inner corner on the origin, open towards +X and -Y
+    notch = (Rectangle(n + o, n + o, align=(Align.MIN, Align.MAX))
+             + Circle(p.notch_relief_d / 2))
+    right = Pos(W / 2 - n, -H / 2 + n) * notch
+    return right + mirror(right, Plane.YZ)
 
 
 def mount_ledge_holders(p: Params) -> Mount:
-    md, mt = magnet_pocket(p)
-    cuts = [Pos(x, y, 0) * Cylinder(md / 2, 2 * mt)
-            for x, y in top_magnets(p) + bottom_magnets(p)]
-    dpt, c = ledge_pocket_depth(p), p.ledge_mouth_chamfer
-    for x0, x1, y0, y1 in ledge_pockets(p):
-        cuts.append(_box2(x0, y0, x1, y1, -p.cut_overshoot, dpt))
-        # 45 deg lead-in at the mouth (widens towards the bed: no overhang > 45 deg)
-        mouth = Rectangle(x1 - x0 + 2 * c, y1 - y0 + 2 * c)
-        cuts.append(Pos((x0 + x1) / 2, (y0 + y1) / 2, 0) * extrude(mouth, c, taper=45))
-    notches = acrylic_notches(p)
-    parts, placed = {}, {}
+    w, h, c, o = p.ledge_pocket_w, p.ledge_pocket_h, p.ledge_mouth_chamfer, p.cut_overshoot
+    # one ledge pocket at the origin, mouth on the door back (XY), pocket into +Z
+    pocket = Pos(0, 0, -o) * Box(w, h, ledge_pocket_depth(p) + o,
+                                 align=(Align.CENTER, Align.CENTER, Align.MIN))
+    # lead-in at the mouth (widens towards the bed: no overhang beyond its angle). The
+    # cutter flares (rule 5); the door's edges exist only after the cut.
+    flare = c * math.tan(math.radians(p.ledge_mouth_angle))
+    mouth = extrude(Rectangle(w + 2 * flare, h + 2 * flare), c, taper=p.ledge_mouth_angle)
+    cuts = (Locations(*(top_magnets(p) + bottom_magnets(p))) * _magnet_pocket_cutter(p)
+            + ledge_pocket_centres(p) * pocket + ledge_pocket_centres(p) * mouth)
     width, depth = ledge_holder_dims(p)
-    for name, (sx, sy) in holder_placements(p).items():
-        h = ledge_holder(p, top=sy > 0)
-        if sx > 0:
-            h = mirror(h, Plane.YZ)
-        parts[name] = h
-        xw = p.holder_wall_gap
-        tape = _box2(xw, p.door_depth, xw + width, p.door_depth + depth, -p.tape_t, 0)
-        if sx > 0:
-            tape = mirror(tape, Plane.YZ)
-        both = [h, tape]
-        if sy > 0:
-            both = [mirror(b, Plane.XY) for b in both]
-        pos = Pos(sx * p.cell_w / 2, 0, sy * (p.cell_h / 2 - p.tape_t))
-        placed[name] = pos * both[0]
-        placed[f"ref_tape_{name[-2:]}"] = pos * both[1]
+    xw = p.holder_wall_gap
+    tape = _box2(xw, p.door_depth, xw + width, p.door_depth + depth, -p.tape_t, 0)
+    parts, placed = _corner_holders(p, lambda top: ledge_holder(p, top), tape)
     door_z = -p.cell_h / 2 + p.gap_tb + p.door_h / 2
-    return Mount(cuts, parts, placed, door_z, notches)
+    return Mount(cuts, parts, placed, door_z, acrylic_notches(p))
 
 
 MOUNTS: dict[str, Callable[[Params], Mount]] = {
@@ -953,22 +1038,25 @@ def mount(p: Params) -> Mount:
 class Split:
     regions: dict[str, Sketch]                       # piece name -> 2D region (front view)
     pins: list[tuple[str, tuple[float, float, float], float, float]]
-    # (axis, centre xyz, pin diameter, hole depth per side); axis 'x' | 'y' | angle(deg)
+    # (axis, centre xyz, pin diameter, hole depth per side); axis 'x' | 'y'
 
 
 def _frame_pins(p: Params, split_y: float) -> list:
-    W, H, fw = p.door_w, p.door_h, p.frame_w
-    pins = [("y", (s * (W / 2 - fw / 2), split_y, p.pin_z), p.pin_d, p.pin_depth)
-            for s in (-1, 1)]
-    pins += [("x", (0.0, s * (H / 2 - fw / 2), p.pin_z), p.pin_d, p.pin_depth)
-             for s in (-1, 1)]
-    return pins
+    """Pins in the frame: along y in the stiles (across the horizontal seam), along x
+    in the rails (across the vertical seam), on the frame centre-lines."""
+    stiles = Pos(0, split_y, p.pin_z) * GridLocations(p.door_w - p.frame_w, 0, 2, 1)
+    rails = Pos(0, 0, p.pin_z) * GridLocations(0, p.door_h - p.frame_w, 1, 2)
+    return ([("y", tuple(loc.position), p.pin_d, p.pin_depth) for loc in stiles]
+            + [("x", tuple(loc.position), p.pin_d, p.pin_depth) for loc in rails])
 
 
-def seam_crossings(material: Sketch, y: float, x0: float, x1: float
-                   ) -> list[tuple[float, float]]:
-    """x intervals where the horizontal seam line y crosses material (x0..x1)."""
-    band = (material & _rect(x0, y - 0.005, x1, y + 0.005))
+def seam_crossings(material: Sketch, y: float, x0: float, x1: float,
+                   probe_h: float | None = None) -> list[tuple[float, float]]:
+    """x intervals where the horizontal seam line y crosses material (x0..x1), found
+    with a strip of height probe_h on the line (default: Params.seam_probe_h)."""
+    if probe_h is None:
+        probe_h = Params.seam_probe_h
+    band = (material & _rect(x0, y - probe_h / 2, x1, y + probe_h / 2))
     if band is None:
         return []
     out = sorted((f.bounding_box().min.X, f.bounding_box().max.X) for f in band.faces())
@@ -980,19 +1068,26 @@ def _seam_pins(p: Params, material: Sketch, y: float) -> list:
     (the stiles get the frame pins)."""
     hx = p.inner_w / 2
     pins = []
-    for a, b in seam_crossings(material, y, -hx, hx):
+    for a, b in seam_crossings(material, y, -hx, hx, p.seam_probe_h):
         if b - a >= p.seam_pin_min_w and not (a < 0 < b):
             depth = p.rose_pin_depth if b - a >= p.seam_pin_full_w else p.seam_pin_short_depth
             pins.append(("y", ((a + b) / 2, y, p.rose_pin_z), p.rose_pin_d, depth))
     return pins
 
 
+def _quarter_regions(p: Params) -> dict[str, Sketch]:
+    """The four pieces around the seams x = 0 and y = split_y, reaching cut_overshoot
+    past the door outline. One-off regions bounded by the seams: they differ in shape
+    (split_y is not the middle), so they are not a pattern."""
+    x, y, s = p.door_w / 2 + p.cut_overshoot, p.door_h / 2 + p.cut_overshoot, p.split_y
+    return {"front_tl": _rect(-x, s, 0, y), "front_tr": _rect(0, s, x, y),
+            "front_bl": _rect(-x, -y, 0, s), "front_br": _rect(0, -y, x, s)}
+
+
 def split_quarters(p: Params) -> Split:
-    big = 1000.0
     s = p.split_y
-    regions = {"front_tl": _rect(-big, s, 0, big), "front_tr": _rect(0, s, big, big),
-               "front_bl": _rect(-big, -big, 0, s), "front_br": _rect(0, -big, big, s)}
-    return Split(regions, _frame_pins(p, s) + _seam_pins(p, front_elevation(p), s))
+    return Split(_quarter_regions(p),
+                 _frame_pins(p, s) + _seam_pins(p, front_elevation(p), s))
 
 
 def split_rose_and_quarters(p: Params) -> Split:
@@ -1001,18 +1096,16 @@ def split_rose_and_quarters(p: Params) -> Split:
     feats = tracery(p).features
     assert "rose" in feats, "split 'rose_and_quarters' needs a layout with a rose window"
     x, y, r = feats["rose"]
-    big = 1000.0
     s = p.split_y
     disk = _disk(x, y, r)
-    regions = {"front_tl": _rect(-big, s, 0, big), "front_tr": _rect(0, s, big, big),
-               "front_bl": _rect(-big, -big, 0, s), "front_br": _rect(0, -big, big, s)}
-    regions = {k: v - disk for k, v in regions.items()}
+    regions = {k: v - disk for k, v in _quarter_regions(p).items()}
     regions["front_rose"] = disk
     pins = _frame_pins(p, s) + _seam_pins(p, front_elevation(p) - disk, s)
-    for a in p.rose_pin_angles:   # on the rose seam, along y (see assembly order)
-        t = math.radians(a)
-        pins.append(("y", (x + r * math.cos(t), y + r * math.sin(t), p.rose_pin_z),
-                     p.rose_pin_d, p.rose_pin_depth))
+    # on the rose seam, along y (see assembly order). rose_pin_angles is a free list of
+    # angles, not an even division of the circle, hence no PolarLocations.
+    on_seam = [Pos(x, y, p.rose_pin_z) * Rot(0, 0, a) * Pos(r, 0) for a in p.rose_pin_angles]
+    pins += [("y", tuple(loc.position), p.rose_pin_d, p.rose_pin_depth)
+             for loc in on_seam]
     return Split(regions, pins)
 
 
@@ -1039,6 +1132,8 @@ def front_body(p: Params) -> Part:
 
 
 def front_holes(p: Params) -> dict[str, list[Part]]:
+    # a comprehension, not a pattern: the pins differ in shape (axis, diameter, depth);
+    # all holes are cut in one boolean in front()
     holes = {"pins": [_cyl_along(a, c, d + p.pin_hole_clear,
                                  2 * (depth + p.pin_end_clear))
                       for a, c, d, depth in split(p).pins]}
@@ -1057,8 +1152,10 @@ def front(p: Params) -> Part:
 def front_segments(p: Params) -> dict[str, Part]:
     """Front split into glued pieces (door print coordinates, not yet on the bed)."""
     f = front(p)
-    zt = f.bounding_box().max.Z + 2
-    return {k: f & Pos(0, 0, -1) * extrude(r, zt) for k, r in split(p).regions.items()}
+    o = p.cut_overshoot
+    zt = f.bounding_box().max.Z + 2 * o
+    # one intersection per named piece: the regions differ in shape
+    return {k: f & Pos(0, 0, -o) * extrude(r, zt) for k, r in split(p).regions.items()}
 
 
 # --------------------------------------------------------------------------------------
@@ -1089,7 +1186,11 @@ def build(p: Params | None = None) -> dict[str, Part]:
 
 def to_assembly(p: Params, part: Part) -> Part:
     """Door print coordinates -> assembly: front flush with the cell front (Y=0), at
-    the height where the selected mount holds the door."""
+    the height where the selected mount holds the door.
+
+    Deviation from AGENTS.md 3a rule 8 (model in the as-used frame): the front is a
+    height field over the 2D elevation and is built where that sketch lives (XY, back
+    on Z=0), which is also its print orientation."""
     return Pos(0, p.frame_h, mount(p).door_z) * Rot(90, 0, 0) * part
 
 
@@ -1099,12 +1200,15 @@ def assembly(p: Params | None = None) -> dict[str, Part]:
     sheet = Pos(0, 0, -p.sheet_t) * extrude(plexi_sheet(p), p.sheet_t)
     out["ref_plexi"] = to_assembly(p, sheet)
     out.update(mount(p).placed)
-    cw, ch, t, d = p.cell_w, p.cell_h, p.board_t, p.ref_cell_depth
-    cell = (
-        _box2(-cw / 2 - t, ch / 2, cw / 2 + t, ch / 2 + t, 0, d)
-        + _box2(-cw / 2 - t, -ch / 2 - t, cw / 2 + t, -ch / 2, 0, d)
-        + _box2(-cw / 2 - t, -ch / 2, -cw / 2, ch / 2, 0, d)
-        + _box2(cw / 2, -ch / 2, cw / 2 + t, ch / 2, 0, d)
-    )
-    out["ref_kallax_cell"] = Rot(-90, 0, 0) * cell
+    out["ref_kallax_cell"] = _ref_cell(p)
     return out
+
+
+def _ref_cell(p: Params) -> Part:
+    """The KALLAX cell boards around the opening (reference geometry), in assembly
+    coordinates: front edges on Y=0, opening centred on the origin."""
+    cw, ch, t, d = p.cell_w, p.cell_h, p.board_t, p.ref_cell_depth
+    top = Pos(0, 0, ch / 2) * Box(cw + 2 * t, d, t,
+                                  align=(Align.CENTER, Align.MIN, Align.MIN))
+    right = Pos(cw / 2, 0, 0) * Box(t, d, ch, align=(Align.MIN, Align.MIN, Align.CENTER))
+    return top + [mirror(top, Plane.XY), right, mirror(right, Plane.YZ)]
