@@ -35,29 +35,28 @@ BLUR = 3.0                     # px (enlarged), Gaussian blur before the thresho
 THRESHOLD = 165                # mean RGB: raised gold is above, field and grooves below
 MIN_AREA = 1500                # px2 (enlarged): smaller specks are noise
 SIMPLIFY = 1.5                 # px (enlarged) = 0.04 mm on a 90 mm medal
-RUNG_GROW = 7                  # px (enlarged) up and down: rungs are 0.65-0.75 mm in the
-#                                image, about 1 mm with this (a 0.4 mm nozzle needs 0.8)
+LOBE_GAP = 14                  # px (enlarged) = 0.36 mm: the two windows between the
+#                                strands (where model.py puts the rungs) keep this
+#                                distance from strands and letters
+SEAL = 40                      # px (enlarged): margin that closes the lobe tips, see main()
 MIN_WIDTH = 8                  # px (enlarged) = 0.2 mm on a 90 mm medal: only hair-thin
 #                                slivers are trimmed. The tapering tips of serifs and
 #                                strand ends are kept as drawn (REQUIREMENTS.md, R10)
 
 # A pixel (enlarged crop, x right / y down) inside each region, with its role:
 #   letter - J and F;  front - the strand that passes over the other, and the dot at
-#   its end;  back - the two pieces of the other strand, the rungs, the dot at its end.
+#   its end;  back - the two pieces of the other strand and the dot at its end.
 REGIONS = {
     "j": ("letter", (912, 357)), "j_hook": ("letter", (468, 1391)),
     "f": ("letter", (1226, 985)), "f_arm": ("letter", (1905, 537)),
     "strand_front": ("front", (976, 783)),
     "dot_front": ("front", (1547, 135)),
     "strand_back_upper": ("back", (1117, 606)), "strand_back_lower": ("back", (669, 1541)),
-    "rung_1": ("back", (1468, 299)), "rung_2": ("back", (1362, 366)),
-    "rung_3": ("back", (1413, 437)), "rung_4": ("back", (1189, 509)),
-    "rung_5": ("back", (1177, 591)), "rung_6": ("back", (1014, 861)),
-    "rung_7": ("back", (867, 944)), "rung_9": ("back", (740, 1123)),
-    "rung_10": ("back", (729, 1207)),
     "dot_back": ("back", (477, 1603)),
 }
-# rung 8 of the image is joined to the lower back strand and comes with it.
+# The rungs are not traced: the image's are uneven. model.py lays out even ones inside
+# the two windows between the strands, which are found here (WINDOWS: a pixel in each).
+WINDOWS = {"window_upper": (1413, 437), "window_lower": (740, 1123)}
 # Dots (user): only the one next to each strand end is kept, as that strand's
 # cross-section; the image's other three at the bottom and two at the top are dropped.
 
@@ -91,6 +90,14 @@ def opened(comp: np.ndarray, r: float) -> np.ndarray:
     return ndimage.distance_transform_edt(~core) < r
 
 
+def outline(region: np.ndarray) -> list[np.ndarray]:
+    """Sub-pixel outline of a softened region: outer ring first, then holes."""
+    soft = ndimage.gaussian_filter(region.astype(float), 1.5)
+    loops = sorted((closed_simplify(np.asarray(ln), SIMPLIFY)
+                    for ln in contour_generator(z=soft).lines(0.5)), key=lambda r: -abs(area(r)))
+    return [r for r in loops if abs(area(r)) >= MIN_AREA / 10 and len(r) >= 3]
+
+
 def area(ring: np.ndarray) -> float:
     x, y = ring.T
     return 0.5 * float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))
@@ -104,28 +111,30 @@ def main() -> None:
     labels, _ = ndimage.label(mask)
 
     rings: dict[str, tuple[str, list[np.ndarray]]] = {}
+    solid: dict[str, np.ndarray] = {}
     for name, (role, (sx, sy)) in REGIONS.items():
         lab = labels[sy, sx]
         assert lab, f"{name}: seed {sx, sy} is not on a raised region"
         comp = labels == lab
         assert comp.sum() >= MIN_AREA, name
-        if name.startswith("rung"):
-            comp = ndimage.binary_dilation(comp, np.ones((3, 1), bool), iterations=RUNG_GROW)
-        # trimming a needle-thin neck can split a region: every piece is kept
+        # trimming a hair-thin neck can split a region (a rung hangs on the lower back
+        # strand by one): the largest piece is the region
         pieces, n = ndimage.label(opened(comp, MIN_WIDTH / 2))
         sizes = ndimage.sum_labels(np.ones_like(pieces), pieces, range(1, n + 1))
-        kept = [i + 1 for i in np.argsort(-sizes) if sizes[i] >= MIN_AREA / 3]
-        assert kept, f"{name} is narrower than MIN_WIDTH everywhere"
-        for k, piece in enumerate(kept):
-            # sub-pixel outline of the softened piece (outer ring first, then holes)
-            soft = ndimage.gaussian_filter((pieces == piece).astype(float), 1.5)
-            lines = contour_generator(z=soft).lines(0.5)
-            loops = sorted((closed_simplify(np.asarray(ln), SIMPLIFY) for ln in lines),
-                           key=lambda r: -abs(area(r)))
-            loops = [r for r in loops if abs(area(r)) >= MIN_AREA / 10 and len(r) >= 3]
-            rings[name if k == 0 else f"{name}_{k + 1}"] = (role, loops)
-            print(f"  {name}{'' if k == 0 else f'_{k + 1}'}: {int(sizes[piece - 1])} px2, "
-                  f"{len(loops) - 1} hole(s)")
+        solid[name] = pieces == 1 + int(np.argmax(sizes))
+        rings[name] = (role, outline(solid[name]))
+
+    # the windows: what the strands and letters enclose, LOBE_GAP away from them
+    # (sealed with a wider margin first: the strands do not quite touch at the lobe tips)
+    walls = np.any([m for name, m in solid.items() if not name.startswith("dot")], axis=0)
+    off = ndimage.distance_transform_edt(~walls)
+    cores, _ = ndimage.label(ndimage.binary_fill_holes(off <= SEAL) & ~(off <= SEAL))
+    for name, (sx, sy) in WINDOWS.items():
+        assert cores[sy, sx], f"{name}: not enclosed by strands and letters"
+        core = cores == cores[sy, sx]
+        window = (ndimage.distance_transform_edt(~core) <= SEAL - LOBE_GAP) & (off > LOBE_GAP)
+        # (the opening also drops the nub that runs up the strip between the two stems)
+        rings[name] = ("window", outline(opened(window, 2 * LOBE_GAP)))
 
     # letter frame: top of the J to the foot of the F, hook tip to the F's arm
     letter_pts = np.vstack([r for role, loops in rings.values() if role == "letter"
@@ -156,12 +165,13 @@ def main() -> None:
 
     fig, ax = plt.subplots(figsize=(10, 9), dpi=110)
     ax.imshow(im)
-    colour = {"letter": "#00e5ff", "front": "#ff2d2d", "back": "#39ff14"}
+    colour = {"letter": "#00e5ff", "front": "#ff2d2d", "back": "#39ff14", "window": "#ffffff"}
     for role, loops in rings.values():
         for r in loops:
             ax.plot(*np.vstack([r, r[:1]]).T, color=colour[role], lw=1.0)
     ax.set_axis_off()
-    ax.set_title("trace over the reference: letters cyan, front strand red, back green",
+    ax.set_title("trace over the reference: letters cyan, front strand red, back green, "
+                 "rung windows white",
                  fontsize=9)
     fig.savefig(HERE / "docs" / "trace.png", bbox_inches="tight")
     plt.close(fig)

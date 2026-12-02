@@ -19,9 +19,11 @@ from functools import cache
 from pathlib import Path
 
 from build123d import (
+    Align,
     Axis,
     CenterArc,
     Circle,
+    GridLocations,
     Part,
     Plane,
     PolarLocations,
@@ -45,7 +47,6 @@ FONT = Path(__file__).parent / "fonts" / "texgyreheros-bold.otf"
 RIM_STYLES = ("grooved", "flat")
 
 TRACE = Path(__file__).parent / "monogram_trace.json"
-HELIX_LEVELS = ("front", "back")
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,13 @@ class Params:
     monogram_h: float = 38.6        # mm, top of the J to the foot of the F
     monogram_x: float = -1.4        # mm, centre of the letters (hook tip to F arm)
     monogram_y: float = 9.8         # mm
+    helix_rung_w: float = 1.0       # mm, every rung
+    helix_rung_pitch: float = 2.0   # mm, rung to rung (they are horizontal)
+    helix_rung_shift: float = 0.0   # mm, moves the whole row of rungs up
+    helix_rung_min: float = 1.6     # mm, shorter stubs in the lobe tips are left out
+    helix_gap: float = 0.5          # mm, last rung <-> the J seen through the lower lobe
+    j_window_y: float = -6.5        # mm from the letters' centre: below this the J's hook
+    #                                 shows between the strands instead of rungs
     quiz_text: str = "QUIZ"
     quiz_cap_h: float = 6.6         # mm, capital height
     quiz_y: float = -18.5           # mm, baseline
@@ -152,7 +160,9 @@ class Params:
 
 # Every artwork length of Params: the fields art_params() scales with the field radius.
 ART_LENGTHS = (
-    "art_margin", "monogram_h", "monogram_x", "monogram_y", "quiz_cap_h", "quiz_y",
+    "art_margin", "monogram_h", "monogram_x", "monogram_y", "helix_rung_w",
+    "helix_rung_pitch", "helix_rung_shift", "helix_rung_min", "helix_gap", "j_window_y",
+    "quiz_cap_h", "quiz_y",
     "winner_cap_h", "winner_y", "year_cap_h", "star_y", "star_r", "star_gap", "bar_len",
     "bar_w", "laurel_r", "laurel_cx", "laurel_cy", "leaf_len", "leaf_w", "stem_w")
 
@@ -209,7 +219,8 @@ def _trace() -> dict:
 
 
 def monogram_regions(p: Params, role: str) -> dict[str, Sketch]:
-    """Every traced region of one role ("letter", "front", "back"), by name, on the medal.
+    """Every traced region of one role ("letter", "front", "back", or "window": the two
+    openings between the strands), by name, on the medal.
 
     The outlines are polygons on purpose: they follow the image's contour point by
     point (0.04 mm apart at most from it), which arcs fitted by hand did not.
@@ -227,19 +238,43 @@ def monogram_regions(p: Params, role: str) -> dict[str, Sketch]:
     return {r["name"]: face(r) for r in _trace()["regions"] if r["role"] == role}
 
 
+def _below(p: Params, y: float) -> Sketch:
+    """Everything of the monogram's area below `y` (mm from the letters' centre)."""
+    size = 2 * p.monogram_h
+    return Pos(p.monogram_x, p.monogram_y + y) * Rectangle(size, size, align=(Align.CENTER, Align.MAX))
+
+
+def j_under(p: Params) -> Sketch:
+    """The J's hook where it shows between the strands, at the bottom of the lower lobe."""
+    return monogram_regions(p, "window")["window_lower"] & _below(p, p.j_window_y)
+
+
 def letters(p: Params) -> Sketch:
-    """J (bar and stem, hook) and F (stem with foot and middle arm, top arm)."""
-    return Sketch() + list(monogram_regions(p, "letter").values())
+    """J (bar and stem, hook, the piece seen through the helix) and F (stem with foot
+    and middle arm, top arm)."""
+    return Sketch() + [*monogram_regions(p, "letter").values(), *j_under(p).faces()]
+
+
+def rungs(p: Params) -> Sketch:
+    """The rungs of the helix: one bar, an even row of them, cut to the two windows
+    between the strands (traced; they keep a groove's distance from the strands)."""
+    n = int(p.monogram_h // p.helix_rung_pitch) + 1
+    bars = (Pos(p.monogram_x, p.monogram_y + p.helix_rung_shift)
+            * GridLocations(0, p.helix_rung_pitch, 1, n) * Rectangle(p.monogram_h, p.helix_rung_w))
+    windows = Sketch() + list(monogram_regions(p, "window").values())
+    cut = (windows - _below(p, p.j_window_y + p.helix_gap)) & (Sketch() + bars)
+    # a stub in a lobe tip (shorter than helix_rung_min at full width) is left out
+    return Sketch() + [f for f in cut.faces() if f.area >= p.helix_rung_min * p.helix_rung_w]
 
 
 def helix_groups(p: Params) -> dict[str, Sketch]:
     """The DNA helix by height. `helix_front`: the strand that passes over the other and
-    the dots at its end; it stands helix_extra above the rest. `helix_back`: the two
-    pieces of the other strand, the rungs and the dots at its end, level with the
+    the dot at its end; it stands helix_extra above the rest. `helix_back`: the two
+    pieces of the other strand, the rungs and the dot at its end, level with the
     letters. As in the image, the back strand stops at the letters and leaves the strip
     between the J's and the F's stem open."""
-    return {f"helix_{level}": Sketch() + list(monogram_regions(p, level).values())
-            for level in HELIX_LEVELS}
+    return {"helix_front": Sketch() + list(monogram_regions(p, "front").values()),
+            "helix_back": Sketch() + [*monogram_regions(p, "back").values(), *rungs(p).faces()]}
 
 
 def helix(p: Params) -> Sketch:

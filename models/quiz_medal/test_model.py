@@ -1,3 +1,4 @@
+import itertools
 import math
 from dataclasses import replace
 
@@ -117,7 +118,7 @@ def test_r1_every_artwork_length_scales():
     block = names[names.index("art_field_r") + 1:]
     unscaled = {n for n in block if getattr(q, n) == getattr(P, n)}
     # texts, counts, angles (deg) and ratios are the same at every size
-    assert unscaled == {"quiz_text", "winner_text", "year", "star_points", "star_inner", "laurel_from",
+    assert unscaled == {"helix_rung_shift", "quiz_text", "winner_text", "year", "star_points", "star_inner", "laurel_from",
                         "laurel_to", "laurel_tip", "laurel_tail", "laurel_leaves",
                         "laurel_splay"}
 
@@ -187,12 +188,8 @@ def test_r4_monogram_is_the_traced_reference(groups):
     front, back = M.monogram_regions(P, "front"), M.monogram_regions(P, "back")
     assert set(letters) == {"j", "j_hook", "f", "f_arm"}
     assert sorted(front) == ["dot_front", "strand_front"]      # one dot: its cross-section
-    # upper and lower piece of the back strand; "_2" is the rung the image joins to the
-    # lower piece by a hair-thin neck, which the trace drops
-    assert sorted(n for n in back if n.startswith("strand")) == [
-        "strand_back_lower", "strand_back_lower_2", "strand_back_upper"]
-    assert sum(n.startswith("rung") for n in back) == 9
-    assert sum(n.startswith("dot") for n in back) == 1         # likewise, at its lower end
+    assert sorted(back) == ["dot_back", "strand_back_lower", "strand_back_upper"]
+    assert set(M.monogram_regions(P, "window")) == {"window_lower", "window_upper"}
     for dot, strand in ((front["dot_front"], front["strand_front"]),
                         (back["dot_back"], back["strand_back_lower"])):
         assert 0.2 < dot.distance_to(strand) < 1.5             # just beyond the strand's end
@@ -203,13 +200,52 @@ def test_r4_monogram_is_the_traced_reference(groups):
     c = groups["letters"].bounding_box().center()
     assert (c.X, c.Y) == pytest.approx((P.monogram_x, P.monogram_y), abs=0.01)
     # every region is a region of its own, as in the image: nothing overlaps
-    regions = [*letters.values(), *front.values(), *back.values()]
+    regions = [*letters.values(), *front.values(), *back.values(), *M.rungs(P).faces(),
+               *M.j_under(P).faces()]
     total = sum(r.area for r in regions)
     assert (Sketch() + regions).area == pytest.approx(total, rel=1e-6)
     # proportions of the image: the J's stem is about 0.18 letter heights wide
     stem = letters["j"] & (Pos(P.monogram_x, P.monogram_y + 0.25 * P.monogram_h)
                            * Rectangle(P.monogram_h, 0.02 * P.monogram_h))
     assert bbox2d(stem)[0] / P.monogram_h == pytest.approx(0.18, abs=0.02)
+
+
+def test_r4_rungs_are_even():
+    rungs = sorted(M.rungs(P).faces(), key=lambda f: f.center().Y)
+    boxes = [f.bounding_box() for f in rungs]
+    assert len(rungs) >= 10
+    # one size: every rung is helix_rung_w high (a lobe tip may clip the last one) ...
+    assert all(b.size.Y <= P.helix_rung_w + 1e-6 for b in boxes)
+    full = [b for b in boxes if b.size.Y == pytest.approx(P.helix_rung_w, abs=1e-6)]
+    assert len(full) >= len(boxes) - 2
+    assert all(f.area >= P.helix_rung_min * P.helix_rung_w for f in rungs)
+    # ... one pitch: all sit on the same row grid, neighbours exactly one pitch apart
+    rows = [(b.center().Y - full[0].center().Y) / P.helix_rung_pitch for b in full]
+    assert all(r == pytest.approx(round(r), abs=1e-6) for r in rows)
+    steps = [round(b - a) for a, b in itertools.pairwise(rows)]
+    assert steps.count(1) == len(steps) - 1                    # one jump: lobe to lobe
+    # cut to the windows between the strands, so they follow the strands' curves
+    windows = Sketch() + list(M.monogram_regions(P, "window").values())
+    assert (M.rungs(P) - windows).area < 1e-6
+    strands = Sketch() + [*M.monogram_regions(P, "front").values(),
+                          *M.monogram_regions(P, "back").values()]
+    assert 0.2 <= M.rungs(P).distance_to(strands) <= 0.6       # a groove, not a gap
+    # moving the row keeps pitch and size
+    moved = M.rungs(replace(P, helix_rung_shift=0.7))
+    assert max(f.bounding_box().size.Y for f in moved.faces()) == pytest.approx(
+        P.helix_rung_w, abs=1e-6)
+
+
+def test_r4_j_shows_through_the_lower_lobe(groups):
+    # the piece of the J's hook between the strands, below the last rung (user)
+    piece = M.j_under(P)
+    assert len(piece.faces()) == 1 and piece.area > 2.0
+    top = piece.bounding_box().max.Y
+    assert top == pytest.approx(P.monogram_y + P.j_window_y, abs=1e-6)
+    lowest = min(f.bounding_box().min.Y for f in M.rungs(P).faces())
+    assert lowest - top >= P.helix_gap - 1e-6
+    assert len(groups["letters"].faces()) == 5                 # J, hook, this, F, F arm
+    assert (piece - groups["letters"]).area < 1e-6
 
 
 def test_r4_front_strand_over_back_strand(parts, groups):

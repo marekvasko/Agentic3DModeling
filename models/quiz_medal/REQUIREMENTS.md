@@ -17,8 +17,8 @@ outline style (with an inlay / groove, or flat all around).
 | Parts | `medal_grooved`, `medal_flat`: the same medal with the two rim styles |
 | Rim, grooved | band 2.2 mm, groove 0.8 mm (open down to the field), bead 1.0 mm wide and 1.0 mm high |
 | Rim, flat | one plain band 4.0 mm wide; the field is the same Ø 82 mm in both |
-| Monogram | traced from the reference image by `trace_reference.py` (brightness threshold → outline of every raised region, ≤ 0.04 mm from the image's contour) into `monogram_trace.json`: J (bar and stem), its hook, F (stem, foot, middle arm), F top arm; 38.6 mm high. See `docs/trace.png` |
-| Helix | as in the image: the **front strand** is one piece and passes over the rest; it stands 0.4 mm above everything else in the monogram. The **back strand** is two pieces, level with the top of J and F; it stops at the letters and does not cross the strip between their stems. 10 rungs, level with the back strand (thickened to ≈ 1 mm). One dot beyond the top end of the front strand and one beyond the lower end of the back strand: the strand's cross-section (user); the image's other five dots are dropped |
+| Monogram | letters and strands traced from the reference image by `trace_reference.py` (brightness threshold → outline of every raised region, ≤ 0.04 mm from the image's contour) into `monogram_trace.json`: J (bar and stem), its hook, F (stem, foot, middle arm), F top arm; 38.6 mm high. The piece of the J's hook that shows between the strands at the bottom of the lower lobe is added from `j_window_y` (the threshold missed it). See `docs/trace.png` |
+| Helix | strands as in the image: the **front strand** is one piece and passes over the rest; it stands 0.4 mm above everything else in the monogram. The **back strand** is two pieces, level with the top of J and F; it stops at the letters and does not cross the strip between their stems. **Rungs are parametric** (user): one bar 1.0 mm high, an even row at 2.0 mm pitch, cut to the two windows between the strands, so their ends follow the strands' curves at a 0.36 mm groove. One dot beyond the top end of the front strand and one beyond the lower end of the back strand (the strand's cross-section); the image's other five dots are dropped (user) |
 | Wording | "QUIZ" 6.6 mm and "WINNER" 7.0 mm capitals, TeX Gyre Heros Bold |
 | Star row | "— 20 ★ 26 —": star Ø 5.4, year halves 5.6 mm high, rules 5 × 1 mm |
 | Laurels | per side a stem arc with 5 outer + 5 inner leaves (alternating) and a tip leaf, 8.8 × 3.0 mm; right = mirror of left |
@@ -36,7 +36,7 @@ outline style (with an inlay / groove, or flat all around).
 | R1 | Coaster-sized: Ø 90 mm by default (80–110), diameter configurable; the artwork scales with the field and stays inside it; a plain disc without loop is possible | `test_r1_*` |
 | R2 | Thickness of the inner part (field) configurable, default 3.0 mm; the plate is solid | `test_r2_field_thickness_is_configurable` |
 | R3 | Two rim styles: **grooved** (raised band, groove down to the field, lower thin bead) and **flat** (one plain band); same field radius and identical artwork in both | `test_r3_*` |
-| R4 | JF monogram with the DNA helix exactly as in the reference image (user: trace it; "this is perfect" on the traced regions): the traced regions J, hook, F, F arm, front strand, two back-strand pieces, rungs, none overlapping; the front strand is one piece and 0.4 mm higher than letters and back strand; the back strand is in two pieces with nothing in the middle; one dot per strand end (user: drop the other five); all below the rim | `test_r4_*`, `docs/trace.png` |
+| R4 | JF monogram with the DNA helix as in the reference image (user: trace it): traced regions J, hook, F, F arm, front strand, two back-strand pieces, none overlapping; the front strand is one piece and 0.4 mm higher than letters and back strand; the back strand is in two pieces with nothing in the middle; one dot per strand end; **rungs even** (one height, one pitch, cut to the windows between the strands); the **J shows through the bottom of the lower lobe**; all below the rim | `test_r4_*`, `docs/trace.png` |
 | R5 | Wording "QUIZ" over "WINNER", capitals ≥ 5 mm, centred, each on its baseline | `test_r5_wording` |
 | R6 | Five-pointed star, centred; the year "2026" as "20" left and "26" right of it, a rule on each side; the year is a parameter | `test_r6_*` |
 | R7 | Laurel left and right, mirror images, 11 leaves each | `test_r7_laurels` |
@@ -62,8 +62,10 @@ outline style (with an inlay / groove, or flat all around).
   of being redrawn by hand; the user approved the traced regions and chose the dots.
   This goes beyond §5a (rasters are normally only a guide for a hand-drawn concept).
   `model.py` reads only the resulting JSON. Outlines are polygons, not arcs, because
-  they follow the image point by point. The helix is a flat relief on two levels; the
-  earlier rounded "tube" strands were dropped with the hand-built helix. The leaves
+  they follow the image point by point. The rungs are not traced (the image's are
+  uneven) but laid out from `helix_rung_w` / `helix_rung_pitch` inside the traced
+  windows. The helix is a flat relief on two levels; the earlier rounded "tube" strands
+  were dropped with the hand-built helix. The leaves
   have no centre vein (a 0.3 mm groove does not print with a 0.4 mm nozzle).
 - **A6 Font.** The reference's lettering is a bold geometric sans; TeX Gyre Heros Bold
   (GUST Font License, free to redistribute) is committed in `fonts/`, because the model
