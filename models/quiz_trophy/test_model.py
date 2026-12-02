@@ -278,7 +278,9 @@ def test_r4_steep_neck_is_refused():
                                     {"cup_neck_r": 20}, {"helix_r1": 16}, {"cup_rim_r": 42},
                                     {"stem_h": 100}, {"cup_neck_h": 24, "cup_floor": 26}])
 def test_r4_usual_changes_are_accepted(change):
-    """The fold guard leaves room: the knobs in the README can be turned on their own."""
+    """The fold guard leaves room: the knobs in the README can be turned on their own.
+    The two with the least margin here (helix_angle 55, cup_neck_r 20: 0.0032 1/mm) were
+    swept and checked like test_r4_strand_surface_is_clean: watertight, no fold."""
     q = replace(P, **change)
     assert M.inward_curvature(q) > 0.002
 
