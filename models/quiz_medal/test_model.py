@@ -1,0 +1,350 @@
+import math
+from dataclasses import replace
+
+import numpy as np
+import pytest
+from build123d import Axis, Circle, Plane, Pos, Rectangle, Sketch
+from matplotlib.path import Path as MplPath
+from scipy import ndimage
+
+from tools.checks import (
+    assert_fits_bed,
+    assert_iou_at_least,
+    assert_single_body,
+    assert_valid_solid,
+    assert_watertight,
+    bbox,
+    bbox2d,
+)
+from tools.registry import load_model
+from tools.sketch import _wire_xy, section_2d
+
+M = load_model("quiz_medal")
+P = M.Params()
+STYLES = ("grooved", "flat")
+
+
+@pytest.fixture(scope="module")
+def parts():
+    return M.build()
+
+
+@pytest.fixture(scope="module")
+def groups():
+    return M.artwork_groups(P)
+
+
+@pytest.fixture(scope="module")
+def fronts():
+    return M.sketches()
+
+
+def up_levels(part):
+    """Heights of the horizontal faces that look up, rounded to 1 um."""
+    return sorted({round(f.center().Z, 3) for f in part.faces()
+                   if f.geom_type.name == "PLANE" and f.normal_at().Z > 0.999})
+
+
+def thin_spots(sketch, width, px=0.05):
+    """(x, y, extent) of every region of the sketch narrower than `width`.
+
+    Same rule as tools.checks.assert_min_feature_width (opening with a disc of diameter
+    `width`; chips shorter than 2 x width at sharp corners are ignored), but on a raster
+    of `px` mm: the offset-based check reports whole faces of this artwork as thin,
+    because OCCT cannot offset its spline and many-arc outlines. Regions down to
+    `width` - 3 px pass, to stay clear of raster noise.
+    """
+    bb = sketch.bounding_box()
+    xs = np.arange(bb.min.X - 1, bb.max.X + 1, px)
+    ys = np.arange(bb.min.Y - 1, bb.max.Y + 1, px)
+    mask = np.zeros((len(ys), len(xs)), bool)
+    for f in sketch.faces():
+        fb = f.bounding_box()
+        i0, i1 = np.searchsorted(xs, [fb.min.X - px, fb.max.X + px])
+        j0, j1 = np.searchsorted(ys, [fb.min.Y - px, fb.max.Y + px])
+        gx, gy = np.meshgrid(xs[i0:i1], ys[j0:j1])
+        pts = np.column_stack([gx.ravel(), gy.ravel()])
+        for wire in [f.outer_wire(), *f.inner_wires()]:          # even-odd: holes stay open
+            mask[j0:j1, i0:i1] ^= MplPath(_wire_xy(wire)).contains_points(pts).reshape(gx.shape)
+    r = width / 2 / px - 1.5
+    core = ndimage.distance_transform_edt(mask) > r
+    opened = ndimage.distance_transform_edt(~core) <= r
+    labels, _ = ndimage.label(mask & ~opened)
+    spots = []
+    for sl in ndimage.find_objects(labels):
+        extent = max(sl[0].stop - sl[0].start, sl[1].stop - sl[1].start) * px
+        if extent > 2 * width:
+            spots.append((round(float(xs[(sl[1].start + sl[1].stop) // 2]), 1),
+                          round(float(ys[(sl[0].start + sl[0].stop) // 2]), 1), round(extent, 1)))
+    return spots
+
+
+def ring_area(r_outer, r_inner):
+    return math.pi * (r_outer ** 2 - r_inner ** 2)
+
+
+# --- R1 size ---------------------------------------------------------------------------
+@pytest.mark.parametrize("style", STYLES)
+def test_r1_envelope(parts, style):
+    x, y, z = bbox(parts[f"medal_{style}"])
+    assert x == pytest.approx(90, abs=0.01)                    # coaster-sized disc
+    assert y == pytest.approx(90 + P.loop_rise, abs=0.01)      # + ribbon lug
+    assert z == pytest.approx(P.field_thickness + P.rim_height, abs=0.01)
+    assert 80 <= P.diameter <= 110                             # coaster range
+
+
+@pytest.mark.parametrize("d", [80.0, 120.0])
+def test_r1_diameter_is_configurable(d):
+    p = replace(P, diameter=d)
+    part = M.medal(p)
+    assert bbox(part)[0] == pytest.approx(d, abs=0.01)
+    assert_valid_solid(part)
+    assert_single_body(part)
+    # the artwork follows the field: inside it, and the same share of it at every size
+    art, art0 = M.artwork_groups(p), M.artwork_groups(P)
+    for name, sk in art.items():
+        assert (sk - Circle(p.field_r - P.art_margin * p.art_scale)).area < 1e-6
+        assert sk.area / p.field_r ** 2 == pytest.approx(art0[name].area / P.field_r ** 2,
+                                                         rel=0.01), name
+
+
+def test_r1_every_artwork_length_scales():
+    # R12: a length forgotten in ART_LENGTHS would stay at its 90 mm size on another medal
+    q = M.art_params(replace(P, diameter=120.0))
+    assert q.art_scale == pytest.approx(1.0)
+    names = list(M.Params.__dataclass_fields__)
+    block = names[names.index("art_field_r") + 1:]
+    unscaled = {n for n in block if getattr(q, n) == getattr(P, n)}
+    # texts, counts, angles (deg) and ratios are the same at every size
+    assert unscaled == {"quiz_text", "winner_text", "year", "star_inner", "laurel_from",
+                        "laurel_to", "laurel_tip", "laurel_tail", "laurel_leaves",
+                        "laurel_splay"}
+
+
+def test_r1_plain_coaster_without_loop():
+    part = M.medal(replace(P, loop=False))
+    assert bbox(part)[:2] == pytest.approx((90, 90), abs=0.01)
+    assert_single_body(part)
+
+
+# --- R2 thickness of the inner part ------------------------------------------------------
+@pytest.mark.parametrize("t", [2.0, 3.0, 5.0])
+def test_r2_field_thickness_is_configurable(t):
+    p = replace(P, field_thickness=t)
+    part = M.medal(p)
+    levels = up_levels(part)
+    assert levels[0] == pytest.approx(t)                       # the flat field
+    assert levels[-1] == pytest.approx(t + p.rim_height)
+    # a cut inside the plate is the full silhouette: nothing is hollow
+    assert_iou_at_least(section_2d(part, Plane.XY.offset(t / 2)), M.outline(p), 0.999)
+    assert_single_body(part)
+
+
+# --- R3 two rim styles -------------------------------------------------------------------
+def test_r3_grooved_rim(parts):
+    part = parts["medal_grooved"]
+    f = P.field_thickness
+    # just above the field: band, bead and the groove between them
+    low = section_2d(part, Plane.XY.offset(f + P.rim_bead_height / 2))
+    rim = low - Circle(P.field_r)
+    band, bead = M.rim_band(P), M.rim_bead(P)
+    assert rim.area == pytest.approx(band.area + bead.area, rel=1e-3)
+    groove = Sketch() + Circle(P.radius - P.rim_band_w) - Circle(P.field_r + P.rim_bead_w)
+    assert (low & groove).area < 1e-6                          # groove is open down to the field
+    assert groove.area == pytest.approx(
+        ring_area(P.radius - P.rim_band_w, P.radius - P.rim_band_w - P.rim_groove_w))
+    # above the bead only the band is left: the bead is lower than the band
+    # (this cut is inside the edge chamfer, so the band is a little narrower there)
+    high = section_2d(part, Plane.XY.offset(f + (P.rim_bead_height + P.rim_height) / 2))
+    rim = high - Circle(P.field_r)
+    assert len(rim.faces()) == 1 and (rim & Circle(P.radius - P.rim_band_w)).area < 1e-6
+    assert 0.85 * band.area < rim.area <= band.area
+    assert P.rim_bead_height < P.rim_height
+
+
+def test_r3_flat_rim(parts):
+    part = parts["medal_flat"]
+    p = M.variant(P, "flat")
+    for z in (P.field_thickness + 0.1, P.thickness - P.edge_chamfer - 0.1):
+        rim = section_2d(part, Plane.XY.offset(z)) - Circle(P.field_r)
+        assert len(rim.faces()) == 1                           # one plain band, no groove
+        assert rim.area == pytest.approx(M.rim_band(p).area, rel=1e-3)
+    assert not M.rim_bead(p).faces()
+
+
+def test_r3_same_field_and_artwork_in_both(parts, fronts):
+    assert P.rim_w == pytest.approx(P.rim_band_w + P.rim_groove_w + P.rim_bead_w)
+    inner = [f - (Sketch() + Circle(P.radius * 2) - Circle(P.field_r)) for f in fronts.values()]
+    assert_iou_at_least(inner[0], inner[1], 0.9999)
+    with pytest.raises(ValueError):
+        M.Params(rim_style="knurled")
+
+
+# --- R4 monogram -------------------------------------------------------------------------
+def test_r4_monogram(groups):
+    letters, helix = groups["letters"], groups["helix"]
+    # J bar + stem, J hook, F below the helix, F top arm: cut apart only by the helix
+    assert len(letters.faces()) == 4
+    w, h = bbox2d(letters)
+    assert h == pytest.approx(P.monogram_h, abs=0.01)          # top of the J to the F's foot
+    assert 0.5 * P.field_r < w and h < P.field_r               # the dominant motif
+    # helix: one body of two strands with rungs (2 lobes of windows) + 3 dots at each end
+    bodies = sorted(helix.faces(), key=lambda f: f.area)
+    assert len(bodies) == 7
+    assert all(f.area == pytest.approx(math.pi * P.helix_dot_d ** 2 / 4, rel=1e-3)
+               for f in bodies[:6])
+    assert len(bodies[-1].inner_wires()) >= 10                 # the gaps between the rungs
+    # the channel that separates the helix from the letters it crosses
+    assert letters.distance_to(helix) == pytest.approx(P.helix_gap, abs=0.02)
+    assert (letters & helix).area < 1e-6
+
+
+def test_r4_helix_stands_above_the_letters(parts):
+    f = P.field_thickness
+    for part in parts.values():
+        levels = up_levels(part)
+        assert f + P.relief_height in levels
+        assert f + P.relief_height + P.helix_extra in levels
+        top = section_2d(part, Plane.XY.offset(f + P.relief_height + P.helix_extra / 2))
+        assert_iou_at_least(top & Circle(P.field_r), M.helix(P), 0.995)
+    assert P.relief_height + P.helix_extra < P.rim_height      # rim protects the relief
+
+
+# --- R5 wording, R6 star and year --------------------------------------------------------
+def test_r5_wording(groups):
+    assert (P.quiz_text, P.winner_text) == ("QUIZ", "WINNER")
+    assert len(groups["wording"].faces()) == len("QUIZ") + len("WINNER")
+    assert bbox2d(M.lettering("H", 5.0))[1] == pytest.approx(5.0, abs=1e-3)
+    quiz, winner = M.lettering("QUIZ", P.quiz_cap_h), M.lettering("WINNER", P.winner_cap_h)
+    assert winner.bounding_box().min.Y == pytest.approx(0, abs=0.05)       # on its baseline
+    assert winner.bounding_box().max.Y == pytest.approx(P.winner_cap_h, abs=0.05)
+    for line in (quiz, winner):                                # centred on the medal
+        assert line.bounding_box().center().X == pytest.approx(0, abs=0.2)
+    assert P.winner_y + P.winner_cap_h < P.quiz_y              # two lines, QUIZ on top
+    assert min(P.quiz_cap_h, P.winner_cap_h) >= 5.0            # readable at arm's length
+
+
+def test_r6_star_and_year(groups):
+    star = groups["star"].faces()
+    assert len(star) == 1 and len(star[0].vertices()) == 10    # five tips, five notches
+    assert star[0].center().X == pytest.approx(0, abs=1e-6)
+    assert P.year == "2026"
+    row = groups["year_row"]
+    digits = [f for f in row.faces() if f.bounding_box().size.Y > 2 * P.bar_w]
+    assert len(digits) == 4
+    assert all(f.bounding_box().size.Y == pytest.approx(P.year_cap_h, abs=0.15) for f in digits)
+    assert len(row.faces()) == 6                               # + a bar on each side
+    assert sum(f.center().X < 0 for f in digits) == 2          # "20" left, "26" right
+    assert row.distance_to(groups["star"]) >= P.star_gap - 0.3
+
+
+def test_r6_year_is_configurable():
+    row = M.year_row(replace(P, year="2031", bar_len=0))
+    assert len(row.faces()) == 4
+    assert row.area != pytest.approx(M.year_row(replace(P, bar_len=0)).area, rel=1e-3)
+
+
+# --- R7 laurels --------------------------------------------------------------------------
+def test_r7_laurels(groups):
+    left, right = sorted(groups["laurels"].faces(), key=lambda f: f.center().X)
+    assert left.center().X < -0.5 * P.field_r and right.center().X > 0.5 * P.field_r
+    assert left.area == pytest.approx(right.area, rel=1e-6)    # mirror images
+    assert left.center().Y == pytest.approx(right.center().Y, abs=1e-6)
+    assert left.center().X == pytest.approx(-right.center().X, abs=1e-6)
+    # every leaf adds its tip and two sides to the outline: far more than the bare stem
+    n_leaves = 2 * P.laurel_leaves + 1
+    one = M.leaf(P).area
+    assert n_leaves == 11
+    assert 0.6 * n_leaves * one < left.area < n_leaves * one + P.laurel_r * 2 * P.stem_w
+
+
+# --- R8 layout ---------------------------------------------------------------------------
+def test_r8_artwork_inside_the_field(groups):
+    keep_out = Circle(P.field_r - P.art_margin)
+    for name, sk in groups.items():
+        assert (sk - keep_out).area < 1e-6, f"{name} closer than {P.art_margin} mm to the rim"
+
+
+def test_r8_motifs_do_not_touch(groups):
+    names = sorted(groups)
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            if {a, b} == {"letters", "helix"}:
+                continue                                       # R4: separated by the channel
+            d = groups[a].distance_to(groups[b])
+            assert d >= 0.8, f"{a} <-> {b}: {d:.2f} mm"
+
+
+def test_r8_faces_look_up(fronts):
+    # a face turned over would be extruded downwards (caught once on the traced letters)
+    assert all(f.normal_at().Z > 0.999 for sk in fronts.values() for f in sk.faces())
+
+
+# --- R9 ribbon loop ----------------------------------------------------------------------
+def test_r9_loop(parts):
+    for part in parts.values():
+        cut = section_2d(part, Plane.XY.offset(P.thickness / 2))
+        holes = cut.faces()[0].inner_wires()
+        assert len(cut.faces()) == 1 and len(holes) == 1       # the slot goes right through
+        bb = holes[0].bounding_box()
+        assert (bb.size.X, bb.size.Y) == pytest.approx((P.loop_slot_w, P.loop_slot_h), abs=1e-3)
+        assert bb.center().X == pytest.approx(0, abs=1e-6)
+        assert bb.min.Y >= P.radius + P.loop_gap - 1e-6        # clear of the disc's rim
+        assert cut.bounding_box().max.Y - bb.max.Y == pytest.approx(P.loop_wall, abs=1e-3)
+    assert P.loop_wall >= 2.0                                  # structural wall
+    assert P.loop_slot_w >= 15.5                               # 15 mm ribbon
+
+
+# --- R10 printability --------------------------------------------------------------------
+@pytest.mark.parametrize("style", STYLES)
+def test_r10_printable(parts, style):
+    part = parts[f"medal_{style}"]
+    assert_valid_solid(part)
+    assert_single_body(part)
+    assert_watertight(part)
+    assert_fits_bed(part)
+    assert max(bbox(part)[:2]) <= 215
+    assert part.bounding_box().min.Z == pytest.approx(0, abs=1e-6)
+    back = part.faces().sort_by(Axis.Z)[0]                     # flat back on the bed
+    assert back.area == pytest.approx(M.outline(P).area, rel=0.02)
+
+
+@pytest.mark.parametrize("style", STYLES)
+def test_r10_no_supports(parts, style):
+    part = parts[f"medal_{style}"]
+    steepest = -math.sin(math.radians(45)) - 1e-6
+    for f in part.faces():
+        nz = [f.normal_at(f.position_at(u, v)).Z for u in (0.25, 0.75) for v in (0.25, 0.75)]
+        if min(nz) < -1e-6:
+            # the only faces that look down: the back and the 45 deg bed chamfer above it
+            assert f.bounding_box().max.Z <= P.bed_chamfer + 1e-6
+            assert max(nz) <= -1 + 1e-6 or min(nz) >= steepest
+
+
+def test_r10_feature_sizes(fronts):
+    assert P.field_thickness >= 2.0
+    assert min(P.relief_height, P.rim_bead_height, P.rim_height) >= 0.6
+    assert min(P.rim_band_w, P.rim_bead_w, P.stem_w, P.bar_w, P.helix_rung_w,
+               P.helix_strand_w) >= 0.8
+    # the grooved front holds everything the flat one has, plus the thin bead
+    assert thin_spots(fronts["front_grooved"], 0.8) == []
+
+
+def test_r10_smallest_printable_size():
+    # the artwork scales with the medal; at 80 mm it still has no feature under 0.8 mm
+    assert thin_spots(M.front_elevation(replace(P, diameter=80.0)), 0.8) == []
+
+
+def test_thin_spots_finds_thin_features():
+    bars = Sketch() + [Rectangle(10, 0.6), Pos(0, 5) * Rectangle(10, 1.0)]
+    assert [(x, y) for x, y, _ in thin_spots(bars, 0.8)] == [(0.0, 0.0)]
+    # and on the medal itself: the helix strands are thinner than 1.6 mm
+    assert thin_spots(M.helix(P), P.helix_strand_w + 0.3)
+
+
+# --- R11 2D deliverables = the 3D parts --------------------------------------------------
+@pytest.mark.parametrize("style", STYLES)
+def test_r11_front_elevation_is_the_relief(parts, fronts, style):
+    cut = section_2d(parts[f"medal_{style}"], Plane.XY.offset(P.field_thickness + 0.3))
+    assert_iou_at_least(cut, fronts[f"front_{style}"], 0.999)
+    assert bbox2d(fronts[f"front_{style}"]) == pytest.approx((90, 90 + P.loop_rise), abs=0.01)
