@@ -133,7 +133,8 @@ def draw_battery(c, out: Path) -> Path:
         1, 3, figsize=(11, 5), dpi=150, gridspec_kw={"width_ratios": [3, 2, 2.2]})
     y0 = -c.l_total / 2
     top.add_patch(Rectangle((-c.w / 2, y0), c.w, c.l, fc="#c9c9c9", ec="black", lw=0.8))
-    top.add_patch(Rectangle((-c.w / 2 + 2, y0 + c.l), c.w - 4, c.pcm_l, fc="#d0a020",
+    top.add_patch(Rectangle((-c.w / 2 + c.pcm_inset, y0 + c.l), c.w - 2 * c.pcm_inset,
+                            c.pcm_l, fc="#d0a020",
                             ec="black", lw=0.6))
     top.add_patch(Rectangle((-c.w_max / 2, -c.l_max / 2), c.w_max, c.l_max, fill=False,
                             ec=DIM, ls="--", lw=0.8))

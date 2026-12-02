@@ -89,6 +89,7 @@ class PinHeader:
     pin_w: float = 0.64        # square pin
     pin_len: float = 6.0       # pin length below the spacer (before trimming)
     pin_up: float = 1.4        # pin stub + solder joint above the module PCB
+    pcb_hole_d: float = 1.0    # plated hole a pin is soldered into (module outline sketch)
 
 
 HEADER = PinHeader()
@@ -177,7 +178,12 @@ class Ld2410s:
     first_pin_from_edge: float = 1.62  # OT2 pin centre from the -X edge (antenna side up)
     chip_w: float = 5.0        # radar SoC (QFN) on the antenna side
     chip_h: float = 0.9
+    chip_cx: float = 0.5       # radar SoC centre in the module frame (estimate)
+    chip_cy: float = 1.5
+    passives_w: float = 6.0    # square area taken by the small parts (estimate)
     passives_h: float = 0.6    # small parts on the antenna side
+    passives_cx: float = 4.5   # centre of that area in the module frame (estimate)
+    passives_cy: float = -5.0
     radome_gap_ideal: float = 6.2  # Hi-Link radome guide: air gap = n x 6.2 mm (+-1.2)
     radome_wall_max: float = 1.0   # ... and plastic <= lambda/8 (about 1 mm) or about 3.7 mm
     header: PinHeader = HEADER
@@ -189,8 +195,10 @@ class Ld2410s:
 
     def blocks(self) -> list[Block]:
         return [
-            Block("radar_soc", 0.5, 1.5, self.chip_w, self.chip_w, self.t, self.chip_h),
-            Block("passives", 4.5, -5.0, 6.0, 6.0, self.t, self.passives_h),
+            Block("radar_soc", self.chip_cx, self.chip_cy, self.chip_w, self.chip_w,
+                  self.t, self.chip_h),
+            Block("passives", self.passives_cx, self.passives_cy, self.passives_w,
+                  self.passives_w, self.t, self.passives_h),
         ]
 
     def holes(self) -> list[Hole]:
@@ -294,6 +302,8 @@ class Lipo104050:
     l: float = 50.0            # cell body length (Y), nominal
     t: float = 10.0            # thickness, nominal
     pcm_l: float = 2.0         # protection PCB + tape beyond the cell body (Y)
+    pcm_inset: float = 2.0     # protection PCB narrower than the cell, per side (X, estimate)
+    pcm_t: float = 5.0         # protection PCB height (Z), centred on the cell (estimate)
     w_max: float = 40.5        # worst case incl. tolerance and tape
     l_max: float = 52.5        # worst case overall length incl. protection PCB
     t_max: float = 10.0        # worst case thickness when new
@@ -387,6 +397,7 @@ class JstPhSide2:
     pin_from_back: float = 1.6     # pin row from the rear face (estimate)
     pin_w: float = 0.5
     pin_len: float = 3.4       # pin below the body (before trimming)
+    pin_embed: float = 0.5     # pin length modelled inside the body (keeps one solid)
     plug_w: float = 5.8        # mated PHR-2 plug outside the mouth (X) - estimate
     plug_h: float = 4.0        # ... (Z) - estimate
     plug_out: float = 3.0      # ... length sticking out of the mouth - estimate
@@ -442,7 +453,7 @@ def _board(c) -> Sketch:
 
 def outline(c) -> Sketch:
     """Top view of a module: PCB outline minus mounting holes and header pin holes."""
-    return _board(c) - Locations(*c.pins()) * Circle(0.5)
+    return _board(c) - Locations(*c.pins()) * Circle(c.header.pcb_hole_d / 2)
 
 
 def perfboard_outline(c: Perfboard | None = None,
@@ -489,7 +500,8 @@ def battery(c: Lipo104050 | None = None) -> Part:
     """Pouch cell lying flat: Z = 0 on its back, protection PCB at +Y."""
     c = c or Lipo104050()
     cell = extrude(Pos(0, -c.pcm_l / 2) * RectangleRounded(c.w, c.l, c.corner_r), c.t)
-    pcm = Pos(0, c.l_total / 2 - c.pcm_l / 2, c.t / 2) * Box(c.w - 4, c.pcm_l, c.t * 0.5)
+    pcm = Pos(0, c.l_total / 2 - c.pcm_l / 2, c.t / 2) * Box(
+        c.w - 2 * c.pcm_inset, c.pcm_l, c.pcm_t)
     return cell + pcm
 
 
@@ -508,7 +520,7 @@ def jst_header(c: JstPhSide2 | None = None, plug: bool = False, pin_len: float |
     c = c or JstPhSide2()
     body = Pos(0, -c.pin_from_back, 0) * Box(c.w, c.l, c.h, align=(Align.CENTER, Align.MIN, Align.MIN))
     n = c.pin_len if pin_len is None else pin_len
-    pin = Box(c.pin_w, c.pin_w, n + 0.5, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    pin = Box(c.pin_w, c.pin_w, n + c.pin_embed, align=(Align.CENTER, Align.CENTER, Align.MIN))
     parts = Pos(0, 0, -n) * Locations(*c.pins()) * pin
     if plug:
         parts.append(Pos(0, c.l - c.pin_from_back, (c.h - c.plug_h) / 2) * Box(
