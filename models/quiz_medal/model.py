@@ -6,14 +6,14 @@ Z = 0, face up, centre of the disc on the Z axis, +Y towards the ribbon loop. Ev
 on the face is a 2D sketch (`artwork`, `rim_band`, ...) extruded upwards, so the 2D
 front elevations of `sketches()` and the 3D parts cannot drift apart.
 
-The monogram is traced from `references/medal_reference.jpg` by `trace_reference.py`
-into `monogram_trace.json`, which this file reads (standard library only); the
-lettering uses the font committed next to this file (TeX Gyre Heros Bold, GUST Font
+The JF + DNA monogram is drawn from curves (lines, arcs and splines) whose control
+points were measured on `references/medal_reference.jpg` (see `GLYPH_*` below; the trace
+in `monogram_trace.json` is only the tests' reference now); the lettering uses the font committed next to this file (TeX Gyre Heros Bold, GUST Font
 License), so the model builds the same on every machine, with no system fonts.
 """
 from __future__ import annotations
 
-import json
+import itertools
 import math
 from dataclasses import dataclass, replace
 from functools import cache
@@ -25,20 +25,25 @@ from build123d import (
     Circle,
     Face,
     GridLocations,
+    Line,
     Part,
     Plane,
     PolarLocations,
     Polygon,
     Pos,
+    PositionMode,
     RadiusArc,
     Rectangle,
     RectangleRounded,
     Rot,
     Sketch,
     SlotArc,
+    Spline,
     Text,
     TextAlign,
+    ThreePointArc,
     Vertex,
+    Wire,
     chamfer,
     extrude,
     fillet,
@@ -55,7 +60,60 @@ FONT = Path(__file__).parent / "fonts" / "texgyreheros-bold.otf"
 EDGE_STYLES = ("helix", "plain")
 HANG_STYLES = ("slot", "lug", "none")
 EDGE_SAMPLES = 12   # cross-sections per twist of an edge strand (the loft is smooth between)
-TRACE = Path(__file__).parent / "monogram_trace.json"
+RIBBON_SAMPLES = 40  # points per side of a helix strand (a spline runs through them)
+
+# --- JF + DNA monogram glyph data --------------------------------------------------------
+# Measured on references/medal_reference.jpg (trace_reference.py fits them to the traced
+# outlines). Units: the letter height (top of the J to the foot of the F); origin: the
+# centre of the letters; Y up. Shape data like a font's control points: _g() scales them
+# by Params.monogram_h. Straight runs are lines, bowls are arcs, the rest splines.
+GLYPH_J_BAR = (-0.273, 0.100, 0.500, 0.495)          # left, right, top, serif foot
+GLYPH_J_STEM = (-0.170, -0.003)                      # left, right edge of the stem
+GLYPH_J_BRACKET_L = ((-0.273, 0.495), (-0.233, 0.484), (-0.205, 0.465), (-0.186, 0.443),
+                     (-0.175, 0.411), (-0.170, 0.375))
+GLYPH_J_BRACKET_R = ((-0.003, 0.375), (0.003, 0.420), (0.014, 0.445), (0.037, 0.469),
+                     (0.061, 0.483), (0.082, 0.490), (0.100, 0.495))
+GLYPH_J_HOOK_OUTER = (-0.34344, -0.04248, 0.28420)   # circle: centre x, y, radius
+GLYPH_J_HOOK_INNER = (-0.29198, 0.08708, 0.31975)
+GLYPH_J_JOIN = (0.05, -80.0, -40.0)   # stem edges turn at this y into the inner circle
+#                                       at -80 deg and come from the outer one at -40 deg
+GLYPH_F_STEM = (0.036, 0.200, 0.347)                 # left, right edge, top
+GLYPH_F_FOOT_UPPER = ((0.036, -0.268), (0.029, -0.305), (0.015, -0.349), (-0.007, -0.391),
+                      (-0.045, -0.432), (-0.104, -0.471), (-0.163, -0.490), (-0.198, -0.497))
+GLYPH_F_FOOT_LOWER = ((-0.198, -0.497), (-0.067, -0.500), (0.012, -0.489), (0.080, -0.462),
+                      (0.139, -0.414), (0.180, -0.348), (0.198, -0.285), (0.200, -0.254))
+GLYPH_F_MID_UNDER = ((0.340, -0.036), (0.384, -0.039), (0.416, -0.045), (0.447, -0.058),
+                     (0.467, -0.071), (0.492, -0.099), (0.514, -0.137))
+GLYPH_F_MID = (-0.037, 0.028, 0.518)                 # underside, top side, serif x
+GLYPH_F_MID_TOP = ((0.518, 0.096), (0.491, 0.066), (0.474, 0.051), (0.449, 0.038),
+                   (0.427, 0.032), (0.405, 0.029), (0.380, 0.027))
+GLYPH_F_TOP_UNDER = ((0.429, 0.275), (0.455, 0.273), (0.490, 0.268), (0.524, 0.258),
+                     (0.558, 0.240), (0.583, 0.218), (0.611, 0.182), (0.624, 0.150))
+GLYPH_F_TOP = (0.275, 0.627)                         # underside y, right edge x
+# Helix strands: knots (x, y, width) of each part's centre line, from one end to the
+# other; each part is one spline centre line with its two sides. A width of 0 is a
+# pointed end. A part that ends at a dot runs to the dot's centre and is cut there
+# concentrically with the dot (Params.helix_dot_gap away): the dot is its cross-section.
+# The front strand passes over everything; it ends at its dot at the top and in a wedge
+# at the bottom, whose point lies just past the J's hook, so that its padding cuts right
+# through the hook.
+GLYPH_FRONT = ((-0.190, -0.290, 0.0), (-0.256, -0.128, 0.0265), (-0.209, 0.003, 0.0442),
+               (-0.102, 0.096, 0.0573), (0.023, 0.163, 0.0607), (0.152, 0.224, 0.0558),
+               (0.274, 0.296, 0.0444), (0.359, 0.407, 0.0353), (0.367, 0.480, 0.034),
+               (0.336, 0.561, 0.032))
+# The back strand is two parts that line up with the letters: the lower one from its dot
+# up to the gap between the J's and the F's stem, the upper one from that gap up under the
+# front strand. Each tapers to a point where it meets the letters. In between, the rungs
+# end on a straight band up the gap between the two stems (see back_link).
+GLYPH_BACK_LOWER = ((-0.376, -0.415, 0.064), (-0.296, -0.402, 0.066),
+                    (-0.224, -0.360, 0.0625), (-0.167, -0.323, 0.0578),
+                    (-0.116, -0.280, 0.0505), (-0.072, -0.229, 0.0423),
+                    (-0.036, -0.172, 0.0312), (-0.013, -0.109, 0.0188), (-0.001, -0.044, 0.0))
+GLYPH_BACK_UPPER = ((0.042, 0.222, 0.0), (0.048, 0.266, 0.030), (0.056, 0.318, 0.037),
+                    (0.082, 0.363, 0.0325), (0.120, 0.400, 0.0298), (0.163, 0.429, 0.0269),
+                    (0.209, 0.455, 0.0212), (0.254, 0.483, 0.0142), (0.294, 0.515, 0.0))
+# the dots: x, y, radius; at the end of the front strand and of the lower back part
+GLYPH_DOTS = {"front": (0.336, 0.561, 0.0245), "back": (-0.376, -0.415, 0.032)}
 
 
 @dataclass(frozen=True)
@@ -122,7 +180,9 @@ class Params:
     helix_rung_pitch: float = 2.0   # mm, rung to rung (they are horizontal)
     helix_rung_shift: float = 0.0   # mm, moves the whole row of rungs up
     helix_rung_min: float = 1.6     # mm, shorter stubs in the lobe tips are left out
-    helix_gap: float = 0.5          # mm, rungs <-> the J seen through the lower lobe
+    helix_gap: float = 0.5          # mm, field around strands and dots, and around rungs
+    helix_dot_gap: float = 0.6      # mm, a dot <-> the concave end of its strand
+    min_island: float = 1.0         # mm2, letter fragments left smaller than this go
     quiz_text: str = "QUIZ"
     quiz_cap_h: float = 6.6         # mm, capital height
     quiz_y: float = -18.5           # mm, baseline
@@ -213,7 +273,7 @@ class Params:
 # Every artwork length of Params: the fields art_params() scales with the field radius.
 ART_LENGTHS = (
     "art_margin", "monogram_h", "monogram_x", "monogram_y", "helix_rung_w",
-    "helix_rung_pitch", "helix_rung_shift", "helix_rung_min", "helix_gap",
+    "helix_rung_pitch", "helix_rung_shift", "helix_rung_min", "helix_gap", "helix_dot_gap",
     "quiz_cap_h", "quiz_y",
     "winner_cap_h", "winner_y", "year_cap_h", "star_y", "star_r", "star_gap", "bar_len",
     "bar_w", "laurel_r", "laurel_cx", "laurel_cy", "leaf_len", "leaf_w", "stem_w")
@@ -314,82 +374,321 @@ def rim_band(p: Params) -> Sketch:
 
 
 # ------------------------------------------------------------------------------ monogram
+# Built in the order the monogram is drawn: (1) the whole J and F, (2) the helix strands,
+# (3) padding around the strands and dots cut out of the letters, (4) the windows between
+# the strands cut out, with even rungs laid into them. Everything in the monogram's own
+# frame (_g), placed on the medal at the end (_place).
+def _g(p: Params, pt: tuple[float, float]) -> tuple[float, float]:
+    return pt[0] * p.monogram_h, pt[1] * p.monogram_h
+
+
+def _place(p: Params, sk: Sketch) -> Sketch:
+    return Pos(p.monogram_x, p.monogram_y) * sk
+
+
+def _face_up(edges) -> Face:
+    """Face of a closed chain of edges, turned to look up (+Z) whichever way it runs."""
+    for a, b in zip(edges, edges[1:] + edges[:1]):
+        if ((a @ 1) - (b @ 0)).length > 1e-6:
+            raise ValueError(f"open chain: {a @ 1} -> {b @ 0}")
+    face = make_face(edges).face()
+    return face if face.normal_at().Z > 0 else make_face(
+        [e.reversed() for e in edges[::-1]]).face()
+
+
+def _spline(p: Params, pts, start=None, end=None) -> Spline:
+    """Spline through glyph points, optionally with its end directions given."""
+    tangents = None if start is None else (start, end)
+    return Spline(*[_g(p, q) for q in pts], tangents=tangents)
+
+
+def _circle(p: Params, circle) -> tuple[tuple[float, float], float]:
+    x, y, r = circle
+    return _g(p, (x, y)), r * p.monogram_h
+
+
+def _on_circle(c, r, deg) -> tuple[float, float]:
+    return c[0] + r * math.cos(math.radians(deg)), c[1] + r * math.sin(math.radians(deg))
+
+
+def _crescent_tip(p: Params) -> tuple[float, float]:
+    """Upper-left intersection of the hook's two circles: the point of the crescent."""
+    (c0, r0), (c1, r1) = _circle(p, GLYPH_J_HOOK_OUTER), _circle(p, GLYPH_J_HOOK_INNER)
+    dx, dy = c1[0] - c0[0], c1[1] - c0[1]
+    d = math.hypot(dx, dy)
+    a = (r0 ** 2 - r1 ** 2 + d ** 2) / (2 * d)
+    h = math.sqrt(r0 ** 2 - a ** 2)
+    mx, my = c0[0] + a * dx / d, c0[1] + a * dy / d
+    return min(((mx + h * dy / d, my - h * dx / d), (mx - h * dy / d, my + h * dx / d)))
+
+
+def letter_j(p: Params) -> Face:
+    """The whole J: bar with bracketed serifs, stem, and the crescent hook between two
+    circles (the stem's edges run into them by splines)."""
+    left, right, top, foot = GLYPH_J_BAR
+    sl, sr = GLYPH_J_STEM
+    join_y, inner_deg, outer_deg = GLYPH_J_JOIN
+    (co, ro), (ci, ri) = _circle(p, GLYPH_J_HOOK_OUTER), _circle(p, GLYPH_J_HOOK_INNER)
+    tip = _crescent_tip(p)
+    tip_o = math.degrees(math.atan2(tip[1] - co[1], tip[0] - co[0]))
+    tip_i = math.degrees(math.atan2(tip[1] - ci[1], tip[0] - ci[0]))
+    a_in, a_out = _on_circle(ci, ri, inner_deg), _on_circle(co, ro, outer_deg)
+    # directions along the circles where the stem's splines meet them
+    in_dir = (math.sin(math.radians(inner_deg)), -math.cos(math.radians(inner_deg)))
+    out_dir = (-math.sin(math.radians(outer_deg)), math.cos(math.radians(outer_deg)))
+    g = lambda x, y: _g(p, (x, y))
+    edges = [
+        Line(g(right, top), g(left, top)),
+        Line(g(left, top), g(left, foot)),
+        _spline(p, GLYPH_J_BRACKET_L, start=(1, -0.3), end=(0, -1)),
+        Line(g(sl, GLYPH_J_BRACKET_L[-1][1]), g(sl, join_y)),
+        Spline(g(sl, join_y), a_in, tangents=((0, -1), in_dir)),
+        CenterArc(ci, ri, inner_deg, (tip_i - inner_deg) % 360 - 360),   # clockwise
+        CenterArc(co, ro, tip_o, (outer_deg - tip_o) % 360),             # counter-cw
+        Spline(a_out, g(sr, join_y), tangents=(out_dir, (0, 1))),
+        Line(g(sr, join_y), g(sr, GLYPH_J_BRACKET_R[0][1])),
+        _spline(p, GLYPH_J_BRACKET_R, start=(0, 1), end=(1, 0.2)),
+        Line(g(right, foot), g(right, top)),
+    ]
+    return _face_up(edges)
+
+
+def letter_f(p: Params) -> Face:
+    """The whole F: stem curving into a swept foot, middle arm and top arm with curved
+    serifs."""
+    sl, sr, top = GLYPH_F_STEM
+    under, over, mid_x = GLYPH_F_MID
+    top_under, top_x = GLYPH_F_TOP
+    foot_up, foot_low = GLYPH_F_FOOT_UPPER, GLYPH_F_FOOT_LOWER
+    g = lambda x, y: _g(p, (x, y))
+    edges = [
+        Line(g(sl, top), g(sl, foot_up[0][1])),
+        _spline(p, foot_up, start=(0, -1), end=(-1, -0.15)),
+        _spline(p, foot_low, start=(1, 0), end=(0, 1)),
+        Line(g(sr, foot_low[-1][1]), g(sr, under)),
+        Line(g(sr, under), _g(p, GLYPH_F_MID_UNDER[0])),
+        _spline(p, GLYPH_F_MID_UNDER, start=(1, 0), end=(0.5, -1)),
+        Line(_g(p, GLYPH_F_MID_UNDER[-1]), g(mid_x, GLYPH_F_MID_TOP[0][1])),
+        _spline(p, GLYPH_F_MID_TOP, start=(-0.6, -1), end=(-1, 0)),
+        Line(_g(p, GLYPH_F_MID_TOP[-1]), g(sr, over)),
+        Line(g(sr, over), g(sr, top_under)),
+        Line(g(sr, top_under), _g(p, GLYPH_F_TOP_UNDER[0])),
+        _spline(p, GLYPH_F_TOP_UNDER, start=(1, 0), end=(0.3, -1)),
+        Line(_g(p, GLYPH_F_TOP_UNDER[-1]), g(top_x, top)),
+        Line(g(top_x, top), g(sl, top)),
+    ]
+    return _face_up(edges)
+
+
+def _centre(p: Params, knots) -> Spline:
+    return Spline(*[_g(p, (x, y)) for x, y, _ in knots])
+
+
+def _knot_s(knots) -> list[float]:
+    """Where the knots sit along their curve, as shares of its length (chord lengths)."""
+    d = [0.0]
+    for (x0, y0, _), (x1, y1, _) in itertools.pairwise(knots):
+        d.append(d[-1] + math.hypot(x1 - x0, y1 - y0))
+    return [x / d[-1] for x in d]
+
+
+def ribbon(p: Params, centre: Spline, s0: float, s1: float, width, grow: float = 0.0) -> Face:
+    """A strand: the centre line from share s0 to s1 of its length, `width(s)` wide (mm)
+    and `grow` wider on each side. Its sides are splines through exact offset points of
+    the centre line; a pointed end stays pointed, a blunt (or grown) end gets a round cap."""
+    length = centre.length
+    ss = [s0 + (s1 - s0) * i / (RIBBON_SAMPLES - 1) for i in range(RIBBON_SAMPLES)]
+    right, left, ends = [], [], []
+    for s in ss:
+        c = centre.position_at(s * length, PositionMode.LENGTH)
+        t = centre.tangent_at(s * length, PositionMode.LENGTH)
+        h = width(s) / 2 + grow
+        right.append((c.X + t.Y * h, c.Y - t.X * h))
+        left.append((c.X - t.Y * h, c.Y + t.X * h))
+        ends.append((c, t, h))
+    edges = [Spline(*right)]
+    (c, t, h) = ends[-1]
+    if h > 1e-9:
+        edges.append(ThreePointArc(right[-1], (c.X + t.X * h, c.Y + t.Y * h), left[-1]))
+    edges.append(Spline(*left[::-1]))
+    (c, t, h) = ends[0]
+    if h > 1e-9:
+        edges.append(ThreePointArc(left[0], (c.X - t.X * h, c.Y - t.Y * h), right[0]))
+    return _face_up(edges)
+
+
+def _width(p: Params, knots, s_knots):
+    """Width (mm) along a strand: a smooth curve through the knots' widths (monotone
+    cubic, so it never overshoots between two knots and a pointed end stays clean)."""
+    ws = [w * p.monogram_h for _, _, w in knots]
+    n = len(ws)
+    dk = [(ws[i + 1] - ws[i]) / (s_knots[i + 1] - s_knots[i]) for i in range(n - 1)]
+    m = [dk[0], *[0.0 if dk[i - 1] * dk[i] <= 0 else 2 / (1 / dk[i - 1] + 1 / dk[i])
+                  for i in range(1, n - 1)], dk[-1]]
+
+    def width(s: float) -> float:
+        i = next((k for k in range(n - 1) if s <= s_knots[k + 1] + 1e-12), n - 2)
+        h = s_knots[i + 1] - s_knots[i]
+        u = min(max((s - s_knots[i]) / h, 0.0), 1.0)
+        h00, h10 = 2 * u ** 3 - 3 * u ** 2 + 1, u ** 3 - 2 * u ** 2 + u
+        h01, h11 = -2 * u ** 3 + 3 * u ** 2, u ** 3 - u ** 2
+        return max(0.0, h00 * ws[i] + h10 * h * m[i] + h01 * ws[i + 1] + h11 * h * m[i + 1])
+    return width
+
+
+def _strand(p: Params, knots, grow: float, width=None) -> Face:
+    """One strand part along its own spline centre line (width from its knots)."""
+    centre = _centre(p, knots)
+    return ribbon(p, centre, 0, 1, width or _width(p, knots, _knot_s(knots)), grow)
+
+
+def back_link(p: Params, grow: float = 0.0) -> Sketch:
+    """The straight connection of the two back parts: a band up the gap between the J's
+    and the F's stem, from the tip of the lower part to the tip of the upper one. Nothing
+    is raised there; the rungs end on it, so they line up with the letters."""
+    x0, x1 = _g(p, (GLYPH_J_STEM[1], 0))[0], _g(p, (GLYPH_F_STEM[0], 0))[0]
+    y0, y1 = _g(p, GLYPH_BACK_LOWER[-1][:2])[1], _g(p, GLYPH_BACK_UPPER[0][:2])[1]
+    return Pos((x0 + x1) / 2, (y0 + y1) / 2) * Rectangle(x1 - x0 + 2 * grow, y1 - y0 + 2 * grow)
+
+
+def strands(p: Params, grow: float = 0.0) -> dict[str, Sketch]:
+    """The helix in the monogram's frame, `grow` wider on every side: "front" (passes
+    over everything), "back_lower" and "back_upper" (the two parts of the back strand),
+    and "back_link" (the band up the gap between the stems that joins the two back parts:
+    where the rungs end in between)."""
+    gap = p.helix_dot_gap - grow
+
+    def dot_cut(name: str) -> Sketch:
+        x, y, r = GLYPH_DOTS[name]
+        return Pos(*_g(p, (x, y))) * Circle(r * p.monogram_h + gap)
+
+    return {"front": Sketch() + _strand(p, GLYPH_FRONT, grow) - dot_cut("front"),
+            "back_lower": Sketch() + _strand(p, GLYPH_BACK_LOWER, grow) - dot_cut("back"),
+            "back_upper": Sketch() + _strand(p, GLYPH_BACK_UPPER, grow),
+            "back_link": back_link(p, grow)}
+
+
+def dots(p: Params, grow: float = 0.0) -> dict[str, Sketch]:
+    """One dot at the end of the front strand and of the lower back part: the strand's
+    cross-section (its end is cut concentrically with the dot)."""
+    return {k: Pos(*_g(p, (x, y))) * Circle(r * p.monogram_h + grow)
+            for k, (x, y, r) in GLYPH_DOTS.items()}
+
+
+def _crossing(a, b, n: int = 400) -> tuple[float, float]:
+    """Shares of length along a and b where the two centre lines cross (closest approach
+    near the middle, refined by sampling)."""
+    pa = [a.position_at(i / n * a.length, PositionMode.LENGTH) for i in range(n + 1)]
+    pb = [b.position_at(i / n * b.length, PositionMode.LENGTH) for i in range(n + 1)]
+    _, i, j = min(((u - v).length, i, j) for i, u in enumerate(pa[n // 5: 4 * n // 5], n // 5)
+                  for j, v in enumerate(pb[n // 5: 4 * n // 5], n // 5))
+    return i / n, j / n
+
+
+def _sub_curve(curve, s0: float, s1: float, n: int = 24) -> Spline:
+    """Spline through exact points of `curve` from share s0 to s1 of its length."""
+    return Spline(*[curve.position_at((s0 + (s1 - s0) * i / n) * curve.length,
+                                      PositionMode.LENGTH) for i in range(n + 1)])
+
+
+def _closed(edges) -> list:
+    """The edges, with a straight line wherever one does not end where the next begins."""
+    out = []
+    for a, b in zip(edges, edges[1:] + edges[:1]):
+        out.append(a)
+        if ((a @ 1) - (b @ 0)).length > 1e-6:
+            out.append(Line(a @ 1, b @ 0))
+    return out
+
+
+def windows(p: Params, pad: float | None = None) -> dict[str, Face]:
+    """The two openings between the strands where the rungs go: each lobe between the
+    front strand's centre line and the back strand's (its two parts, joined by a straight
+    line), less the strands, the link band, the dots and `pad` around them (default
+    helix_gap)."""
+    pad = p.helix_gap if pad is None else pad
+    front = _centre(p, GLYPH_FRONT)
+    lower, upper = _centre(p, GLYPH_BACK_LOWER), _centre(p, GLYPH_BACK_UPPER)
+    back = Wire([lower, Line(lower @ 1, upper @ 0), upper])
+    sf, sb = _crossing(front, back)
+    # lower lobe: the front strand from its foot up to the crossing, the back strand from
+    # there down to the point nearest the front's foot, closed by a straight line
+    foot = front.position_at(0)
+    n = 200
+    s_low = min(range(n + 1), key=lambda i: (back.position_at(
+        i / n * sb * back.length, PositionMode.LENGTH) - foot).length) / n * sb
+    # (the two centre lines pass within microns at the crossing: a short line joins them)
+    lower_edges = _closed([_sub_curve(front, 0, sf), _sub_curve(back, sb, s_low)])
+    upper_edges = _closed([_sub_curve(front, sf, 1), _sub_curve(back, 1, sb)])
+    cut = [*strands(p, grow=pad).values(), *dots(p, grow=pad).values()]
+    return {name: max((Sketch() + _face_up(e) - cut).faces(), key=lambda f: f.area)
+            for name, e in (("lower", lower_edges), ("upper", upper_edges))}
+
+
+def hook_band(p: Params, grow: float = 0.0) -> Sketch:
+    """The crescent between the hook's two circles (the part of the J that passes in front
+    of the rungs in the lower window), `grow` wider on both sides."""
+    (co, ro), (ci, ri) = _circle(p, GLYPH_J_HOOK_OUTER), _circle(p, GLYPH_J_HOOK_INNER)
+    return Pos(*co) * Circle(ro + grow) - Pos(*ci) * Circle(ri - grow)
+
+
+def _monogram(p: Params) -> dict[str, Sketch]:
+    """The monogram in its own frame, in drawing order (see the section's comment)."""
+    j, f = Sketch() + letter_j(p), Sketch() + letter_f(p)                       # (1)
+    st = strands(p)                                                            # (2)
+    pad = strands(p, grow=p.helix_gap)
+    pads = [pad["front"], pad["back_lower"], pad["back_upper"],                # (3)
+            *dots(p, grow=p.helix_gap).values()]
+    holes = Sketch() + list(windows(p).values())                              # (4)
+    # the letters are hidden behind the rungs: they keep helix_gap from the windows too
+    # (the windows grown by helix_gap = the lobes less the bare strands)
+    behind = Sketch() + list(windows(p, pad=0).values())
+    # depth: in the windows the letters are behind the rungs, except the J's hook, which
+    # passes in front of them in the lower window
+    j_cut = j - pads - (behind - hook_band(p))
+    f_cut = f - pads - behind
+    n = int(p.monogram_h // p.helix_rung_pitch) + 1
+    bars = (Pos(0, p.helix_rung_shift)
+            * GridLocations(0, p.helix_rung_pitch, 1, n) * Rectangle(p.monogram_h, p.helix_rung_w))
+    # the rungs run across the whole window; the J's hook, where it shows in the lower
+    # window, cuts them with helix_gap on both sides of it (arcs around the hook's circles)
+    rung = holes - hook_band(p, grow=p.helix_gap) & (Sketch() + bars)
+    # a stub in a lobe tip (shorter than helix_rung_min at full width) is left out
+    rung = Sketch() + [r for r in rung.faces() if r.area >= p.helix_rung_min * p.helix_rung_w]
+    d = dots(p)
+    letters = Sketch() + [x for x in (j_cut + f_cut).faces() if x.area >= p.min_island]
+    return {"letters": letters,
+            "helix_front": Sketch() + [*st["front"].faces(), *d["front"].faces()],
+            "helix_back": Sketch() + [*st["back_lower"].faces(), *st["back_upper"].faces(),
+                                      *d["back"].faces(), *rung.faces()],
+            "rungs": rung, "windows": holes}
+
+
 @cache
-def _trace() -> dict:
-    """The monogram as traced from the reference image by trace_reference.py: regions
-    (J, hook, F, F arm, helix strands, rungs, dots) as polygons in units of the letter
-    height, origin at the centre of the letters, Y up."""
-    return json.loads(TRACE.read_text())
-
-
-def monogram_regions(p: Params, role: str) -> dict[str, Sketch]:
-    """Every traced region of one role ("letter", "front", "back", or "window": the two
-    openings between the strands), by name, on the medal.
-
-    The outlines are polygons on purpose: they follow the image's contour point by
-    point (0.04 mm apart at most from it), which arcs fitted by hand did not.
-    """
-    place = Pos(p.monogram_x, p.monogram_y)
-
-    def face(region: dict) -> Sketch:
-        # the regions differ in shape, so each is built on its own (one boolean each
-        # only where a region has holes)
-        outer, *holes = ([(x * p.monogram_h, y * p.monogram_h) for x, y in ring]
-                         for ring in (region["outer"], *region["holes"]))
-        sk = Sketch() + Polygon(*outer, align=None)
-        return place * (sk - [Polygon(*h, align=None) for h in holes] if holes else sk)
-
-    return {r["name"]: face(r) for r in _trace()["regions"] if r["role"] == role}
-
-
-def hook_disc(p: Params, which: str, grow: float = 0.0) -> Sketch:
-    """Disc of the "outer" or "inner" circle of the J's hook (fitted to the traced hook),
-    its radius changed by `grow`. The hook is the crescent between the two."""
-    x, y, r = _trace()["hook_arcs"][which]
-    return Pos(p.monogram_x + x * p.monogram_h, p.monogram_y + y * p.monogram_h) * Circle(
-        r * p.monogram_h + grow)
-
-
-def j_under(p: Params) -> Sketch:
-    """The J itself where it shows between the strands: its hook, continued along its
-    own two arcs through the lower window of the helix."""
-    window = monogram_regions(p, "window")["window_lower"]
-    return window & hook_disc(p, "outer") - hook_disc(p, "inner")
+def _monogram_cached(p: Params) -> dict[str, Sketch]:
+    return {k: _place(p, v) for k, v in _monogram(p).items()}
 
 
 def letters(p: Params) -> Sketch:
-    """J (bar and stem, hook, the piece seen through the helix) and F (stem with foot
-    and middle arm, top arm)."""
-    return Sketch() + [*monogram_regions(p, "letter").values(), *j_under(p).faces()]
+    """J and F as they show: cut by the padding around the strands and by the windows."""
+    return _monogram_cached(p)["letters"]
 
 
 def rungs(p: Params) -> Sketch:
-    """The rungs of the helix: one bar, an even row of them, cut to the two windows
-    between the strands (traced; they keep a groove's distance from the strands)."""
-    n = int(p.monogram_h // p.helix_rung_pitch) + 1
-    bars = (Pos(p.monogram_x, p.monogram_y + p.helix_rung_shift)
-            * GridLocations(0, p.helix_rung_pitch, 1, n) * Rectangle(p.monogram_h, p.helix_rung_w))
-    w = monogram_regions(p, "window")
-    # in the lower window the rungs keep helix_gap away from the J that shows there
-    free = Sketch() + [w["window_upper"],
-                       w["window_lower"] & hook_disc(p, "inner", grow=-p.helix_gap)]
-    cut = free & (Sketch() + bars)
-    # a stub in a lobe tip (shorter than helix_rung_min at full width) is left out
-    return Sketch() + [f for f in cut.faces() if f.area >= p.helix_rung_min * p.helix_rung_w]
+    """The rungs: one bar, an even row of them, cut to the windows between the strands."""
+    return _monogram_cached(p)["rungs"]
 
 
 def helix_groups(p: Params) -> dict[str, Sketch]:
     """The DNA helix by height. `helix_front`: the strand that passes over the other and
     the dot at its end; it stands helix_extra above the rest. `helix_back`: the two
-    pieces of the other strand, the rungs and the dot at its end, level with the
-    letters. As in the image, the back strand stops at the letters and leaves the strip
-    between the J's and the F's stem open."""
-    return {"helix_front": Sketch() + list(monogram_regions(p, "front").values()),
-            "helix_back": Sketch() + [*monogram_regions(p, "back").values(), *rungs(p).faces()]}
+    pieces of the back strand, the rungs and its dot, level with the letters."""
+    m = _monogram_cached(p)
+    return {"helix_front": m["helix_front"], "helix_back": m["helix_back"]}
 
 
 def helix(p: Params) -> Sketch:
-    """The whole DNA double helix."""
+    """The whole DNA double helix, as it shows."""
     g = helix_groups(p)
     return g["helix_front"] + g["helix_back"]
 

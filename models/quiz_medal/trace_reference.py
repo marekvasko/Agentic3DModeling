@@ -8,8 +8,10 @@ cleanly; each connected region (J, hook, F, F arm, the helix strands, rungs, dot
 outlined, simplified and written as a polygon in units of the letter height (top of the
 J to the foot of the F), origin at the centre of the letters, Y up.
 
-``model.py`` only reads the JSON (standard library); this script is a tool like
-``drawings.py`` and is run by hand when the reference or the settings below change.
+``model.py`` does not read the JSON: it draws the monogram from curves whose control
+points (``GLYPH_*``) were measured on this trace. The tests compare the curve-built
+monogram with the trace. This script is a tool like ``drawings.py``, run by hand when the
+reference or the settings below change.
 It also writes ``docs/trace.png``: the traced outlines over the image, to check them.
 """
 from __future__ import annotations
