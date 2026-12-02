@@ -17,9 +17,10 @@ Printed parts
     ``cover``    front: display window, radar window (thin wall), vents, snap lips.
                  Prints front face down.
 
-Case frame = print frame of ``base``: X = width, Y = up the wall (USB at +Y, sensor bay
-at -Y... i.e. at Y = 0), Z = out of the wall (Z = 0 is the tape face). ``assembly()``
-turns it into the repo convention (Z up, front towards the viewer at -Y).
+Case frame = print frame of ``base``: X = width, centred on the cavity; Y = up the wall,
+from Y = 0 at the outer bottom face (sensor bay end) to the USB end at the top; Z = out
+of the wall (Z = 0 is the tape face). ``assembly()`` turns it into the repo convention
+(Z up, front towards the viewer at -Y).
 
 Every position is derived from ``Params`` and the component dataclasses: the module
 pins land on perfboard holes chosen by ``*_col`` / ``*_row``.
@@ -36,6 +37,7 @@ from build123d import (
     Circle,
     GridLocations,
     Location,
+    LocationList,
     Locations,
     Part,
     Plane,
@@ -169,8 +171,8 @@ class Params:
     usb_play: float = 0.4        # opening larger than the USB-C shell, per side
 
     # --- modelling (neither changes the solid)
-    cut_overshoot: float = 1.0   # cutters stick out of the faces they cut by this
-    fuse_overlap: float = 0.01   # added features sink into the body they join by this
+    cut_overshoot: float = 1.0   # mm, cutters stick out of the faces they cut by this
+    fuse_overlap: float = 0.01   # mm, added features sink into the body they join by this
                                  # (keep it well below the thinnest wall they sink into)
 
 
@@ -346,11 +348,13 @@ def _ridge(length: float, b: float) -> Part:
     return extrude(Plane.XZ * RegularPolygon(b, 4), length / 2, both=True)
 
 
-def vent_row(p: Params, L: Layout) -> GridLocations:
+def vent_row(p: Params, L: Layout) -> LocationList:
     """Vent slot centres across the sensor bay: a row along X, centred on the cavity
-    (to be placed with ``Pos(L.xc, y, z) * vent_row(p, L)``)."""
+    (to be placed with ``Pos(L.xc, y, z) * vent_row(p, L)``). Empty when the margins
+    leave no room for a slot."""
     span = (L.x_hi - L.x_lo) - 2 * p.vent_margin
-    return GridLocations(p.vent_pitch, 0, int(span // p.vent_pitch) + 1, 1)
+    n = int(span // p.vent_pitch) + 1
+    return GridLocations(p.vent_pitch, 0, n, 1) if n > 0 else Locations()
 
 
 def _vent_xs(p: Params, L: Layout) -> list[float]:
@@ -665,6 +669,19 @@ def cover(p: Params | None = None) -> Part:
     # front plate; its outline is chamfered before anything is cut into it
     plate = _outer(p, L, L.z_fi, L.depth)
     plate = chamfer(plate.edges().group_by(Axis.Z)[-1], p.front_chamfer)
+    # ---- cut into the bare plate. These cutters overshoot towards the inside, where the
+    # features below are added, so they come first: an overshoot can then never eat one.
+    # thin wall in front of the radar
+    r = L.radar
+    plate_cutters = [
+        _box(r.x0 - p.radar_margin, min(r.x1 + p.radar_margin, L.x_hi - p.slide),
+             r.y0 - p.radar_margin, min(r.y1 + p.radar_margin, L.ym1 - p.slide),
+             L.z_fi - ov, L.depth - p.radar_wall)]
+    # vents in front of the sensor bay
+    front_slot = Box(p.vent_w, p.bay_h - 2 * p.front_vent_inset, p.front_t + 2 * ov)
+    plate_cutters += Pos(0, (L.y_bay0 + L.y_bay1) / 2, (L.z_fi + L.depth) / 2) * Locations(
+        *((x, 0) for x in front_vent_xs(p, L))) * front_slot
+    plate -= plate_cutters
     # ---- added behind the plate
     # snap lips with beads. A comprehension, not a pattern: the two lips differ in length
     # when the radar zone cuts one short.
@@ -692,21 +709,12 @@ def cover(p: Params | None = None) -> Part:
     z_pins = L.bme_pin_zc + bm.header.pin_w / 2 + p.pin_slot_play
     added.append(_box(sx0 + p.slide, sx1 - p.slide, L.y_bay1 + 2 * p.slide,
                       L.ym0 + p.tongue_extra, z_pins, L.z_fi + lap))
-    # ---- cut through plate and added features
-    # display window, flared towards the front: the outline extruded with a negative taper
+    # ---- cut through plate and added features: the display window (it must go through
+    # the ring; its only overshoot points out of the front), flared towards the front -
+    # the outline extruded with a negative taper
     flare = Pos((wx0 + wx1) / 2, (wy0 + wy1) / 2, L.z_fi) * extrude(
         Rectangle(wx1 - wx0, wy1 - wy0), p.front_t + ov, taper=-p.window_flare)
-    cutters = [_box(wx0, wx1, wy0, wy1, L.z_mod, L.depth + ov), flare]
-    # thin wall in front of the radar
-    r = L.radar
-    cutters.append(_box(r.x0 - p.radar_margin, min(r.x1 + p.radar_margin, L.x_hi - p.slide),
-                        r.y0 - p.radar_margin, min(r.y1 + p.radar_margin, L.ym1 - p.slide),
-                        L.z_fi - ov, L.depth - p.radar_wall))
-    # vents in front of the sensor bay
-    front_slot = Box(p.vent_w, p.bay_h - 2 * p.front_vent_inset, p.front_t + 2 * ov)
-    cutters += Pos(0, (L.y_bay0 + L.y_bay1) / 2, (L.z_fi + L.depth) / 2) * Locations(
-        *((x, 0) for x in front_vent_xs(p, L))) * front_slot
-    return plate + added - cutters
+    return plate + added - [_box(wx0, wx1, wy0, wy1, L.z_mod, L.depth + ov), flare]
 
 
 # ----------------------------------------------------------- reference components
@@ -755,8 +763,7 @@ def _to_wall(part: Part) -> Part:
     frame (Z out of the wall, see the module docstring), in which the Z stack and the
     print orientation of ``base`` are natural, not the repo's Z-up assembly frame. So
     ``assembly()`` applies this one rigid turn to everything instead of returning the
-    parts untouched;
-    ``build()`` only lays ``carrier`` and ``cover`` on the bed."""
+    parts untouched; ``build()`` only lays ``carrier`` and ``cover`` on the bed."""
     return Rot(90, 0, 0) * part
 
 

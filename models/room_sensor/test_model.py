@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 import pytest
-from build123d import Pos
+from build123d import Plane, Pos
 
 from tools.checks import (
     assert_fits_bed,
@@ -17,6 +17,7 @@ from tools.checks import (
 )
 from tools.mesh import to_trimesh
 from tools.registry import load_model
+from tools.sketch import section_2d
 
 M = load_model("room_sensor")
 P = M.Params()
@@ -395,6 +396,28 @@ def test_r6_window_shows_the_whole_active_area(printed):
     assert _ivol(printed["cover"], just_outside) == pytest.approx(just_outside.volume, rel=1e-2)
 
 
+def test_r6_window_flare_starts_at_the_inside_face(printed):
+    """The opening is the straight window at the cover's inside face and widens by
+    front_t * tan(window_flare) per side to the front face - no extra widening."""
+    wx0, wx1, wy0, wy1 = M.window(P, L)
+    cx, cy = (wx0 + wx1) / 2, (wy0 + wy1) / 2
+    slope = math.tan(math.radians(P.window_flare))
+    dz = 0.001                                     # section just inside the plate's faces
+
+    def opening(z):
+        holes = [w.bounding_box() for f in section_2d(printed["cover"], Plane.XY.offset(z)).faces()
+                 for w in f.inner_wires()]
+        (bb,) = [b for b in holes if b.min.X < cx < b.max.X and b.min.Y < cy < b.max.Y]
+        return bb.size.X, bb.size.Y
+
+    inside = (wx1 - wx0 + 2 * dz * slope, wy1 - wy0 + 2 * dz * slope)
+    assert opening(L.z_fi + dz) == pytest.approx(inside, abs=0.005)
+    grow = 2 * (P.front_t - dz) * slope
+    assert opening(L.depth - dz) == pytest.approx((wx1 - wx0 + grow, wy1 - wy0 + grow), abs=0.005)
+    # the straight part below the plate (light-block ring) has the window's size
+    assert opening(L.z_fi - 0.2) == pytest.approx((wx1 - wx0, wy1 - wy0), abs=1e-6)
+
+
 def test_r6_light_ring_lands_on_the_glass(printed):
     d = L.display
     g = d.c.blocks()[0]
@@ -633,8 +656,28 @@ def test_overshoot_and_overlap_do_not_change_the_solids(parts):
     """AGENTS.md 3a rule 6: cutter overshoot / fuse overlap are modelling aids only."""
     from dataclasses import replace
 
-    for kw in ({"cut_overshoot": 0.3}, {"fuse_overlap": 0.03}):
+    for kw in ({"cut_overshoot": 0.3}, {"cut_overshoot": 3.0}, {"fuse_overlap": 0.03}):
         other = M.build(replace(P, **kw))
         for name, part in parts.items():
             assert other[name].volume == pytest.approx(part.volume, rel=1e-9), (kw, name)
             assert len(other[name].faces()) == len(part.faces()), (kw, name)
+
+
+def test_cutter_overshoot_cannot_eat_an_added_feature():
+    """With a radar zone so large that it reaches the light-block ring, the thin-wall
+    pocket's overshoot behind the plate must still leave the ring alone."""
+    from dataclasses import replace
+
+    wide = replace(P, radar_margin=9.0)
+    r, (_, _, _, wy1) = M.layout(wide).radar, M.window(wide, M.layout(wide))
+    assert r.y0 - wide.radar_margin < wy1 + wide.ring_t        # the zone reaches the ring
+    vols = [M.cover(replace(wide, cut_overshoot=ov)).volume for ov in (0.3, 1.0, 3.0)]
+    assert vols == pytest.approx([vols[0]] * 3, rel=1e-9)
+
+
+def test_vent_row_is_empty_when_the_margins_leave_no_room():
+    from dataclasses import replace
+
+    tight = replace(P, vent_margin=(L.x_hi - L.x_lo) / 2 + P.vent_pitch)
+    assert M._vent_xs(tight, M.layout(tight)) == []
+    assert M.front_vent_xs(tight, M.layout(tight)) == []
