@@ -24,10 +24,10 @@ from PIL import Image
 from tools.registry import load_model
 from tools.sketch import _face_path
 
+sys.path.insert(0, str(HERE.parent / "references"))
+import trace_outline as T
+
 M = load_model("kallax_acroterion_door")
-REF = HERE.parent / "references" / "acroterion_reconstruction_acropolis_museum.jpg"
-# measured on the reference copy (references/SOURCES.md), px
-REF_AXIS_X, REF_TOP_Y, REF_FOOT_Y = 350.0, 54.0, 1183.0
 
 
 def _patches(ax, sk, **kw):
@@ -62,13 +62,15 @@ def front_elevation(p=None):
                  f"({mo.size.X / mo.size.Y:.3f} : 1)", fontsize=9)
 
     ax = axs[2]
-    im = Image.open(REF)
-    s = mo.size.Y / (REF_FOOT_Y - REF_TOP_Y)          # mm per px
-    top = mo.max.Y
-    ax.imshow(im, extent=[-REF_AXIS_X * s, (im.width - REF_AXIS_X) * s,
-                          top - (im.height - REF_TOP_Y) * s, top + REF_TOP_Y * s])
+    im = Image.open(T.PHOTO)
+    axis_x = T.axis_x(T.mask()[0])
+    k = (p.motif_h or p.inner_h) / T.MOTIF_H
+    s = k * T.MOTIF_H / (T.FOOT_Y - T.APEX_Y)          # mm per px
+    foot = -p.inner_h / 2
+    ax.imshow(im, extent=[-axis_x * s, (im.width - axis_x) * s,
+                          foot - (im.height - T.FOOT_Y) * s, foot + T.FOOT_Y * s])
     _patches(ax, fe, facecolor="none", edgecolor="red", lw=0.8)
-    ax.set_title("outline over the reference (same scale, CC0 photo)", fontsize=9)
+    ax.set_title("traced outline over the photo (same scale, CC0)", fontsize=9)
 
     for ax in axs:
         ax.set_xlim(-lim, lim)

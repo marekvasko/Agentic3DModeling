@@ -2,20 +2,22 @@
 
 | File | What | Source / licence |
 |---|---|---|
-| `acroterion_reconstruction_acropolis_museum.jpg` | Plaster reconstruction (1990) of the floral central akroterion of the Parthenon, with the original Pentelic marble fragments set in (tinted). Acropolis Museum, Athens. Cropped to the akroterion and downscaled to 700 × 1220 px. | [Wikimedia Commons: Marble Acroterion of the Parthenon, Acropolis Museum, Athens, Greece.jpg](https://commons.wikimedia.org/wiki/File:Marble_Acroterion_of_the_Parthenon,_Acropolis_Museum,_Athens,_Greece.jpg), CC0 |
+| `acroterion_photo.jpg` | Plaster reconstruction (1990) of the floral central akroterion of the Parthenon, with the original marble fragments set in (tinted). Acropolis Museum, Athens. Cropped to the akroterion (crop x 1000–3010, y 180–3520 of the 3970 × 5225 px original), then halved to 1005 × 1670 px | [Wikimedia Commons: Marble Acroterion of the Parthenon, Acropolis Museum, Athens, Greece.jpg](https://commons.wikimedia.org/wiki/File:Marble_Acroterion_of_the_Parthenon,_Acropolis_Museum,_Athens,_Greece.jpg), CC0 |
+| `trace_outline.py` | Masks the plaster out of the photo and writes the outline as a DXF in mm. The script documents each step | generated here |
+| `acroterion_outline.dxf` | Traced silhouette, 300 mm tall: foot at y = −150, axis at x = 0. **This is the reference the model imports** | output of `trace_outline.py` |
 
-This is a **raster** reference (AGENTS.md §5a). It is never imported as geometry. Its
-intent is traced by hand into the code of `front_elevation` and compared visually
-(overlay in `docs/front_elevation.png`).
+**Deviation from AGENTS.md §5a**, at the user's request. A raster reference is normally
+traced by hand into code. Here the user asked for the shape to be taken exactly from
+the photo ("simply mask out the shape out of the image… no need to guess the outer 2D
+shape"). The photo is therefore vectorised by a reproducible script into a DXF, which
+then serves as an ordinary vector reference. Check it with
+`uv run python -m tools.sketch show models/kallax_acroterion_door/references/acroterion_outline.dxf`.
 
-**Measured on this image** (in px of this copy):
-- motif from the apex (y = 54) to the foot of the acanthus on the plinth (y = 1183);
-- axis at x = 350;
-- widest point: the side acanthus leaf tips, ±336 px.
-
-So the motif is **0.594 : 1** (width : height), and the model keeps that proportion.
+**Known weak spot:** the acanthus leaves at the bottom stand in front of a whitish city
+skyline. Their mask has small holes and ragged edges, to be reworked later. A small
+museum fixing bracket near the axis (y ≈ −3 mm) is also in the mask.
 
 ## Background
 - 437–432 BC, Pheidias' workshop. About 27 fragments of one or two central floral akroteria survive, in the Acropolis Museum and the British Museum. The estimated original height is 3.9–4.0 m (Danner 1988; Korres 1994).
-- Reconstruction lineage: Praschniker 1910, then Gropengiesser 1961, then E. Mark and W. B. Dinsmoor Jr., "The Parthenon central akroterion", *Hesperia* 1977, who revised the crown. The double-curved flame petals are confirmed by fragments joining Acr. 3442. The outer contour of the palmette is an estimate.
-- The corner akroteria were probably flying Nikai, not floral (O. Palagia).
+- Reconstruction lineage: Praschniker 1910, then Gropengiesser 1961, then E. Mark and W. B. Dinsmoor Jr., "The Parthenon central akroterion", *Hesperia* 1977. The outer contour of the palmette is a reconstruction.
+- The corner akroteria were probably flying Nikai (O. Palagia).
