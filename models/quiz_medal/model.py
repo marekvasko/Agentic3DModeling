@@ -23,7 +23,6 @@ from build123d import (
     Axis,
     CenterArc,
     Circle,
-    Compound,
     Face,
     GridLocations,
     Part,
@@ -38,7 +37,6 @@ from build123d import (
     Sketch,
     Text,
     TextAlign,
-    Vertex,
     chamfer,
     extrude,
     loft,
@@ -142,14 +140,6 @@ class Params:
     leaf_len: float = 8.8           # mm
     leaf_w: float = 3.0             # mm
     stem_w: float = 1.0             # mm
-    # leaf vein: a V-groove along the middle of every leaf, a slim diamond seen from
-    # above: nothing at the foot, widest and deepest at vein_peak, nothing again at the tip
-    vein_w: float = 0.9             # mm, at its widest
-    vein_depth: float = 0.5         # mm, at its deepest, below the leaf's top
-    vein_from: float = 0.0          # share of the leaf length where it starts (0 = foot)
-    vein_peak: float = 0.45         # ... where it is widest and deepest
-    vein_to: float = 1.0            # ... where it ends (1 = the very tip)
-
     def __post_init__(self) -> None:
         if self.edge_style not in EDGE_STYLES:
             raise ValueError(f"edge_style must be one of {EDGE_STYLES}, got {self.edge_style!r}")
@@ -163,8 +153,6 @@ class Params:
             raise ValueError("laurel_leaves must be at least 2")
         if not 0 < self.back_depth < self.field_thickness - 1.0:
             raise ValueError("back_depth must leave at least 1 mm of the field")
-        if not 0 < self.vein_depth < self.relief_height:
-            raise ValueError("vein_depth must be smaller than relief_height")
         if self.relief_height + self.helix_extra >= self.rim_height:
             raise ValueError("the relief (relief_height + helix_extra) must stay below the rim")
         if self.edge_chamfer >= self.rim_w or self.bed_chamfer >= self.field_thickness:
@@ -206,7 +194,7 @@ ART_LENGTHS = (
     "helix_rung_pitch", "helix_rung_shift", "helix_rung_min", "helix_gap",
     "quiz_cap_h", "quiz_y",
     "winner_cap_h", "winner_y", "year_cap_h", "star_y", "star_r", "star_gap", "bar_len",
-    "bar_w", "laurel_r", "laurel_cx", "laurel_cy", "leaf_len", "leaf_w", "stem_w", "vein_w")
+    "bar_w", "laurel_r", "laurel_cx", "laurel_cy", "leaf_len", "leaf_w", "stem_w")
 
 
 def art_params(p: Params) -> Params:
@@ -455,32 +443,6 @@ def laurels(p: Params) -> Sketch:
     return left + mirror(left, Plane.YZ)
 
 
-def vein(p: Params) -> Sketch:
-    """The vein of one leaf as seen from above, in the leaf's frame (foot at the
-    origin, tip on +X): a slim diamond."""
-    x0, xm, x1 = (t * p.leaf_len for t in (p.vein_from, p.vein_peak, p.vein_to))
-    half = p.vein_w / 2
-    return Sketch() + Polygon((x0, 0), (xm, -half), (x1, 0), (xm, half), align=None)
-
-
-def vein_cutter(p: Params) -> Part:
-    """The groove of one leaf as a cutter, leaf top at Z = 0: an upside-down pyramid
-    with its point vein_depth below the top. Every cross-section is a V, and width and
-    depth fade to nothing at both ends. Above the top it goes straight up by
-    cut_overshoot, staying inside the leaf's outline, so it cannot touch the rim."""
-    diamond = vein(p)
-    # a loft to a point, not an extrusion with taper: the four faces must meet in one
-    # point below the widest spot, which an even inward taper of a slim diamond does not do
-    point = Vertex(p.vein_peak * p.leaf_len, 0, -p.vein_depth)
-    return loft([diamond.face(), point]) + extrude(diamond, p.cut_overshoot)
-
-
-def veins(p: Params) -> Sketch:
-    """The vein of every leaf of both laurels: same locations as the leaves."""
-    left = Pos(p.laurel_cx, p.laurel_cy) * (Sketch() + laurel_leaf_locations(p) * vein(p))
-    return left + mirror(left, Plane.YZ)
-
-
 # ---------------------------------------------------------------------------------- back
 def heart(p: Params) -> Sketch:
     """Heart centred on the origin: two overlapping teardrops, each the hull of a lobe
@@ -540,13 +502,10 @@ def medal(p: Params) -> Part:
     raised = [extrude(relief, low), extrude(art["helix_front"], low + p.helix_extra)]
     # every motif is extruded from Z = 0 through the plate, so it fuses without a seam
     part = body + raised
-    # leaf veins: grooves cut into the top of the leaves
-    q = art_params(p)
-    left = Pos(q.laurel_cx, q.laurel_cy, low) * Compound(laurel_leaf_locations(q) * vein_cutter(q))
     # the back is the bed side: its engraving is cut mirrored, so it reads from behind
     engraving = Pos(0, 0, -p.cut_overshoot) * extrude(
         mirror(back_art(p), Plane.YZ), p.back_depth + p.cut_overshoot)
-    return part - [left, mirror(left, Plane.YZ), engraving]
+    return part - engraving
 
 
 def build(p: Params | None = None) -> dict[str, Part]:

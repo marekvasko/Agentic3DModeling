@@ -1,7 +1,7 @@
 # quiz_medal
 
 Coaster-sized (Ø 90 mm) medal for a quiz winner: JF monogram crossed by a DNA helix,
-laurels with veined leaves, "QUIZ WINNER", a star and the year, inside a flat rim.
+laurels, "QUIZ WINNER", a star and the year, inside a flat rim.
 
 ![preview](docs/preview.png)
 
@@ -29,7 +29,6 @@ laurels with veined leaves, "QUIZ WINNER", a star and the year, inside a flat ri
 | `diameter` | 90 | mm; the artwork scales with it (not below 85 with a 0.4 mm nozzle) |
 | `field_thickness` | 3.0 | mm, the inner part |
 | `rim_height`, `relief_height`, `helix_extra` | 1.6 / 1.0 / 0.4 | mm: rim and relief above the field, front helix strand above the relief |
-| `vein_w`, `vein_depth` | 0.9 / 0.5 | mm, widest and deepest point of the V-groove along each leaf |
 | `back_top`, `back_bottom` | "NCBR" / "CEITEC" | the two names in the heart on the back |
 | `heart_w`, `heart_h`, `back_depth` | 44 / 40 / 0.4 | mm, heart size and engraving depth |
 | `edge_style` | "helix" | double helix grooved around the outside wall; "plain" for none (`docs/edges.png`) |

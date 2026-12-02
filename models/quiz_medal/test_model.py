@@ -122,7 +122,7 @@ def test_r1_every_artwork_length_scales():
     block = names[names.index("art_field_r") + 1:]
     unscaled = {n for n in block if getattr(q, n) == getattr(P, n)}
     # texts, counts, angles (deg) and ratios are the same at every size
-    assert unscaled == {"vein_depth", "vein_from", "vein_peak", "vein_to", "helix_rung_shift", "quiz_text", "winner_text", "year", "star_points", "star_inner", "laurel_from",
+    assert unscaled == {"helix_rung_shift", "quiz_text", "winner_text", "year", "star_points", "star_inner", "laurel_from",
                         "laurel_to", "laurel_tip", "laurel_tail", "laurel_leaves",
                         "laurel_splay"}
 
@@ -337,55 +337,21 @@ def test_r7_laurels(groups):
     assert len(feet) == 11                                     # no two on the same spot
 
 
-def test_r7_leaf_veins(parts):
-    # a diamond V-groove along the middle of every leaf, from its foot to its very tip,
-    # fading out at both ends (user)
+def test_r7_leaves_are_flat(parts):
+    # user: no groove in the leaves (it would print badly): flat tops at relief height
     part = parts["medal"]
     low = P.field_thickness + P.relief_height
-    d, w, L = P.vein_depth, P.vein_w, P.leaf_len
-    grooves = M.veins(P)
-    assert len(grooves.faces()) == 2 * 11
-    assert (grooves - M.laurels(P)).area < 1e-6                # inside the leaves
-    plan = M.vein(P)
-    assert len(plan.vertices()) == 4                           # a diamond seen from above
-    assert bbox2d(plan) == pytest.approx((L, w), abs=1e-6)     # foot to tip
-    assert (P.vein_from, P.vein_to) == (0.0, 1.0)
-    assert plan.bounding_box().center().Y == pytest.approx(0, abs=1e-9)   # on the midline
-    assert d >= 0.4 and d < P.relief_height
-
-    def probe(loc, t, off, depth):
-        """Is there material `depth` below the leaf top, at share t of the leaf's length
-        and `off` beside its midline? Checked on the left laurel and its mirror image."""
-        at = Pos(P.laurel_cx, P.laurel_cy) * loc * Pos(t * L, off)
-        hits = {part.is_inside((sx * at.position.X, at.position.Y, low - depth)) for sx in (1, -1)}
-        assert len(hits) == 1                                  # both laurels agree
-        return hits.pop()
-
     for loc in M.laurel_leaf_locations(P):
-        # deepest at vein_peak: open just above the point, solid just below it
-        assert not probe(loc, P.vein_peak, 0, d - 0.05)
-        assert probe(loc, P.vein_peak, 0, d + 0.05)
-        # a V: a quarter width off the midline it is half as deep
-        assert not probe(loc, P.vein_peak, w / 4, d / 2 - 0.05)
-        assert probe(loc, P.vein_peak, w / 4, d / 2 + 0.05)
-        # fading towards the tip: at 3/4 of the way it is about half as deep (0.45 d)
-        t = P.vein_peak + 0.5 * (P.vein_to - P.vein_peak)
-        assert not probe(loc, t, 0, d / 2 - 0.05)
-        assert probe(loc, t, 0, d / 2 + 0.05)
-    # the leaf beside the groove is at full height: tip leaf, 0.8 mm off its midline
-    assert probe(M.laurel_leaf_locations(P)[-1], 0.5, 0.8, 0.05)
-    # the grooves stay in the leaves: the rim's inner edge is still one clean circle
-    # (a cutter that widened above the leaf once notched it), at every height
-    for z in (low + 0.05, P.thickness - 0.05):
-        rim = max(section_2d(part, Plane.XY.offset(z)).faces(), key=lambda f: f.area)
-        edge = min(rim.inner_wires(), key=lambda wr: abs(wr.length - 2 * math.pi * P.field_r))
-        assert len(edge.edges()) == 1 and edge.edges()[0].geom_type.name == "CIRCLE"
-        assert edge.edges()[0].radius == pytest.approx(P.field_r, abs=1e-6)
-    # no flat floor: the groove's faces are the only sloping faces above the field
-    sloping = [f for f in part.faces() if f.geom_type.name == "PLANE"
-               and 0.05 < f.normal_at().Z < 0.95 and f.center().Z > P.field_thickness
-               and f.center().Z < low]
-    assert len(sloping) >= 4 * 22 * 0.9                        # 4 per groove (some merge)
+        for t in (0.3, 0.5, 0.8):
+            at = Pos(P.laurel_cx, P.laurel_cy) * loc * Pos(t * P.leaf_len, 0)
+            for sx in (1, -1):
+                x, y = sx * at.position.X, at.position.Y
+                assert part.is_inside((x, y, low - 0.02)) and not part.is_inside((x, y, low + 0.02))
+    # nothing slopes between the field and the top of the relief
+    assert not [f for f in part.faces() if f.geom_type.name == "PLANE"
+                and 0.05 < f.normal_at().Z < 0.95
+                and P.field_thickness < f.center().Z < low
+                and math.hypot(f.center().X, f.center().Y) < P.field_r]
 
 
 def test_cut_overshoot_does_not_change_the_solid(parts):
