@@ -78,7 +78,8 @@ def draw_module(c, out: Path) -> Path:
     for h in c.holes():
         top.add_patch(Circle((h.cx, h.cy), h.d / 2, fc="white", ec="black", lw=0.6))
     for x, y in c.pins():
-        top.add_patch(Rectangle((x - 0.5, y - 0.5), 1, 1, fc=PIN, ec="black", lw=0.3))
+        top.add_patch(Rectangle((x - hd.pcb_hole_d / 2, y - hd.pcb_hole_d / 2), hd.pcb_hole_d,
+                                hd.pcb_hole_d, fc=PIN, ec="black", lw=0.3))
     pad = 0.28 * max(c.w, c.l) + 3
     _dim(top, -c.w / 2, c.w / 2, -c.l / 2 - pad * 0.45, f"w {c.w:g}")
     _dim(top, -c.l / 2, c.l / 2, -c.w / 2 - pad * 0.35, f"l {c.l:g}", vertical=True)

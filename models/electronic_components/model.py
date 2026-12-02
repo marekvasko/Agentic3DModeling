@@ -24,7 +24,6 @@ from build123d import (
     Box,
     Circle,
     GridLocations,
-    Location,
     Locations,
     Part,
     Pos,
@@ -95,12 +94,18 @@ class PinHeader:
 HEADER = PinHeader()
 
 
-def _xy(locations: list[Location]) -> list[XY]:
-    """The (x, y) of every location of a pattern - what ``pins()`` hands to the tests.
+def _grid_xy(x_pitch: float, y_pitch: float, nx: int, ny: int,
+             cx: float = 0.0, cy: float = 0.0) -> list[XY]:
+    """The (x, y) of an ``nx`` x ``ny`` ``GridLocations`` centred on (cx, cy).
 
-    Order of a ``GridLocations``: column by column from -X, each from -Y upwards.
+    This is what ``pins()`` / ``holes()`` hand to tests and enclosures. Order: column by
+    column from -X, each from -Y upwards (callers rely on it). A count below 1 gives no
+    points (``GridLocations`` itself refuses it), so a pin-less module still builds.
     """
-    return [(loc.position.X, loc.position.Y) for loc in locations]
+    if nx < 1 or ny < 1:
+        return []
+    return [(loc.position.X, loc.position.Y)
+            for loc in Pos(cx, cy) * GridLocations(x_pitch, y_pitch, nx, ny)]
 
 
 # ------------------------------------------------------------------------- modules
@@ -137,8 +142,7 @@ class XiaoEsp32C3:
     def pins(self) -> list[XY]:
         cy = self.l / 2 - self.first_pin_from_usb_edge \
             - (self.pins_per_side - 1) / 2 * self.header.pitch
-        return _xy(Pos(0, cy) * GridLocations(self.row_spacing, self.header.pitch,
-                                              2, self.pins_per_side))
+        return _grid_xy(self.row_spacing, self.header.pitch, 2, self.pins_per_side, 0, cy)
 
     def blocks(self) -> list[Block]:
         ant = -self.l / 2
@@ -190,8 +194,8 @@ class Ld2410s:
 
     def pins(self) -> list[XY]:
         cx = -self.w / 2 + self.first_pin_from_edge + (self.n_pins - 1) / 2 * self.header.pitch
-        return _xy(Pos(cx, self.l / 2 - self.pin_row_from_edge)
-                   * GridLocations(self.header.pitch, 0, self.n_pins, 1))
+        return _grid_xy(self.header.pitch, 0, self.n_pins, 1,
+                        cx, self.l / 2 - self.pin_row_from_edge)
 
     def blocks(self) -> list[Block]:
         return [
@@ -234,8 +238,8 @@ class Gmt130:
     header: PinHeader = HEADER
 
     def pins(self) -> list[XY]:
-        return _xy(Pos(0, self.l / 2 - self.pin_row_from_edge)
-                   * GridLocations(self.header.pitch, 0, self.n_pins, 1))
+        return _grid_xy(self.header.pitch, 0, self.n_pins, 1,
+                        0, self.l / 2 - self.pin_row_from_edge)
 
     def blocks(self) -> list[Block]:
         return [
@@ -250,7 +254,7 @@ class Gmt130:
 
     def holes(self) -> list[Hole]:
         return [Hole("mount", x, y, self.hole_d)
-                for x, y in _xy(GridLocations(self.hole_dx, self.hole_dy, 2, 2))]
+                for x, y in _grid_xy(self.hole_dx, self.hole_dy, 2, 2)]
 
     @property
     def top_h(self) -> float:
@@ -278,8 +282,8 @@ class GyBme280:
     header: PinHeader = HEADER
 
     def pins(self) -> list[XY]:
-        return _xy(Pos(0, self.l / 2 - self.pin_row_from_edge)
-                   * GridLocations(self.header.pitch, 0, self.n_pins, 1))
+        return _grid_xy(self.header.pitch, 0, self.n_pins, 1,
+                        0, self.l / 2 - self.pin_row_from_edge)
 
     def blocks(self) -> list[Block]:
         return [Block("bme280", self.sensor_cx, self.sensor_cy, self.sensor_w, self.sensor_w,
@@ -303,7 +307,7 @@ class Lipo104050:
     t: float = 10.0            # thickness, nominal
     pcm_l: float = 2.0         # protection PCB + tape beyond the cell body (Y)
     pcm_inset: float = 2.0     # protection PCB narrower than the cell, per side (X, estimate)
-    pcm_t: float = 5.0         # protection PCB height (Z), centred on the cell (estimate)
+    pcm_t_frac: float = 0.5    # protection PCB height as a fraction of t, centred (estimate)
     w_max: float = 40.5        # worst case incl. tolerance and tape
     l_max: float = 52.5        # worst case overall length incl. protection PCB
     t_max: float = 10.0        # worst case thickness when new
@@ -348,10 +352,14 @@ class Perfboard:
         return (-self.w / 2 + self.margin_x + col * self.pitch,
                 self.l / 2 - self.margin_y - row * self.pitch)
 
-    def grid_holes(self) -> list[Location]:
-        """Every hole of the solder grid (the grid is centred on the board)."""
-        return Pos(*self.hole_xy((self.cols - 1) / 2, (self.rows - 1) / 2)) * GridLocations(
-            self.pitch, self.pitch, self.cols, self.rows)
+    def grid_holes(self) -> GridLocations:
+        """Every hole of the solder grid.
+
+        No offset: ``margin_x`` / ``margin_y`` are derived from w, l and the hole counts,
+        so the grid is centred on the board for every board (``hole_xy`` of the middle
+        column / row is always (0, 0)).
+        """
+        return GridLocations(self.pitch, self.pitch, self.cols, self.rows)
 
     def mount_holes(self) -> GridLocations:
         """The four corner mounting holes."""
@@ -404,7 +412,7 @@ class JstPhSide2:
     plug_travel: float = 7.0   # free length in front of the mouth needed to insert it
 
     def pins(self) -> list[XY]:
-        return _xy(GridLocations(self.pitch, 0, self.n_pins, 1))
+        return _grid_xy(self.pitch, 0, self.n_pins, 1)
 
 
 @dataclass(frozen=True)
@@ -501,7 +509,7 @@ def battery(c: Lipo104050 | None = None) -> Part:
     c = c or Lipo104050()
     cell = extrude(Pos(0, -c.pcm_l / 2) * RectangleRounded(c.w, c.l, c.corner_r), c.t)
     pcm = Pos(0, c.l_total / 2 - c.pcm_l / 2, c.t / 2) * Box(
-        c.w - 2 * c.pcm_inset, c.pcm_l, c.pcm_t)
+        c.w - 2 * c.pcm_inset, c.pcm_l, c.t * c.pcm_t_frac)
     return cell + pcm
 
 
@@ -561,6 +569,8 @@ def assembly(p: Params | None = None) -> dict[str, Part]:
     p = p or Params()
     out: dict[str, Part] = {}
     x = y = row_h = 0.0
+    # a loop, not a pattern: every part is different and its place depends on the sizes
+    # of the ones before it (row packing); nothing is combined, so there is no boolean
     for name, part in catalogue(p).items():
         bb = part.bounding_box()
         if x + bb.size.X > p.layout_row_w:      # wrap to the next row

@@ -56,6 +56,17 @@ def test_r3_pins_on_a_2p54_grid_inside_the_pcb(c):
 def test_r3_pin_counts_and_positions():
     assert len(P.xiao.pins()) == 14 and len(P.radar.pins()) == 5
     assert len(P.display.pins()) == 7 and len(P.bme.pins()) == 4
+    # order (enclosures index pins()): rows run from -X; the XIAO lists its -X row first,
+    # each row from -Y upwards
+    for c in (P.radar, P.display, P.bme, P.battery_header):
+        row = [x for x, _ in c.pins()]
+        assert row == sorted(row) and len(set(row)) == len(row), c.name
+    xp = P.xiao.pins()
+    left, right = xp[:7], xp[7:]
+    assert all(x < 0 for x, _ in left) and all(x > 0 for x, _ in right)
+    for side in (left, right):
+        ys = [y for _, y in side]
+        assert ys == sorted(ys) and len(set(ys)) == 7
     xs = sorted({round(x, 3) for x, _ in P.xiao.pins()})
     assert xs[1] - xs[0] == pytest.approx(15.24)
     top = max(y for _, y in P.xiao.pins())
@@ -65,6 +76,17 @@ def test_r3_pin_counts_and_positions():
     assert P.radar.w / 2 - rx[-1] == pytest.approx(8.22)
     dx = sorted(x for x, _ in P.display.pins())
     assert dx[0] + P.display.w / 2 == pytest.approx(6.27)
+
+
+def test_r3_a_module_without_pins_still_builds():
+    for c in (dataclasses.replace(P.xiao, pins_per_side=0), dataclasses.replace(P.radar, n_pins=0),
+              dataclasses.replace(P.display, n_pins=0), dataclasses.replace(P.bme, n_pins=0)):
+        assert c.pins() == []
+        assert bbox(M.module(c)) == pytest.approx(bbox(M.module(c, header=False)))
+        assert len(M.outline(c).faces()[0].inner_wires()) == len(c.holes())
+    j = dataclasses.replace(P.battery_header, n_pins=0)
+    assert j.pins() == []
+    assert bbox(M.jst_header(j)) == pytest.approx((j.w, j.l, j.h))
 
 
 def test_r4_display_window_geometry():
@@ -121,6 +143,9 @@ def test_r7_bodies_are_valid_and_sized_from_params(cat):
         assert bbox(bare)[2] == pytest.approx(c.top_h)
     assert bbox(cat["lipo_104050"]) == pytest.approx(
         (P.battery.w, P.battery.l_total, P.battery.t), abs=0.01)
+    for t in (4.0, 12.0):    # the protection PCB scales with the cell, never pokes out
+        thin = M.battery(dataclasses.replace(P.battery, t=t))
+        assert thin.bounding_box().min.Z == pytest.approx(0) and bbox(thin)[2] == pytest.approx(t)
 
 
 def test_r7_antenna_and_bme_follow_the_users_ruler_photos(cat):
