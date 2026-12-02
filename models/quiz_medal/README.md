@@ -30,6 +30,8 @@ medal, just under the rim.
 | `diameter` | 90 | mm; the artwork scales with it (not below 85 with a 0.4 mm nozzle) |
 | `field_thickness` | 3.0 | mm, the inner part |
 | `rim_height`, `relief_height`, `helix_extra` | 1.6 / 1.0 / 0.4 | mm: rim and relief above the field, front helix strand above the relief |
+| `helix_gap`, `helix_dot_gap` | 0.5 / 0.6 | mm: field around the helix strands, dots and rungs; dot to the concave end of its strand |
+| `helix_rung_w`, `helix_rung_pitch` | 1.0 / 2.0 | mm: the rungs |
 | `back_top`, `back_bottom` | "NCBR" / "CEITEC" | the two names in the heart on the back |
 | `heart_w`, `heart_h`, `back_depth` | 44 / 40 / 0.4 | mm, heart size and engraving depth |
 | `edge_style` | "helix" | double helix grooved around the outside wall; "plain" for none (`docs/edges.png`) |
@@ -51,7 +53,9 @@ field. The 3D part is extruded from the same sketch functions.
 - `fonts/texgyreheros-bold.otf` — TeX Gyre Heros Bold, GUST Font License
   (`fonts/GUST-FONT-LICENSE.txt`); committed so that every machine builds the same letters.
 - `trace_reference.py` → `monogram_trace.json` (+ `docs/trace.png`): the JF + DNA monogram
-  outlined from the reference image; `model.py` reads the JSON.
+  outlined from the reference image. `model.py` draws the monogram from lines, arcs and
+  splines whose control points (`GLYPH_*`) were measured on it; the JSON is only the
+  tests' reference.
 - `drawings.py` — `uv run python -m models.quiz_medal.drawings` → `docs/*.png`.
 
 Requirements, assumptions and open questions: [REQUIREMENTS.md](REQUIREMENTS.md).
