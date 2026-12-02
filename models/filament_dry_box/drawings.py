@@ -80,7 +80,7 @@ def draw_sections(p, out: Path) -> Path:
     pl, ref = M.placed(p), M.reference(p)
     i = 1                                            # latch on the round top, at 65 deg
     site = M.latch_sites(p)[i]
-    plane = _radial_plane(*site)
+    plane = _radial_plane(site.position.X, site.position.Y, site.orientation.Z)
     fig, axes = plt.subplots(1, 3, figsize=(17, 8.5), dpi=150,
                              gridspec_kw={"width_ratios": [1.0, 1.25, 1.0]})
 
@@ -181,7 +181,7 @@ def draw_cartridge(p, out: Path) -> Path:
     pl, ref = M.placed(p), M.reference(p)
     zc = p.back_t
     z_top = zc + p.cart_len
-    plane = _radial_plane(0, 0, 90)                     # through the spool axis and one lug
+    plane = _radial_plane(0, 0, M.lug_angles(p)[0])     # through the spool axis and one lug
     shapes = {"tub": pl["tub"], "cover": pl["cover"], "ref_spool": ref["ref_spool"],
               "cartridge": pl["cartridge"], "cartridge_lid": pl["cartridge_lid"]}
     r, ri = p.cart_od / 2, p.cart_od / 2 - p.cart_wall
@@ -191,7 +191,7 @@ def draw_cartridge(p, out: Path) -> Path:
     ax = axes[0]
     _cut(ax, shapes, plane)
     _frame(ax, (-58, 62), (-5, p.z_cover + p.cover_t + 9),
-           "D  cartridge in the spool hub (cut along the spool axis)", "mm from the spool axis  (down  <-  ->  up)")
+           "D  cartridge in the spool hub (cut along the spool axis)", "mm from the spool axis")
     zm = p.back_t + p.depth / 2
     _note(ax, "cartridge body:\nperforated cup, filled\nthrough the open end", (-r + 0.5, zm - 8), (-18, zm - 12), ha="left")
     _note(ax, "lid (spin lock, see E, F)", (5, z_top - 0.6), (-57, p.z_cover + 6))
@@ -241,7 +241,10 @@ def draw_cartridge(p, out: Path) -> Path:
 
     # ---------------------------------------------------------------- F unrolled slot
     ax = axes[3]
-    lay = M.lid_slot_layout(p)
+    g = M.groove_layout(p)
+    # drawn as seen from inside the ring, so the lug moves left to right into the lock
+    lay = {"entry_lo": -g["entry_hi"], "entry_hi": -g["entry_lo"], "det_lo": -g["det_hi"],
+           "det_hi": -g["det_lo"], "leg_hi": -g["leg_lo"], "z_floor": g["z_floor"], "z_roof": g["z_roof"]}
     k = math.radians(1.0) * p.lid_r                     # mm of ring circumference per degree
     half = p._deg(p.lug_w) / 2
     x0, x1 = (lay["entry_lo"] - 8) * k, (lay["leg_hi"] + 8) * k
@@ -355,7 +358,8 @@ def draw_catch(p, out: Path) -> Path:
 
     pl = M.placed(p)
     i = 2                                           # a latch with nothing else nearby
-    x, y, ang = M.latch_sites(p)[i]
+    site = M.latch_sites(p)[i]
+    x, y, ang = site.position.X, site.position.Y, site.orientation.Z
     zc = p.z_hook
     # bring the latch to the origin with the wall normal along -Y (towards the viewer)
     def local(shape):

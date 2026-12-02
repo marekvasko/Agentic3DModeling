@@ -21,9 +21,11 @@ Printed parts
                    face, centred in the spool's hub (the spool turns round it).
     ``cartridge_lid``  spin-lock lid of the cartridge (pour the gel in, turn the lid on).
 
-Tub frame = print frame of ``tub``: X = width, Y = up in use (spool axis at the origin),
-Z = depth (Z = 0 is the outer back face, on the bed). ``assembly()`` turns it into the
-repo convention (Z up, opening towards the viewer at -Y).
+Box frame: X = width, Y = up in use, Z = the spool axis (Z = 0 is the outer back face,
+which is also the tub's bed face). Every part is modelled as assembled in this frame;
+``build()`` turns each one onto the bed and ``assembly()`` turns the whole box into the
+repo convention (Z up, opening towards the viewer at -Y). Repeated features (latches,
+rollers, lugs, vents) are placed with the layout functions below (AGENTS §3a).
 """
 from __future__ import annotations
 
@@ -31,10 +33,13 @@ import math
 from dataclasses import dataclass
 
 from build123d import (
+    Align,
     Axis,
     Box,
     Circle,
     Cylinder,
+    GridLocations,
+    Location,
     Locations,
     Part,
     Plane,
@@ -169,6 +174,8 @@ class Params:
     lid_tabs: int = 6            # tabs that hold each solid ring (staggered ring to ring)
     lid_tab_w: float = 2.0       # tab width
     silica_density: float = 0.7  # g/cm3 bulk, for the capacity estimate
+
+    cut_overshoot: float = 1.0   # cutters stick out of the faces they cut by this
 
     petg_density: float = 1.27   # g/cm3, for the mass estimate
     petg_modulus: float = 2000.0  # MPa, for the clip force estimate
@@ -349,27 +356,97 @@ def cord_length(p: Params) -> float:
     return profile(p, p.wall / 2).faces()[0].outer_wire().length
 
 
-def latch_sites(p: Params) -> list[tuple[float, float, float]]:
-    """(x, y, outward normal angle in deg) on the tub's outer wall."""
-    ro = p.r_in + p.wall
-    sites = [(ro * math.cos(math.radians(a)), ro * math.sin(math.radians(a)), a)
-             for a in p.latch_top_angles]
+# ------------------------------------------------------------------ layout
+# Where the repeated features are, in the box frame. Each function returns locations;
+# the 3D parts, the assembly, the 2D sketch and the tests all place things with them.
+def latch_sites(p: Params) -> list[Location]:
+    """Latches on the tub's outer wall. Local X points out of the wall, local Z = box Z."""
+    on_top = Pos(p.r_in + p.wall, 0, 0)
+    sites = [Rot(0, 0, a) * on_top for a in p.latch_top_angles]      # irregular angles
     if p.latch_corners:
-        c, rc = p.r_in - p.corner_r, p.corner_r + p.wall
-        for sx, a in ((1, -45.0), (-1, -135.0)):
-            sites.append((sx * c + rc * math.cos(math.radians(a)),
-                          -c + rc * math.sin(math.radians(a)), a))
+        c = p.r_in - p.corner_r                                      # corner arc centres
+        on_arc = Pos(p.corner_r + p.wall, 0, 0)
+        sites += [Pos(c, -c) * Rot(0, 0, -45) * on_arc, Pos(-c, -c) * Rot(0, 0, -135) * on_arc]
     return sites
 
 
+def roller_sites(p: Params) -> list[Location]:
+    """The two roller axes (left, right), on the XY plane."""
+    bx, by = p.bearing_xy
+    return Pos(0, by) * GridLocations(2 * bx, 0, 2, 1)
+
+
+def skid_sites(p: Params) -> list[Location]:
+    """The two skids, at the tub's outer bottom face."""
+    return Pos(0, -(p.r_in + p.wall)) * GridLocations(2 * (p.r_in - p.corner_r - p.foot_inset), 0, 2, 1)
+
+
+def lug_sites(p: Params) -> list[Location]:
+    """Bayonet lugs round the cartridge axis (rotations only). The set is symmetric about
+    the X axis, so the lid's grooves are the mount ring's, turned over."""
+    return list(PolarLocations(0, p.lugs))
+
+
+def lug_angles(p: Params) -> list[float]:
+    return [loc.orientation.Z for loc in lug_sites(p)]
+
+
+def lid_vent_radii(p: Params) -> list[float]:
+    """Inner radii of the lid's concentric ring slots."""
+    r_max = p.lid_r - p.lid_ring_t - p.lid_vent_inset
+    pitch = p.cart_slot_w + p.lid_bar_w
+    n = int((r_max - p.lid_vent_r0 - p.cart_slot_w) / pitch + 1e-9) + 1
+    return [p.lid_vent_r0 + i * pitch for i in range(n)]
+
+
+def groove_layout(p: Params) -> dict[str, float]:
+    """One J-groove, for a lug locked at angle 0 that comes in at ``+lock_angle`` and is
+    turned clockwise (seen from the open side) to lock. Angles in deg; ``z_*`` are the
+    lid groove's depths below the body's rim (the mount ring's floor is the back face)."""
+    half = p._deg(p.lug_w) / 2
+    pl = p._deg(p.slot_play)
+    det_lo = half + pl                         # detent right in front of the locked lug
+    det_hi = det_lo + p._deg(p.detent_w)
+    return {"leg_lo": -half - pl, "det_lo": det_lo, "det_hi": det_hi,
+            "entry_lo": p.lock_angle - half - pl, "entry_hi": p.lock_angle + half + pl,
+            "z_floor": p.lug_top - p.slot_play, "z_roof": p.lug_top + p.lug_h + p.slot_play}
+
+
+# ------------------------------------------------------------------ helpers
 def _prism(pts: list[tuple[float, float]], width: float) -> Part:
     """Polygon in local (X, Z), extruded ``width`` along Y, centred."""
     return extrude(Plane.XZ * Polygon(*pts, align=None), amount=width / 2, both=True)
 
 
-def _on_wall(site: tuple[float, float, float], shape: Part) -> Part:
-    x, y, a = site
-    return Pos(x, y, 0) * Rot(0, 0, a) * shape
+def _on_wall(site: Location, shape: Part) -> Part:
+    return site * shape
+
+
+def _turned(pts: list[tuple[float, float]], arc: float = 360.0, start: float = 0.0) -> Part:
+    """Polygon in (radius, Z) swept ``arc`` deg round the Z axis, beginning at ``start``."""
+    return Rot(0, 0, start) * revolve(Plane.XZ * Polygon(*pts, align=None), Axis.Z, revolution_arc=arc)
+
+
+def _arc_block(r0: float, r1: float, z0: float, z1: float, a0: float, a1: float) -> Part:
+    """Ring segment r0..r1, z0..z1, from angle a0 to a1 (deg)."""
+    return _turned([(r0, z0), (r1, z0), (r1, z1), (r0, z1)], a1 - a0, a0)
+
+
+def _x_cyl(d: float, x0: float, x1: float, y: float, z: float) -> Part:
+    """Cylinder along X from x0 to x1 (the port's holes; also used by the tests)."""
+    return Pos(x0, y, z) * Rot(0, 90, 0) * Cylinder(d / 2, x1 - x0, align=(Align.CENTER, Align.CENTER, Align.MIN))
+
+
+def j_groove(p: Params, leg: list[tuple[float, float]], r0: float, r1: float,
+             z_floor: float, z_top: float) -> Part:
+    """Cutter for one J-groove (see ``groove_layout``), floor at ``z_floor``, open towards
+    +Z: entry groove + run under the roof ``leg`` (radius, Z) - the detent bump, which is
+    left standing on the floor."""
+    lay, o = groove_layout(p), p.cut_overshoot
+    entry = _arc_block(r0, r1, z_floor, z_top, lay["entry_lo"], lay["entry_hi"])
+    run = _turned(leg, lay["entry_hi"] - lay["leg_lo"], lay["leg_lo"])
+    bump = _arc_block(r0 - o, r1 + o, z_floor - o, z_floor + p.detent_h, lay["det_lo"], lay["det_hi"])
+    return entry + run - bump
 
 
 # ------------------------------------------------------------------ tub details
@@ -377,9 +454,8 @@ def axle(p: Params) -> Part:
     """Shoulder + axle for one roller; Z = 0 is the inside of the back face."""
     r, c = (p.bearing_id - p.pin_play) / 2, p.axle_chamfer
     h = p.z_axle_tip - p.back_t
-    pts = [(0, 0), (p.pin_shoulder_d / 2, 0), (p.pin_shoulder_d / 2, p.roller_back_gap),
-           (r, p.roller_back_gap), (r, h - c), (r - c, h), (0, h)]
-    return revolve(Plane.XZ * Polygon(*pts, align=None), Axis.Z)
+    return _turned([(0, 0), (p.pin_shoulder_d / 2, 0), (p.pin_shoulder_d / 2, p.roller_back_gap),
+                    (r, p.roller_back_gap), (r, h - c), (r - c, h), (0, h)])
 
 
 def catch_profile(p: Params) -> list[tuple[float, float]]:
@@ -400,12 +476,10 @@ def hook_z(p: Params, n: float) -> float:
 def catch(p: Params) -> Part:
     """Latch catch in the wall frame (X = out of the wall, Z = tub Z): a ledge on two
     gussets; between them the hook face is a bridge that rises towards the wall."""
-    pr, over = p.catch_proud, 0.1
-    body = _prism(catch_profile(p), p.catch_w)
-    z_lo = p.z_hook - 2 * pr
-    window = _prism([(0, hook_z(p, 0)), (pr + over, hook_z(p, pr + over)), (pr + over, z_lo),
-                     (0, z_lo)], p.catch_window)
-    return body - window
+    out = p.catch_proud + p.cut_overshoot
+    z_lo = p.z_hook - 2 * p.catch_proud
+    window = _prism([(0, hook_z(p, 0)), (out, hook_z(p, out)), (out, z_lo), (0, z_lo)], p.catch_window)
+    return _prism(catch_profile(p), p.catch_w) - window
 
 
 def port_boss(p: Params) -> Part:
@@ -415,68 +489,79 @@ def port_boss(p: Params) -> Part:
     boss = Pos(0, p.port_r, 0) * _prism(
         [(x0, zp + h), (x1, zp + h), (x1, zp - h), (x0, zp - h - (x1 - x0))], 2 * h)
     big = 4 * p.r_in
-    return boss & Pos(0, 0, big / 2) * Box(big, big, big)    # narrow boxes: gusset ends on the bed
+    above_bed = Box(big, big, big, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    return boss & above_bed                    # narrow boxes: the gusset ends on the bed
 
 
-def _x_cyl(d: float, x0: float, x1: float, y: float, z: float) -> Part:
-    return Pos((x0 + x1) / 2, y, z) * Rot(0, 90, 0) * Cylinder(d / 2, x1 - x0)
+def mount_ring(p: Params) -> Part:
+    """Ring on the inside of the back face (Z = 0) that the cartridge spin-locks into:
+    lower the cartridge with its foot lugs in the entry grooves, turn clockwise by
+    ``lock_angle``. The groove floor is the back face itself; the grooves are blind, the
+    ring stays a closed band outside them."""
+    r = p.cart_od / 2
+    ra = r + p.mount_fit / 2                   # ring bore
+    rt = r + p.lug_r                           # tip radius of the foot lugs
+    r0, r1 = ra - p.cut_overshoot, rt + p.slot_play
+    zr = p.lug_h + p.slot_play
+    roof = [(r0, 0), (r1, 0), (r1, zr), (rt, zr), (r0, zr + (rt - r0))]    # 45 deg, as the lug
+    band = extrude(Circle(ra + p.mount_ring_t) - Circle(ra), p.mount_h)
+    return band - lug_sites(p) * j_groove(p, roof, r0, r1, 0, p.mount_h + p.cut_overshoot)
 
 
-# ------------------------------------------------------------------ printed parts
+# ------------------------------------------------------------------ parts, as used
+# Box frame: X = width, Y = up in use, Z = the spool axis (Z = 0 is the outer back face).
+# Rule 8 deviation (AGENTS §3a): the parts are modelled as assembled in this frame, not
+# in the repo's Z-up frame, because every part is an extrusion or a body of revolution
+# along the spool axis. ``assembly()`` applies the one fixed change of frame (BOX_UP);
+# ``build()`` only turns each part onto the bed.
 def tub(p: Params) -> Part:
-    cavity = Pos(0, 0, p.back_t) * extrude(profile(p), p.z_cover + 10)
+    o = p.cut_overshoot
+    inside = Pos(0, 0, p.back_t)
     shell = extrude(profile(p, p.wall), p.z_rim)
-    for site in latch_sites(p):
-        shell += _on_wall(site, catch(p))
-    shell += port_boss(p)
-    shell -= cavity
-    for sx in (1, -1):
-        shell += Pos(sx * (p.r_in - p.corner_r - p.foot_inset), -(p.r_in + p.wall + p.foot_h / 2 - p.wall / 4),
-                     p.foot_len / 2) * Box(p.foot_w, p.foot_h + p.wall / 2, p.foot_len)
-    # filament port
-    shell -= _x_cyl(p.insert_hole_d, p.port_hole_x0, p.port_x_end + 1, p.port_r, p.z_port)
-    shell -= _x_cyl(p.passage_d, p.port_x_start - 5, p.port_x_end, p.port_r, p.z_port)
-    shell += Pos(0, 0, p.back_t) * mount_ring(p)
-    # roller axles
-    bx, by = p.bearing_xy
-    for sx in (1, -1):
-        shell += Pos(sx * bx, by, p.back_t) * axle(p)
-    return shell
+    skid = Box(p.foot_w, p.foot_h + p.wall / 2, p.foot_len, align=(Align.CENTER, Align.MAX, Align.MIN))
+    outside = latch_sites(p) * catch(p) + Pos(0, p.wall / 2) * skid_sites(p) * skid + [port_boss(p)]
+    cuts = [
+        inside * extrude(profile(p), p.z_rim - p.back_t + o),                             # cavity
+        _x_cyl(p.insert_hole_d, p.port_hole_x0, p.port_x_end + o, p.port_r, p.z_port),    # insert
+        _x_cyl(p.passage_d, p.port_x_start - o, p.port_x_end, p.port_r, p.z_port),        # passage
+    ]
+    fittings = inside * roller_sites(p) * axle(p) + [inside * mount_ring(p)]
+    return shell + outside - cuts + fittings
 
 
 def cover_notch(p: Params) -> Part:
-    """V-groove (45 deg flanks) in the cover's outer face, cover print frame."""
+    """V-groove (45 deg flanks) for the clips' nubs, mouth on Z = 0, running into +Z."""
     d = p.notch_d
     return (extrude(profile(p, p.notch_off + d), d, taper=45)
             - extrude(profile(p, p.notch_off - d), d, taper=-45))
 
 
 def cover(p: Params) -> Part:
-    """Print frame: outer face on the bed, ribs up."""
-    plate = extrude(profile(p, p.cover_off), p.cover_t)
-    ribs = ring(p, p.cover_off, p.wall + p.groove_play) + ring(
-        p, -p.groove_play, -p.groove_play - p.rib_t)
-    out = plate + Pos(0, 0, p.cover_t) * extrude(ribs, p.groove_depth)
-    out -= cover_notch(p)
-    bx, by = p.bearing_xy
-    r_in = (p.bearing_id - p.pin_play + p.socket_play) / 2
-    socket = Cylinder(p.pin_shoulder_d / 2, p.socket_h) - Cylinder(r_in, p.socket_h)
-    for sx in (1, -1):
-        out += Pos(sx * bx, by, p.cover_t + p.socket_h / 2) * socket
-    return out
+    """As fitted: inner face at ``z_cover``, ribs and axle sockets towards the tub, the
+    clip notch in the outer face."""
+    inner = Pos(0, 0, p.z_cover)
+    plate = inner * extrude(profile(p, p.cover_off), p.cover_t)
+    ribs = ring(p, p.cover_off, p.wall + p.groove_play) + ring(p, -p.groove_play, -p.groove_play - p.rib_t)
+    hanging = (Align.CENTER, Align.CENTER, Align.MAX)
+    socket = (Cylinder(p.pin_shoulder_d / 2, p.socket_h, align=hanging)
+              - Cylinder((p.bearing_id - p.pin_play + p.socket_play) / 2, p.socket_h, align=hanging))
+    below = [inner * extrude(ribs, -p.groove_depth)] + inner * roller_sites(p) * socket
+    # the outline is symmetric in X, so turning the notch over about Y puts it in the outer face
+    notch = Pos(0, 0, p.z_cover + p.cover_t) * Rot(0, 180, 0) * cover_notch(p)
+    return plate + below - notch
 
 
 def roller(p: Params) -> Part:
-    """Print frame: back end on the bed. A bearing presses into each end up to a stop."""
+    """At the origin, back end on Z = 0 (also its print orientation). A bearing presses
+    into each end up to a stop."""
     ro, rs = p.roller_od / 2, (p.bearing_od + p.bearing_fit) / 2
     st, land, length = p.roller_stop, p.roller_stop_land, p.roller_len
     zb = p.bearing_w                              # back bearing: z 0 .. zb
     zf = length - p.front_recess - p.bearing_w    # front bearing: z zf .. zf + bearing_w
     assert zf - land - st >= zb + st + land, "spool too narrow for two bearings per roller"
-    pts = [(ro, 0), (ro, length), (rs, length), (rs, zf), (rs - st, zf), (rs - st, zf - land),
-           (rs, zf - land - st), (rs, zb + st + land), (rs - st, zb + st + land),
-           (rs - st, zb + st), (rs, zb), (rs, 0)]
-    return revolve(Plane.XZ * Polygon(*pts, align=None), Axis.Z)
+    return _turned([(ro, 0), (ro, length), (rs, length), (rs, zf), (rs - st, zf), (rs - st, zf - land),
+                    (rs, zf - land - st), (rs, zb + st + land), (rs - st, zb + st + land),
+                    (rs - st, zb + st), (rs, zb), (rs, 0)])
 
 
 def clip_profile(p: Params) -> list[tuple[float, float]]:
@@ -503,146 +588,86 @@ def clip_profile(p: Params) -> list[tuple[float, float]]:
 
 
 def clip(p: Params) -> Part:
+    """In the wall frame of a latch site, as fitted."""
     pts = clip_profile(p)
     sk = Sketch() + Polygon(*pts, align=None)
-    for (x, y), r in ((pts[3], p.clip_inner_r), (pts[11], p.clip_corner_r), (pts[15], p.clip_low_r)):
-        v = [v for v in sk.vertices() if abs(v.X - x) < 1e-6 and abs(v.Y - y) < 1e-6]
-        sk = fillet(v, r)
+    # three corners, three different radii: each is one fillet on the vertex picked by position
+    for corner, r in ((pts[3], p.clip_inner_r), (pts[11], p.clip_corner_r), (pts[15], p.clip_low_r)):
+        sk = fillet(sk.vertices().sort_by_distance(corner)[0], r)
     return extrude(Plane.XZ * sk, amount=p.clip_w / 2, both=True)
 
 
-def _arc_block(r0: float, r1: float, z0: float, z1: float, a0: float, a1: float) -> Part:
-    """Ring segment r0..r1, z0..z1, from angle a0 to a1 (deg)."""
-    blk = revolve(Plane.XZ * Polygon((r0, z0), (r1, z0), (r1, z1), (r0, z1), align=None),
-                  Axis.Z, revolution_arc=a1 - a0)
-    return Rot(0, 0, a0) * blk
-
-
-def lug_angles(p: Params) -> list[float]:
-    """Lug centres (deg). The set is mirror-symmetric about Y, so it also describes the
-    locked lugs in the frame of the lid, which goes on upside down."""
-    return [90.0 + 360.0 * k / p.lugs for k in range(p.lugs)]
-
-
 def cartridge(p: Params) -> Part:
-    """Print frame: floor on the bed, open end up. Three bayonet lugs inside the rim."""
+    """At the origin, floor on Z = 0, open end up (also its print orientation). Bayonet
+    lugs inside the rim (for the lid) and outside the foot (for the mount ring)."""
     r, t, h = p.cart_od / 2, p.cart_wall, p.cart_body_len
-    body = Pos(0, 0, h / 2) * Cylinder(r, h)
-    body -= Pos(0, 0, t + h / 2) * Cylinder(r - t, h)
+    ri = r - t
+    cup = extrude(Circle(r), h) - Pos(0, 0, t) * extrude(Circle(ri), h - t + p.cut_overshoot)
+    # vent slots: one slot -> a star of them round the axis -> the star on both tiers.
+    # Half a pitch off, so the lugs sit on solid bars.
     m = p.cart_slot_margin
     tier_h = (h - p.lid_plug_h - 3 * m) / 2
-    # vent slots: one slot -> a star of them round the axis -> the star on both tiers,
-    # cut in one go. Half a pitch off, so the lugs sit on solid bars.
-    slot = Box(3 * t, p.cart_slot_w, tier_h)
+    slot = Box(t + 2 * p.cut_overshoot, p.cart_slot_w, tier_h)
     star = Part() + PolarLocations(r - t / 2, p.cart_slots, start_angle=180.0 / p.cart_slots) * slot
-    body -= Locations((0, 0, m + tier_h / 2), (0, 0, 2 * m + 1.5 * tier_h)) * star
-    # lugs: flat on top, 45 deg cone below (prints without support); the cone is also the
-    # face the lid's slot roof bears on
-    ri, z1 = r - t, h - p.lug_top
+    slots = Locations((0, 0, m + tier_h / 2), (0, 0, 2 * m + 1.5 * tier_h)) * star
+    # lugs, each centred on angle 0: flat face towards the nearer end, 45 deg cone on the
+    # other side (prints without support; the cone is also the face the groove roof bears on)
+    arc = p._deg(p.lug_w)
+    z1 = h - p.lug_top
     z0 = z1 - p.lug_h
-    half = p._deg(p.lug_w) / 2
-    for a in lug_angles(p):
-        lug = revolve(Plane.XZ * Polygon((ri + t / 2, z0 - p.lug_r - t / 2), (ri - p.lug_r, z0),
-                                         (ri - p.lug_r, z1), (ri + t / 2, z1), align=None),
-                      Axis.Z, revolution_arc=2 * half)
-        body += Rot(0, 0, a - half) * lug
-        # foot lugs for the mount ring: outside, flat on the bed, cone on top
-        foot = revolve(Plane.XZ * Polygon((r - t / 2, 0), (r + p.lug_r, 0), (r + p.lug_r, p.lug_h),
-                                          (r - t / 2, p.lug_h + p.lug_r + t / 2), align=None),
-                       Axis.Z, revolution_arc=2 * half)
-        body += Rot(0, 0, a - half) * foot
-    return body
-
-
-def mount_ring(p: Params) -> Part:
-    """Ring on the inside of the back face (Z = 0) that the cartridge spin-locks into:
-    lower the cartridge with its foot lugs in the entry slots, turn clockwise by
-    ``lock_angle``. The slot floor is the back face itself."""
-    s = lid_slot_layout(p)
-    r = p.cart_od / 2
-    ra = r + p.mount_fit / 2                   # ring bore
-    rb = ra + p.mount_ring_t
-    rt = r + p.lug_r                           # tip radius of the foot lugs
-    ring_ = Pos(0, 0, p.mount_h / 2) * (Cylinder(rb, p.mount_h) - Cylinder(ra, p.mount_h))
-    r0, r1, top = ra - 0.5, rt + p.slot_play, p.mount_h + 0.5   # blind groove on the inside
-    zr = p.lug_h + p.slot_play
-    leg = Plane.XZ * Polygon((r0, 0), (r1, 0), (r1, zr), (rt, zr), (r0, zr + (rt - r0)), align=None)
-    for a in lug_angles(p):
-        cut = _arc_block(r0, r1, 0, top, s["entry_lo"], s["entry_hi"])
-        cut += Rot(0, 0, s["entry_lo"]) * revolve(leg, Axis.Z, revolution_arc=s["leg_hi"] - s["entry_lo"])
-        cut -= _arc_block(r0 - 1, r1 + 1, -1, p.detent_h, s["det_lo"], s["det_hi"])     # detent stays
-        ring_ -= Rot(0, 0, a) * cut
-    return ring_.mirror(Plane.YZ)              # mirrored: locks clockwise seen from the front
-
-
-def cartridge_on(p: Params, unlocked: bool = False, lift: float = 0.0) -> Part:
-    """The cartridge body on its mount, tub frame."""
-    return Pos(0, 0, p.back_t + lift) * Rot(0, 0, p.lock_angle if unlocked else 0.0) * cartridge(p)
-
-
-def lid_vent_radii(p: Params) -> list[float]:
-    """Inner radii of the lid's concentric ring slots."""
-    r_max = p.lid_r - p.lid_ring_t - p.lid_vent_inset
-    pitch = p.cart_slot_w + p.lid_bar_w
-    n = int((r_max - p.lid_vent_r0 - p.cart_slot_w) / pitch + 1e-9) + 1
-    return [p.lid_vent_r0 + i * pitch for i in range(n)]
-
-
-def lid_slot_layout(p: Params) -> dict[str, float]:
-    """J-slot for a lug locked at angle 0, before mirroring (``cartridge_lid`` and
-    ``mount_ring`` mirror the finished part so that both lock clockwise): angles in deg,
-    heights above the lid disc."""
-    half = p._deg(p.lug_w) / 2
-    pl = p._deg(p.slot_play)
-    leg_hi = half + pl                         # closed end of the leg, behind the locked lug
-    det_hi = -half - pl                        # detent right in front of the locked lug
-    det_lo = det_hi - p._deg(p.detent_w)
-    entry_c = -p.lock_angle
-    return {"leg_hi": leg_hi, "det_hi": det_hi, "det_lo": det_lo,
-            "entry_lo": entry_c - half - pl, "entry_hi": entry_c + half + pl,
-            "z_floor": p.lug_top - p.slot_play, "z_roof": p.lug_top + p.lug_h + p.slot_play}
+    rim_lug = _turned([(ri + t / 2, z0 - p.lug_r - t / 2), (ri - p.lug_r, z0), (ri - p.lug_r, z1),
+                       (ri + t / 2, z1)], arc, -arc / 2)
+    foot_lug = _turned([(r - t / 2, 0), (r + p.lug_r, 0), (r + p.lug_r, p.lug_h),
+                        (r - t / 2, p.lug_h + p.lug_r + t / 2)], arc, -arc / 2)
+    return cup - slots + (lug_sites(p) * rim_lug + lug_sites(p) * foot_lug)
 
 
 def cartridge_lid(p: Params) -> Part:
-    """Print frame: disc on the bed, plug ring up. Drop the lid in with the lugs in the
-    entry grooves, turn it by ``lock_angle``: the lugs click over the detents and sit under
-    the roof of the J-grooves. The grooves are blind: behind them the plug ring is a
-    closed band over its full height, so no thin tabs carry the load."""
-    r, t, rp = p.cart_od / 2, p.cart_wall, p.lid_r
-    lid = Pos(0, 0, t / 2) * Cylinder(r, t)
-    lid += Pos(0, 0, t + p.lid_plug_h / 2) * (Cylinder(rp, p.lid_plug_h) - Cylinder(rp - p.lid_ring_t, p.lid_plug_h))
+    """As fitted, with the body's rim plane on Z = 0: disc above, plug ring below. Drop
+    the lid in with the lugs in the entry grooves and turn it clockwise by ``lock_angle``:
+    the lugs click over the detents and sit under the roof of the J-grooves. The grooves
+    are blind: behind them the plug ring is a closed band over its full height."""
+    r, t, rp, o = p.cart_od / 2, p.cart_wall, p.lid_r, p.cut_overshoot
+    disc = extrude(Circle(r), t)
+    plug = extrude(Circle(rp) - Circle(rp - p.lid_ring_t), -p.lid_plug_h)
+    # vents: concentric ring slots. The rings differ in radius, i.e. in shape, so this is
+    # a loop over shapes; within a ring, one arc between two tabs x a polar pattern.
     step = 360.0 / p.lid_tabs
+    vents: list[Part] = []
     for i, ra in enumerate(lid_vent_radii(p)):
         tab = math.degrees(p.lid_tab_w / (ra + p.cart_slot_w / 2))      # tab width in deg
-        start = step / 2 if i % 2 else 0.0                              # stagger the tabs
-        for k in range(p.lid_tabs):
-            lid -= _arc_block(ra, ra + p.cart_slot_w, -t, 2 * t,
-                              start + k * step + tab / 2, start + (k + 1) * step - tab / 2)
-    s = lid_slot_layout(p)
+        arc = _arc_block(ra, ra + p.cart_slot_w, -o, t + o, tab / 2, step - tab / 2)
+        vents += PolarLocations(0, p.lid_tabs, start_angle=(i % 2) * step / 2) * arc   # staggered
+    # J-grooves: the mount ring's cutter (floor towards the disc, 45 deg roof matching the
+    # lugs), turned over about X so that it opens downwards. lug_sites is symmetric about
+    # X, so turning the cutter over before patterning it gives the same set of grooves.
+    lay = groove_layout(p)
     rl = r - t - p.lug_r                       # tip radius of the lugs
-    r0, r1 = rl - p.slot_play, rp + 0.5        # blind groove: the ring stays whole behind it
-    zf, zr, top = t + s["z_floor"], t + s["z_roof"], t + p.lid_plug_h + 0.5
-    # leg cross-section: 45 deg cone matching the lug (prints without support, no bridge)
-    leg = Plane.XZ * Polygon((r0, zf), (r1, zf), (r1, zr + (r1 - rl)), (rl, zr), (r0, zr), align=None)
-    for a in lug_angles(p):
-        cut = _arc_block(r0, r1, zf, top, s["entry_lo"], s["entry_hi"])
-        cut += Rot(0, 0, s["entry_lo"]) * revolve(leg, Axis.Z, revolution_arc=s["leg_hi"] - s["entry_lo"])
-        cut -= _arc_block(r0 - 1, r1 + 1, zf - 1, zf + p.detent_h, s["det_lo"], s["det_hi"])   # detent stays
-        lid -= Rot(0, 0, a) * cut
-    return lid.mirror(Plane.YZ)                # mirrored: locks clockwise seen from outside
-
-
-def lid_on(p: Params, unlocked: bool = False, lift: float = 0.0) -> Part:
-    """The lid on the cartridge, in the cartridge's frame. ``unlocked``: turned back to the
-    drop-in position. ``lift``: pulled off axially by this much."""
-    turn = -p.lock_angle if unlocked else 0.0
-    return Pos(0, 0, p.cart_len + lift) * Rot(0, 180, 0) * Rot(0, 0, turn) * cartridge_lid(p)
+    r0, r1 = rl - p.slot_play, rp + o
+    zf, zr = lay["z_floor"], lay["z_roof"]
+    roof = [(r0, zf), (r1, zf), (r1, zr + (r1 - rl)), (rl, zr), (r0, zr)]
+    groove = Rot(180, 0, 0) * j_groove(p, roof, r0, r1, zf, p.lid_plug_h + o)
+    return disc + plug - (vents + lug_sites(p) * groove)
 
 
 def silica_capacity_g(p: Params) -> float:
     r = p.cart_od / 2 - p.cart_wall
     h = p.cart_body_len - p.cart_wall - p.lid_plug_h      # filled up to the lid's plug
     return math.pi * r * r * h / 1000 * p.silica_density
+
+
+# ------------------------------------------------------------------ placement
+def cartridge_on(p: Params, unlocked: bool = False, lift: float = 0.0, turn: float | None = None) -> Part:
+    """The cartridge body on its mount ring. ``turn``: deg anticlockwise from locked
+    (``unlocked`` = turned back to the drop-in position); ``lift``: pulled off axially."""
+    turn = (p.lock_angle if unlocked else 0.0) if turn is None else turn
+    return Pos(0, 0, p.back_t + lift) * Rot(0, 0, turn) * cartridge(p)
+
+
+def lid_on(p: Params, unlocked: bool = False, lift: float = 0.0, turn: float | None = None) -> Part:
+    """The lid on the cartridge, in the cartridge's frame (same arguments as above)."""
+    turn = (p.lock_angle if unlocked else 0.0) if turn is None else turn
+    return Pos(0, 0, p.cart_body_len + lift) * Rot(0, 0, turn) * cartridge_lid(p)
 
 
 def quantities(p: Params) -> dict[str, int]:
@@ -652,56 +677,52 @@ def quantities(p: Params) -> dict[str, int]:
 
 
 def build(p: Params | None = None) -> dict[str, Part]:
+    """Every part turned onto the bed: tub, roller and cartridge already stand on Z = 0;
+    cover and lid are turned over (outer face down), the clip is laid on its side."""
     p = p or Params()
     flat = Rot(90, 0, 0) * clip(p)            # profile on the bed
     bb = flat.bounding_box()
     return {
         "tub": tub(p),
-        "cover": cover(p),
+        "cover": Pos(0, 0, p.z_cover + p.cover_t) * Rot(0, 180, 0) * cover(p),
         "roller": roller(p),
         "clip": Pos(-bb.min.X, -bb.min.Y, -bb.min.Z) * flat,
         "cartridge": cartridge(p),
-        "cartridge_lid": cartridge_lid(p),
+        "cartridge_lid": Pos(0, 0, p.cart_wall) * Rot(0, 180, 0) * cartridge_lid(p),
     }
 
 
 # ------------------------------------------------------------------ assembly
 def reference(p: Params) -> dict[str, Part]:
-    """Bought parts in the tub frame: the spool and the four bearings."""
+    """Bought parts in the box frame: the spool and the four bearings."""
     z0 = p.back_t + p.pad_ax
     disc = Cylinder(p.spool_d / 2, p.flange_t) - Cylinder(p.spool_bore / 2, p.flange_t)
     core = Cylinder(p.spool_core_d / 2, p.spool_w) - Cylinder(p.spool_bore / 2, p.spool_w)
-    spool = (Pos(0, 0, z0 + p.flange_t / 2) * disc + Pos(0, 0, z0 + p.spool_w - p.flange_t / 2) * disc
-             + Pos(0, 0, z0 + p.spool_w / 2) * core)
-    b = Cylinder(p.bearing_od / 2, p.bearing_w) - Cylinder(p.bearing_id / 2, p.bearing_w)
-    bx, by = p.bearing_xy
-    out = {"ref_spool": spool}
-    for sx, side in ((1, "r"), (-1, "l")):
-        for z, name in ((p.z_bearing_back, "back"), (p.z_bearing_front, "front")):
-            out[f"ref_bearing_{name}_{side}"] = Pos(sx * bx, by, z + p.bearing_w / 2) * b
+    flanges = Locations((0, 0, z0 + p.flange_t / 2), (0, 0, z0 + p.spool_w - p.flange_t / 2)) * disc
+    out = {"ref_spool": Pos(0, 0, z0 + p.spool_w / 2) * core + flanges}
+    bearing = Cylinder(p.bearing_od / 2, p.bearing_w) - Cylinder(p.bearing_id / 2, p.bearing_w)
+    for end, z in (("back", p.z_bearing_back), ("front", p.z_bearing_front)):
+        pair = Pos(0, 0, z + p.bearing_w / 2) * roller_sites(p) * bearing
+        out.update(zip((f"ref_bearing_{end}_l", f"ref_bearing_{end}_r"), pair))
     return out
 
 
 def placed(p: Params) -> dict[str, Part]:
-    """Printed parts as assembled, in the tub frame."""
-    out = {"tub": tub(p),
-           "cover": Pos(0, 0, p.z_cover + p.cover_t) * Rot(0, 180, 0) * cover(p)}
-    for i, site in enumerate(latch_sites(p)):
-        out[f"clip_{i}"] = _on_wall(site, clip(p))
-    bx, by = p.bearing_xy
-    for sx, side in ((1, "r"), (-1, "l")):
-        out[f"roller_{side}"] = Pos(sx * bx, by, p.z_roller0) * roller(p)
+    """Printed parts as assembled, in the box frame."""
+    out = {"tub": tub(p), "cover": cover(p)}
+    out.update((f"clip_{i}", c) for i, c in enumerate(latch_sites(p) * clip(p)))
+    out.update(zip(("roller_l", "roller_r"), Pos(0, 0, p.z_roller0) * roller_sites(p) * roller(p)))
     out["cartridge"] = cartridge_on(p)
     out["cartridge_lid"] = Pos(0, 0, p.back_t) * lid_on(p)
     return out
 
 
 def _to_world(p: Params, parts: dict[str, Part], pull: dict[str, float] | None = None) -> dict[str, Part]:
-    """Tub frame -> repo convention: Z up, flat bottom on Z = 0, opening at -Y."""
-    up = p.r_in + p.wall + p.foot_h
+    """Box frame -> repo convention: Z up, skids on Z = 0, opening at -Y."""
+    box_up = Pos(0, 0, p.r_in + p.wall + p.foot_h) * Rot(90, 0, 0)
     pull = pull or {}
-    return {k: Pos(0, -next((d for pre, d in pull.items() if k.startswith(pre)), 0.0), up)
-            * Rot(90, 0, 0) * v for k, v in parts.items()}
+    return {k: Pos(0, -next((d for pre, d in pull.items() if k.startswith(pre)), 0.0), 0) * box_up * v
+            for k, v in parts.items()}
 
 
 def assembly(p: Params | None = None) -> dict[str, Part]:
@@ -720,11 +741,11 @@ def exploded(p: Params | None = None) -> dict[str, Part]:
 def sketches(p: Params | None = None) -> dict[str, Sketch]:
     """Front elevation: wall, spool flange, rollers, hub cartridge (cover removed)."""
     p = p or Params()
-    bx, by = p.bearing_xy
-    s = ring(p, p.wall, 0)
-    s += Circle(p.spool_d / 2) - Circle(p.spool_d / 2 - p.flange_t)
-    s += Circle(p.spool_bore / 2 + p.flange_t) - Circle(p.spool_bore / 2)
-    for sx in (1, -1):
-        s += Pos(sx * bx, by) * (Circle(p.roller_od / 2) - Circle(p.bearing_id / 2))
-    s += Circle(p.cart_od / 2) - Circle(p.cart_od / 2 - p.cart_wall)
-    return {"front_elevation": s}
+    rings = [
+        ring(p, p.wall, 0),
+        Circle(p.spool_d / 2) - Circle(p.spool_d / 2 - p.flange_t),
+        Circle(p.spool_bore / 2 + p.flange_t) - Circle(p.spool_bore / 2),
+        Circle(p.cart_od / 2) - Circle(p.cart_od / 2 - p.cart_wall),
+    ]
+    rollers = roller_sites(p) * (Circle(p.roller_od / 2) - Circle(p.bearing_id / 2))
+    return {"front_elevation": Sketch() + (rings + rollers)}

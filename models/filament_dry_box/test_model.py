@@ -238,9 +238,8 @@ def test_r4_cartridge_spin_locks_onto_the_back_face(placed):
     assert _ivol(tub, M.cartridge_on(P, lift=0.6)) > P.lugs * 1.0
     assert _ivol(tub, M.cartridge_on(P, lift=P.slot_play - 0.05)) < EPS
     # the detent bump stands between "entry" and "locked"
-    lay = M.lid_slot_layout(P)
-    mid = -(lay["det_lo"] + lay["det_hi"]) / 2
-    half_way = Pos(0, 0, P.back_t) * M.Rot(0, 0, mid) * M.cartridge(P)
+    lay = M.groove_layout(P)
+    half_way = M.cartridge_on(P, turn=(lay["det_lo"] + lay["det_hi"]) / 2)
     assert _ivol(tub, half_way) > 0.3 * P.lugs * P.detent_h * P.detent_w * P.lug_r
     # mount ring: on the spool axis, lower than the hub's end play would need, bridged roofs
     rb = P.cart_od / 2 + P.mount_fit / 2 + P.mount_ring_t
@@ -334,10 +333,9 @@ def test_r4_lid_is_a_spin_lock(parts):
 
 def test_r4_lid_clicks_over_a_detent(parts):
     body = parts["cartridge"]
-    lay = M.lid_slot_layout(P)
+    lay = M.groove_layout(P)
     # halfway through the turn each lug stands on its detent bump: a small interference
-    mid = (lay["det_lo"] + lay["det_hi"]) / 2
-    lid = Pos(0, 0, P.cart_len) * M.Rot(0, 180, 0) * M.Rot(0, 0, mid) * parts["cartridge_lid"]
+    lid = M.lid_on(P, turn=(lay["det_lo"] + lay["det_hi"]) / 2)
     inter = _ivol(body, lid)
     over = P.detent_h - P.slot_play                       # bump higher than the play under the lug
     assert over > 0.1
@@ -368,7 +366,7 @@ def test_r4_lid_ring_is_a_closed_band_behind_blind_grooves(parts):
         Cylinder(P.lid_r - groove - 0.02, P.lid_plug_h - 0.04) - Cylinder(P.lid_r - P.lid_ring_t + 0.02, P.lid_plug_h))
     assert _ivol(lid, band) == pytest.approx(band.volume, rel=1e-3)
     # the grooves are there (not filled) and the roof over each lug is full ring thickness
-    lay = M.lid_slot_layout(P)
+    lay = M.groove_layout(P)
     assert P.lid_plug_h - lay["z_roof"] - groove >= 1.5, "roof too thin at the ring's outer face"
     solid = math.pi * (P.lid_r**2 - (P.lid_r - P.lid_ring_t) ** 2) * P.lid_plug_h
     ring_only = lid & Pos(0, 0, P.cart_wall + P.lid_plug_h / 2) * Cylinder(P.lid_r + 1, P.lid_plug_h)
