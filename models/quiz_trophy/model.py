@@ -40,6 +40,7 @@ from build123d import (
     Sphere,
     Spline,
     ThreePointArc,
+    Vector,
     extrude,
     make_face,
     revolve,
@@ -404,6 +405,22 @@ def strand_path(p: Params) -> Spline:
     return Spline(*pts)
 
 
+def inward_curvature(p: Params) -> float:
+    """Smallest component of strand A's curvature (1/mm) towards the axis, above the
+    collar. Positive: the Frenet frame of the sweep follows the helix and turns steadily.
+    Where it is negative, a concave neck bends the path away from the axis harder than
+    the helix bends it in, the frame spins half a turn there and the swept tube folds."""
+    pts = [Vector(r * math.cos(t), r * math.sin(t), z) for z, r, t in helix_samples(p)]
+    worst = math.inf
+    for a, b, c in zip(pts, pts[1:], pts[2:]):
+        if b.Z <= p.stem_z0:
+            continue
+        t0, t1 = (b - a).normalized(), (c - b).normalized()
+        k = (t1 - t0) / (((c - b).length + (b - a).length) / 2)
+        worst = min(worst, k.dot(Vector(-b.X, -b.Y, 0).normalized()))
+    return worst
+
+
 @cache
 def strands(p: Params) -> list[Part]:
     """Both strands: a round section swept (Frenet frame) along the path, ending in a
@@ -412,9 +429,12 @@ def strands(p: Params) -> list[Part]:
     The Frenet frame follows the path's curvature. Where the cup's neck is concave, its
     curvature points away from the axis, against the helix's own curvature; on a short,
     steep neck the two cancel, the frame spins about the path and the tube's surface
-    folds (test_r4_strand_surface_is_clean). The default neck (cup_neck_h,
-    cup_bowl_slope) is gentle enough. The corrected-Frenet sweep does not fold, but its
+    folds (test_r4_strand_surface_is_clean); inward_curvature() detects that up front. The corrected-Frenet sweep does not fold, but its
     surface does not fuse reliably with the rungs and the ball."""
+    if inward_curvature(p) <= 0:
+        raise ValueError("the cup's neck bends the strands outwards harder than the helix "
+                         "bends them in (the sweep would fold): make cup_neck_h longer or "
+                         "cup_bowl_slope / cup_neck_r smaller")
     path = strand_path(p)
     tube = sweep(Plane(origin=path @ 0, z_dir=path % 0) * Circle(p.strand_r), path,
                  is_frenet=True)

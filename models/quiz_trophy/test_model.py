@@ -262,6 +262,15 @@ def test_r4_strand_surface_is_clean():
     assert mesh.area_faces[bad].sum() < 0.5
 
 
+def test_r4_steep_neck_is_refused():
+    """A short steep neck would fold the swept strand: it is refused, not built."""
+    assert M.inward_curvature(P) > 0
+    steep = replace(P, cup_neck_h=14.0, cup_neck_r=18.0, cup_bowl_slope=0.7, cup_floor=16.0)
+    assert M.inward_curvature(steep) < 0
+    with pytest.raises(ValueError, match="neck"):
+        M.strands(steep)
+
+
 def test_r4_helix_widens_into_the_cup():
     zs = np.linspace(P.stem_z0, M.strand_top(P), 200)
     r = [M.helix_r_at(P, z) for z in zs]
