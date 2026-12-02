@@ -87,8 +87,9 @@ def ring_area(r_outer, r_inner):
 # --- R1 size ---------------------------------------------------------------------------
 def test_r1_envelope(parts):
     x, y, z = bbox(parts["medal"])
-    assert x == pytest.approx(90, abs=0.01)                    # coaster-sized disc
-    assert y == pytest.approx(90 + P.loop_rise, abs=0.01)      # + ribbon lug
+    # coaster-sized disc + ribbon lug (a flute of the edge pattern may sit on an extreme)
+    assert 90 - 2 * P.edge_depth <= x <= 90 + 1e-6
+    assert 90 + P.loop_rise - P.edge_depth <= y <= 90 + P.loop_rise + 1e-6
     assert z == pytest.approx(P.field_thickness + P.rim_height, abs=0.01)
     assert 80 <= P.diameter <= 110                             # coaster range
 
@@ -136,7 +137,8 @@ def test_r2_field_thickness_is_configurable(t):
     assert levels[0] == pytest.approx(t)                       # the flat field
     assert levels[-1] == pytest.approx(t + p.rim_height)
     # a cut inside the plate is the full silhouette: nothing is hollow
-    assert_iou_at_least(section_2d(part, Plane.XY.offset(t / 2)), M.outline(p), 0.999)
+    solid = M.outline(p) - M.edge_footprint(p, t / 2)
+    assert_iou_at_least(section_2d(part, Plane.XY.offset(t / 2)), solid, 0.999)
     assert_single_body(part)
 
 
@@ -434,7 +436,8 @@ def test_r10_printable(parts):
     assert part.bounding_box().min.Z == pytest.approx(0, abs=1e-6)
     # flat back on the bed: everything but the engraving (and the bed chamfer's width)
     back = sum(f.area for f in part.faces().filter_by(Axis.Z).group_by(Axis.Z)[0])
-    assert back == pytest.approx(M.outline(P).area - M.back_art(P).area, rel=0.02)
+    flat = M.outline(P).area - M.back_art(P).area - (M.edge_footprint(P, 0) & M.outline(P)).area
+    assert back == pytest.approx(flat, rel=0.02)
 
 
 def test_r10_no_supports(parts):
@@ -486,6 +489,74 @@ def test_thin_spots_finds_thin_features():
     assert [(x, y) for x, y, _ in thin_spots(bars, 0.8)] == [(0.0, 0.0)]
     # and on the medal itself: the helix strands are thinner than 2 mm
     assert thin_spots(M.helix(P), 2.0)
+
+
+# --- R16 edge pattern --------------------------------------------------------------------
+def on_edge(part, p, angle_deg, z, inset=0.15):
+    r = p.radius - inset
+    a = math.radians(angle_deg)
+    return part.is_inside((r * math.cos(a), r * math.sin(a), z))
+
+
+def cutter_angles(p, z=None):
+    locs, _ = M.edge_pattern(p, z)
+    return [math.degrees(math.atan2(v.position.Y, v.position.X)) % 360 for v in locs]
+
+
+def test_r16_reeded_edge_is_the_default(parts):
+    # coin-like flutes all around the outside (user), the ribbon lug left plain
+    assert P.edge_style == "reeded"
+    part = parts["medal"]
+    angles = cutter_angles(P)
+    pitch = (angles[1] - angles[0]) % 360
+    assert math.radians(pitch) * P.radius == pytest.approx(P.edge_pitch, rel=0.03)
+    assert len(angles) >= 100
+    for z in (P.bed_chamfer + 0.3, P.thickness / 2, P.thickness - P.edge_chamfer - 0.3):
+        for a in angles[::9]:
+            assert not on_edge(part, P, a, z)                  # a flute, top to bottom
+            assert on_edge(part, P, a + pitch / 2, z)          # the land between two
+            assert on_edge(part, P, a, z, inset=P.edge_depth + 0.15)   # and no deeper
+    # symmetric left / right, and nothing cut near the lug
+    assert sorted(round((180 - a) % 360, 6) for a in angles) == sorted(round(a, 6) for a in angles)
+    lug_half = math.degrees(math.asin((P.loop_slot_w / 2 + P.loop_wall) / P.radius))
+    assert all(abs(a - 90) > lug_half for a in angles)
+    assert min(P.edge_depth, P.edge_pitch - 2 * P.edge_depth) >= 0.6   # flute and land print
+
+
+@pytest.mark.parametrize("style", ["plain", "twisted", "wavy"])
+def test_r16_other_edge_styles(parts, style):
+    p = replace(P, edge_style=style)
+    part = M.medal(p)
+    assert_valid_solid(part)
+    assert_single_body(part)
+    assert_watertight(part)
+    plain = style == "plain"
+    assert (part.volume < parts["medal"].volume + 400) and (
+        part.volume > parts["medal"].volume if plain else True)
+    if plain:
+        assert not M.edge_footprint(p).faces()
+        return
+    mid = p.thickness / 2
+    a = cutter_angles(p)[40 if style == "twisted" else 10]
+    assert not on_edge(part, p, a, mid)                        # cut where the pattern says
+    if style == "twisted":
+        # the flute leans: higher up it has moved along the edge, as edge_pattern(z) says
+        low, high = mid - 0.8, mid + 0.8
+        lo, hi = cutter_angles(p, low)[40], cutter_angles(p, high)[40]
+        assert lo - hi == pytest.approx(math.degrees(
+            (high - low) * math.tan(math.radians(p.edge_twist)) / p.radius), abs=1e-6)
+        assert not on_edge(part, p, lo, low) and not on_edge(part, p, hi, high)
+        assert on_edge(part, p, hi, low) and on_edge(part, p, lo, high)   # land there
+        assert p.edge_twist <= 45                              # prints without support
+    else:
+        # scallops meet in cusps on the original edge: there the medal keeps its radius
+        angles = cutter_angles(p)
+        cusp = (angles[10] + angles[11]) / 2
+        assert on_edge(part, p, cusp, mid, inset=0.25)
+        assert not on_edge(part, p, angles[10], mid, inset=p.wave_depth - 0.1)
+        assert on_edge(part, p, angles[10], mid, inset=p.wave_depth + 0.15)
+    with pytest.raises(ValueError):
+        replace(P, edge_style="knurled")
 
 
 # --- R15 back --------------------------------------------------------------------------

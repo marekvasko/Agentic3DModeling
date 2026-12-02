@@ -21,6 +21,7 @@ outline style (with an inlay / groove, or flat all around).
 | Wording | "QUIZ" 6.6 mm and "WINNER" 7.0 mm capitals, TeX Gyre Heros Bold |
 | Star row | "— 20 ★ 26 —": star Ø 5.4, year halves 5.6 mm high, rules 5 × 1 mm |
 | Laurels | per side a stem arc with 5 outer + 5 inner leaves (alternating) and a tip leaf, 8.8 × 3.0 mm; right = mirror of left. Every leaf has a **vein** (user): a V-groove along its middle from the foot to the very tip, a slim diamond seen from above. It starts at nothing, is 0.9 mm wide and 0.5 mm deep at 45 % of the length, and fades to nothing again at the tip |
+| Edge | pattern around the outside wall, the ribbon lug left plain (`edge_style`): **reeded** (default): 107 half-round flutes, 0.6 mm deep, 1.2 mm wide, every 2.4 mm, like a coin; **twisted**: the same flutes leaning 35°; **wavy**: 27 scallops 0.9 mm deep, 9 mm apart, meeting in cusps; **plain**: none. See `docs/edges.png` |
 | Back | engraved 0.4 mm into the bed side, in the centre: the outline of a heart (44 × 40 mm, line 0.8 mm) and inside it **NCBR**, a **+**, **CEITEC**, one below the other (capitals 4.2 mm, TeX Gyre Heros Bold). Cut mirrored, so it reads when the medal is turned over. See `docs/back.png` |
 | Ribbon loop | lug 22 mm wide, slot 16 × 4 mm, 3 mm wall; `loop=False` gives a plain disc |
 | Print | face up, back on the bed, no supports; 22 cm³ ≈ 28 g PLA |
@@ -30,6 +31,7 @@ outline style (with an inlay / groove, or flat all around).
 ![laurel](docs/laurel.png)
 ![front elevation](docs/front_elevation.png)
 ![back](docs/back.png)
+![edge styles](docs/edges.png)
 ![trace over the reference](docs/trace.png)
 
 ## Requirements
@@ -45,6 +47,7 @@ outline style (with an inlay / groove, or flat all around).
 | R8 | Layout: every motif ≥ 1.0 mm inside the rim; motifs ≥ 0.8 mm apart (so they do not fuse in print); every sketch face looks up | `test_r8_*` |
 | R9 | Ribbon loop: slot 16 × 4 mm right through, centred, clear of the disc, 3 mm wall | `test_r9_loop` |
 | R10 | Printability: each part one valid watertight solid, flat back on Z = 0, fits the Ender 3 S1 (≤ 215 mm); no supports (only the back, the 45° bed chamfer and the narrow ceilings of the back engraving look down); field ≥ 2 mm, relief ≥ 0.6 mm high; no feature narrower than 0.8 mm, checked at Ø 90 and Ø 85 with 0.04 mm raster slack. **Exception, justified:** the monogram follows the image, whose serifs and strand ends taper to points; those tips may be under 0.8 mm for their last 3.5 mm (6 of them at Ø 90). The printer blunts them | `test_r10_*`, `test_thin_spots_finds_thin_features` |
+| R16 | Edge pattern (user: something like a coin's grooves; try reeded, wavy, twisted): reeded by default: flutes top to bottom at the stated pitch and depth, lands between them, symmetric left / right, none at the lug, flute and land ≥ 0.6 mm; twisted, wavy and plain build as valid single watertight solids, twisted flutes lean as stated (≤ 45°, so no support), scallops meet on the original radius | `test_r16_*`, `docs/edges.png` |
 | R15 | Back (user): a small heart, inset into the surface the medal is printed on, holding the two institutions' short names below each other with a plus between them: NCBR + CEITEC. Heart outline with notch and point; three centred rows, clear of the line and of each other; ≤ half the diameter; mirrored in the part, 0.4 mm deep and no deeper; grooves ≥ 0.7 mm wide (do not close on the first layer) and all narrow lines (bridged without support) | `test_r15_*` |
 | R11 | 2D deliverable `front` (DXF/SVG/PNG, 1:1) is exactly what stands above the field in the 3D part | `test_r11_front_elevation_is_the_relief` |
 | R12 | All dimensions are `Params` fields; every artwork length scales with the field | `test_r1_every_artwork_length_scales` + review |
@@ -92,6 +95,9 @@ outline style (with an inlay / groove, or flat all around).
   OCCT cannot offset its spline / many-arc outlines. `test_model.py` therefore runs the
   same rule (opening with a Ø 0.8 disc) on a 0.05 mm raster (`thin_spots`), with a test
   that it does find thin features.
+- Which edge style looks best is the user's call (R16 offers four); reeded is the
+  default because it is the coin look that was asked for first. With a flute or scallop
+  on an extreme the overall width is up to 2 × its depth under the nominal diameter.
 - The back engraving is on the first two layers: too much first-layer squish
   (elephant foot) narrows the 0.8 mm grooves. Use the slicer's elephant-foot
   compensation (about 0.15 mm); a textured bed hides the bridged ceilings less well
