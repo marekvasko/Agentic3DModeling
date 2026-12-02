@@ -22,6 +22,7 @@ from build123d import (
     Axis,
     CenterArc,
     Circle,
+    Compound,
     GridLocations,
     Part,
     Plane,
@@ -33,11 +34,12 @@ from build123d import (
     RectangleRounded,
     Rot,
     Sketch,
-    SlotOverall,
     Text,
     TextAlign,
+    Vertex,
     chamfer,
     extrude,
+    loft,
     make_face,
     mirror,
     trace,
@@ -109,18 +111,20 @@ class Params:
     leaf_len: float = 8.8           # mm
     leaf_w: float = 3.0             # mm
     stem_w: float = 1.0             # mm
-    # leaf vein: a thin straight line groove along the middle of every leaf
-    vein_w: float = 0.5             # mm, width of the line
-    vein_depth: float = 0.4         # mm, below the leaf's top (2 layers)
-    vein_from: float = 0.14         # share of the leaf length where it starts
-    vein_to: float = 0.90           # ... where it ends
+    # leaf vein: a V-groove along the middle of every leaf, a slim diamond seen from
+    # above: nothing at the foot, widest and deepest at vein_peak, nothing again at the tip
+    vein_w: float = 0.9             # mm, at its widest
+    vein_depth: float = 0.5         # mm, at its deepest, below the leaf's top
+    vein_from: float = 0.0          # share of the leaf length where it starts (0 = foot)
+    vein_peak: float = 0.45         # ... where it is widest and deepest
+    vein_to: float = 1.0            # ... where it ends (1 = the very tip)
 
     def __post_init__(self) -> None:
         if not self.year or len(self.year) % 2:
             raise ValueError(f"year needs an even number of characters, got {self.year!r}")
         if self.laurel_leaves < 2:
             raise ValueError("laurel_leaves must be at least 2")
-        if self.vein_depth >= self.relief_height:
+        if not 0 < self.vein_depth < self.relief_height:
             raise ValueError("vein_depth must be smaller than relief_height")
         if self.relief_height + self.helix_extra >= self.rim_height:
             raise ValueError("the relief (relief_height + helix_extra) must stay below the rim")
@@ -354,10 +358,30 @@ def laurels(p: Params) -> Sketch:
     return left + mirror(left, Plane.YZ)
 
 
+def _vein_points(p: Params, grow: float = 1.0) -> list[tuple[float, float]]:
+    """The vein's diamond in the leaf's frame (foot at the origin, tip on +X), enlarged
+    by `grow` about its widest point."""
+    x0, xm, x1 = (t * p.leaf_len for t in (p.vein_from, p.vein_peak, p.vein_to))
+    half = p.vein_w / 2
+    return [(xm + (x - xm) * grow, y * grow)
+            for x, y in ((x0, 0), (xm, -half), (x1, 0), (xm, half))]
+
+
 def vein(p: Params) -> Sketch:
-    """The line groove of one leaf, in the leaf's frame (foot at the origin, tip on +X)."""
-    x0, x1 = p.vein_from * p.leaf_len, p.vein_to * p.leaf_len
-    return Pos((x0 + x1) / 2, 0) * SlotOverall(x1 - x0, p.vein_w)
+    """The vein of one leaf as seen from above, in the leaf's frame."""
+    return Sketch() + Polygon(*_vein_points(p), align=None)
+
+
+def vein_cutter(p: Params) -> Part:
+    """The groove of one leaf as a cutter, leaf top at Z = 0: an upside-down pyramid
+    with its point vein_depth below the top. Every cross-section is a V, and width and
+    depth fade to nothing at both ends. It sticks out of the top by cut_overshoot (the
+    pyramid is simply continued upwards), so the cut does not depend on that value."""
+    grow = (p.vein_depth + p.cut_overshoot) / p.vein_depth
+    top = Pos(0, 0, p.cut_overshoot) * Polygon(*_vein_points(p, grow), align=None)
+    # a loft to a point, not an extrusion with taper: the four faces must meet in one
+    # point below the widest spot, which an even inward taper of a slim diamond does not do
+    return loft([top.face(), Vertex(p.vein_peak * p.leaf_len, 0, -p.vein_depth)])
 
 
 def veins(p: Params) -> Sketch:
@@ -402,8 +426,8 @@ def medal(p: Params) -> Part:
     part = body + raised
     # leaf veins: grooves cut into the top of the leaves
     q = art_params(p)
-    groove = extrude(veins(q), p.vein_depth + p.cut_overshoot)
-    return part - Pos(0, 0, low - p.vein_depth) * groove
+    left = Pos(q.laurel_cx, q.laurel_cy, low) * Compound(laurel_leaf_locations(q) * vein_cutter(q))
+    return part - [left, mirror(left, Plane.YZ)]
 
 
 def build(p: Params | None = None) -> dict[str, Part]:

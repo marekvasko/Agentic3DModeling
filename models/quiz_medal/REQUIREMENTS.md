@@ -13,14 +13,14 @@ outline style (with an inlay / groove, or flat all around).
 | Item | Value |
 |---|---|
 | Envelope | Ø 90 mm disc, 98 mm high with the ribbon lug, 4.6 mm thick |
-| Levels above the bed | field 3.0 · leaf vein floor 3.6 · letters / laurels / wording / helix back strand and rungs 4.0 · helix front strand and its dot 4.4 · rim 4.6 mm |
+| Levels above the bed | field 3.0 · letters / laurels / wording / helix back strand and rungs 4.0 (leaf veins cut down to 3.5) · helix front strand and its dot 4.4 · rim 4.6 mm |
 | Parts | `medal`: one version, with the flat rim (user's choice; the grooved-rim variant was removed) |
 | Rim | one plain flat band 4.0 mm wide, 1.6 mm above the field; the field is Ø 82 mm |
 | Monogram | letters and strands traced from the reference image by `trace_reference.py` (brightness threshold → outline of every raised region, ≤ 0.04 mm from the image's contour) into `monogram_trace.json`: J (bar and stem), its hook, F (stem, foot, middle arm), F top arm; 38.6 mm high. Where the J shows between the strands in the lower lobe (the threshold missed it), the hook is continued along its own two arcs: two circles fitted to the traced hook. See `docs/trace.png` |
 | Helix | strands as in the image: the **front strand** is one piece and passes over the rest; it stands 0.4 mm above everything else in the monogram. The **back strand** is two pieces, level with the top of J and F; it stops at the letters and does not cross the strip between their stems. **Rungs are parametric** (user): one bar 1.0 mm high, an even row at 2.0 mm pitch, cut to the two windows between the strands, so their ends follow the strands' curves at a 0.36 mm groove, and 0.5 mm from the J that shows in the lower lobe. **Keep-out** (user): the rungs end as if the back strand ran on between its two pieces, so they stay a strand's width away from the F and the strip between the letters is open. One dot beyond the top end of the front strand and one beyond the lower end of the back strand (the strand's cross-section); the image's other five dots are dropped (user) |
 | Wording | "QUIZ" 6.6 mm and "WINNER" 7.0 mm capitals, TeX Gyre Heros Bold |
 | Star row | "— 20 ★ 26 —": star Ø 5.4, year halves 5.6 mm high, rules 5 × 1 mm |
-| Laurels | per side a stem arc with 5 outer + 5 inner leaves (alternating) and a tip leaf, 8.8 × 3.0 mm; right = mirror of left. Every leaf has a **vein**: a straight line groove 0.5 mm wide, 0.4 mm deep, along its middle from 14 % to 90 % of its length (user: a simple thin line, not a shaped groove) |
+| Laurels | per side a stem arc with 5 outer + 5 inner leaves (alternating) and a tip leaf, 8.8 × 3.0 mm; right = mirror of left. Every leaf has a **vein** (user): a V-groove along its middle from the foot to the very tip, a slim diamond seen from above. It starts at nothing, is 0.9 mm wide and 0.5 mm deep at 45 % of the length, and fades to nothing again at the tip |
 | Ribbon loop | lug 22 mm wide, slot 16 × 4 mm, 3 mm wall; `loop=False` gives a plain disc |
 | Print | face up, back on the bed, no supports; 22 cm³ ≈ 28 g PLA |
 
@@ -39,7 +39,7 @@ outline style (with an inlay / groove, or flat all around).
 | R4 | JF monogram with the DNA helix as in the reference image (user: trace it): traced regions J, hook, F, F arm, front strand, two back-strand pieces, none overlapping; the front strand is one piece and 0.4 mm higher than letters and back strand; the back strand is in two pieces with nothing in the middle; one dot per strand end; **rungs even** (one height, one pitch, cut to the windows between the strands); the **J's own shape shows through the lower lobe** (hook continued on its arcs); **keep-out strip** between rungs and F; all below the rim | `test_r4_*`, `docs/trace.png` |
 | R5 | Wording "QUIZ" over "WINNER", capitals ≥ 5 mm, centred, each on its baseline | `test_r5_wording` |
 | R6 | Five-pointed star, centred; the year "2026" as "20" left and "26" right of it, a rule on each side; the year is a parameter | `test_r6_*` |
-| R7 | Laurel left and right, mirror images, 11 leaves each; every leaf has a thin straight line groove along its middle (0.5 × 0.4 mm), inside the leaf, the leaf at full height beside it | `test_r7_*` |
+| R7 | Laurel left and right, mirror images, 11 leaves each; every leaf has a diamond V-groove along its middle, foot to tip, deepest (0.5 mm) at its widest (0.9 mm), V-shaped in section, fading out at both ends; the leaf beside it at full height | `test_r7_*` |
 | R8 | Layout: every motif ≥ 1.0 mm inside the rim; motifs ≥ 0.8 mm apart (so they do not fuse in print); every sketch face looks up | `test_r8_*` |
 | R9 | Ribbon loop: slot 16 × 4 mm right through, centred, clear of the disc, 3 mm wall | `test_r9_loop` |
 | R10 | Printability: each part one valid watertight solid, flat back on Z = 0, fits the Ender 3 S1 (≤ 215 mm); no supports (only the back and the 45° bed chamfer look down); field ≥ 2 mm, relief ≥ 0.6 mm high; no feature narrower than 0.8 mm, checked at Ø 90 and Ø 85 with 0.04 mm raster slack. **Exception, justified:** the monogram follows the image, whose serifs and strand ends taper to points; those tips may be under 0.8 mm for their last 3.5 mm (6 of them at Ø 90). The printer blunts them | `test_r10_*`, `test_thin_spots_finds_thin_features` |
@@ -87,9 +87,9 @@ outline style (with an inlay / groove, or flat all around).
   OCCT cannot offset its spline / many-arc outlines. `test_model.py` therefore runs the
   same rule (opening with a Ø 0.8 disc) on a 0.05 mm raster (`thin_spots`), with a test
   that it does find thin features.
-- The leaf veins are 0.5 mm wide: at the limit of a 0.4 mm nozzle. Whether the slicer
-  leaves them open depends on its thin-gap handling; at 0.12 mm layers and with
-  "detect thin walls" they show best. `vein_w` 0.6-0.7 if they close up. Part of R14.
+- The leaf veins are shallow V-grooves: at 0.2 mm layers the V is two steps; at 0.12 mm
+  it reads as a crease. Their thin ends (under about 0.4 mm wide) will not show.
+  `vein_w`, `vein_depth`, `vein_peak`. Part of R14.
 - The grooves between the helix pieces and the letters are as narrow as in the image
   (0.2-0.5 mm) and will partly close up in print: the back strand then merges into the
   letters, which is how the image reads too. The front strand stays readable by its

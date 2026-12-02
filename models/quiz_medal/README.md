@@ -27,7 +27,7 @@ laurels with veined leaves, "QUIZ WINNER", a star and the year, inside a flat ri
 | `diameter` | 90 | mm; the artwork scales with it (not below 85 with a 0.4 mm nozzle) |
 | `field_thickness` | 3.0 | mm, the inner part |
 | `rim_height`, `relief_height`, `helix_extra` | 1.6 / 1.0 / 0.4 | mm: rim and relief above the field, front helix strand above the relief |
-| `vein_w`, `vein_depth` | 0.5 / 0.4 | mm, line groove along the middle of each leaf |
+| `vein_w`, `vein_depth` | 0.9 / 0.5 | mm, widest and deepest point of the V-groove along each leaf |
 | `year` | "2026" | split in two halves around the star |
 | `loop` | True | False = plain disc |
 | `loop_slot_w` | 16 | mm, for a 15 mm ribbon |
