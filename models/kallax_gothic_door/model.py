@@ -37,7 +37,6 @@ a location pattern x one boolean. Known deviations, each commented at the spot:
 
 - the bar profile is sampled into points and realised as one draft prism per light and
   segment (``_arc_pts``, ``_light_cutters``) - rule 7, the construction needs segments;
-- ``front_elevation`` cuts the lights one at a time - rule 2, see the comment there;
 - the door is modelled in print coordinates and moved to the assembly by
   ``to_assembly`` - rule 8 (the front is a height field over the 2D elevation, which
   lives on XY like every sketch).
@@ -123,6 +122,7 @@ class Params:
     roundel_r_min: float = 1.0     # mm, lower bound of the roundel radius search
     roundel_r_max: float = 200.0   # mm, upper bound of the roundel radius search
     roundel_solver_steps: int = 60  # bisection steps of the roundel radius search
+    roundel_solver_tol: float = 1e-9  # mm, the search must close its bracket to this
     rose_clip_factor: float = 3.0  # petal clip sector radius / rose clear radius (any
     # value that reaches past the rose ring; the ring covers the petal tips)
     spoke_overlap: float = 0.5     # mm, spokes run this far into the petal heads
@@ -155,7 +155,8 @@ class Params:
     seam_pin_full_w: float = 8.0   # mm, narrower crossings get the short pin depth
     seam_pin_short_depth: float = 2.0  # mm, pin depth per side in narrow / oblique bars
     seam_probe_h: float = 0.01     # mm, height of the strip that probes the seam line for
-    # the bars it crosses (a measuring aid, not a cutter)
+    # the bars it crosses; seam pins sit mid-way across what the strip finds, so on
+    # oblique bars their x follows it slightly (keep it small)
     pin_min_wall: float = 1.2      # mm, material around every pin hole (AGENTS.md 6)
     pin_end_clear: float = 0.5     # mm, extra hole depth per side (pin never bottoms)
     # --- mount "magnet_holders" ---
@@ -190,14 +191,17 @@ class Params:
     notch_relief_d: float = 3.0    # mm, relief hole drilled at the notch's inner corner
     holder_wall_gap: float = 1.0   # mm, holders stop short of the side wall (cell tolerance)
     bottom_magnet_x_in: float = 21.0  # mm, bottom door magnets: distance from the side edge
-    cut_overshoot: float = 1.0     # mm, boolean cutters overshoot faces by this
     holder_base_t: float = 3.0     # mm, holder base plate thickness
     holder_block_clear: float = 3.0  # mm, block height above the ledge top / magnet
+    # --- modelling (no effect on the finished shape) ---
+    cut_overshoot: float = 1.0     # mm, cutters stick out of the faces they cut by this
+    fuse_overlap: float = 0.01     # mm, added features sink into their parent by this
     # --- grip "rose_boss" ---
     boss_sides: int = 8            # sides of the boss polygon (octagon)
     boss_r: float = 13.0           # mm, octagonal boss circumradius (covers the hub light)
     boss_shaft_h: float = 3.0      # mm, straight octagon above the frame front
-    boss_neck: float = 2.5         # mm, depth of the necking groove (finger hold)
+    boss_neck: float = 2.5         # mm, height of each flank of the necking groove (finger
+    # hold); its radial depth is boss_neck * tan(boss_neck_angle)
     boss_neck_angle: float = 45.0  # deg from vertical, both flanks of the necking groove
     # (the upper flank is an overhang: keep <= 45)
     boss_cap_taper: float = 50.0   # deg from vertical, faces of the pyramidal finial
@@ -382,13 +386,23 @@ def _roundel(p: Params, R, ys):
     non-manifold). Solved by bisection on the radius."""
     hx, hy = p.inner_w / 2, p.inner_h / 2
     cxa = -(R - p.inner_w / 2)       # centre of the right-hand arc of the main arch
+
+    def gap(rr):   # > 0: a roundel of radius rr does not reach the arch yet
+        return math.hypot(hx - rr - cxa, hy - rr - ys) - (R + rr)
+
     lo, hi = p.roundel_r_min, p.roundel_r_max
+    if not (gap(lo) > 0 >= gap(hi)):
+        raise ValueError(f"roundel radius is not between roundel_r_min = {lo} and "
+                         f"roundel_r_max = {hi} mm: widen the search bounds")
     for _ in range(p.roundel_solver_steps):
         rr = (lo + hi) / 2
-        if math.hypot(hx - rr - cxa, hy - rr - ys) - (R + rr) > 0:
+        if gap(rr) > 0:
             lo = rr
         else:
             hi = rr
+    if hi - lo > p.roundel_solver_tol:
+        raise ValueError(f"roundel radius search did not converge ({hi - lo:.3g} mm "
+                         f"left): raise roundel_solver_steps")
     return hx - lo, hy - lo, lo
 
 
@@ -550,19 +564,24 @@ def _sub_lancet_cusps(p: Params, sub) -> Sketch:
     return head - [top_a & top_b, *side_foils]
 
 
-def cusps(p: Params) -> Sketch | None:
+def cusps(p: Params) -> Sketch:
     """Cusp material (foils) added inside lights: trefoil sub-lancet heads, quatrefoil
     oculi, trefoil spandrel roundels."""
     L = layout(p)
-    w2, o = p.bar_secondary, p.cut_overshoot
-    oculus = _foils(_common_radius(L.oculi) - w2 / 2, p.oculus_foils,
-                    p.oculus_foil_phase, p.oculus_foil_frac, o)
-    roundel = _foils(_common_radius(L.roundels) - w2 / 2, p.roundel_foils,
-                     p.roundel_foil_phase, p.roundel_foil_frac, o)
+    w2 = p.bar_secondary
+    # oculi and roundels: the right-hand one and its mirror image, so the door stays
+    # symmetric for any foil count and phase (the layout lists the left twin first)
+    (_, (ox, oy, o_r)), (_, (rx, ry, r_r)) = L.oculi, L.roundels
+    right = [
+        Pos(ox, oy) * _foils(o_r - w2 / 2, p.oculus_foils, p.oculus_foil_phase,
+                             p.oculus_foil_frac, p.fuse_overlap),
+        Pos(rx, ry) * _foils(r_r - w2 / 2, p.roundel_foils, p.roundel_foil_phase,
+                             p.roundel_foil_frac, p.fuse_overlap),
+    ]
     sub_lancets = Pos(0, L.ys) * GridLocations(L.span / 4, 0, 4, 1)
     return Sketch() + (
-        _centres(L.oculi) * oculus
-        + _centres(L.roundels) * roundel
+        right
+        + [mirror(foils, Plane.YZ) for foils in right]
         + sub_lancets * _sub_lancet_cusps(p, L.span / 4)
     )
 
@@ -613,24 +632,20 @@ def front_elevation(p: Params | None = None) -> Sketch:
     r = p.light_tip_r
     glazed = [g for f in glazed for g in offset(offset(f, -r, kind=Kind.ARC), r,
                                                   kind=Kind.ARC).faces()]
-    # Deviation from AGENTS.md 3a rule 2 (one boolean for many operands), on purpose:
-    # the lights are cut one at a time. `Rectangle(...) - glazed` gives the same region
-    # (same area, same edge count) but its hole wires start at other vertices, and the
-    # draft prisms `_light_cutters` builds from those wires then come out differently:
-    # the moulded front gains 1173 mm3 of uncut material and fails the height-field test
-    # (measured for this refactor). Revisit together with the profile spike (true arcs /
-    # sweep), which replaces the draft-prism stack.
-    out = Rectangle(p.door_w, p.door_h)
-    for f in glazed:
-        out = out - f
-    return out
+    return Rectangle(p.door_w, p.door_h) - glazed
 
 
 @lru_cache(maxsize=4)
 def lights(p: Params) -> tuple[Face, ...]:
-    """All open (glazed) regions = the holes of :func:`front_elevation`."""
+    """All open (glazed) regions = the holes of :func:`front_elevation`, every face
+    with its normal along +Z.
+
+    A hole wire can come out of the boolean with either orientation, and a face made
+    from a reversed wire points down: its draft prisms (:func:`_light_cutters`) would
+    then be extruded the wrong way and leave that light's moulding uncut."""
     (mat,) = front_elevation(p).faces()
-    return tuple(Face(w) for w in mat.inner_wires())
+    faces = (Face(w) for w in mat.inner_wires())
+    return tuple(f if f.normal_at().Z > 0 else -f for f in faces)
 
 
 def plexi_sheet(p: Params | None = None) -> Sketch:
@@ -658,15 +673,9 @@ def _box2(x0, y0, x1, y1, z0, z1) -> Part:
 
 
 def _cyl_along(axis: str, c, d, length) -> Part:
-    """Cylinder of diameter d centred at c along 'x', 'y', 'z' or an angle (deg, in XY)."""
-    cyl = Cylinder(d / 2, length)
-    if axis == "x":
-        cyl = Rot(0, 90, 0) * cyl
-    elif axis == "y":
-        cyl = Rot(90, 0, 0) * cyl
-    elif axis != "z":
-        cyl = Rot(0, 0, float(axis)) * Rot(0, 90, 0) * cyl
-    return Pos(*c) * cyl
+    """Cylinder of diameter d centred at c along 'x' or 'y'."""
+    turn = {"x": Rot(0, 90, 0), "y": Rot(90, 0, 0)}[axis]
+    return Pos(*c) * turn * Cylinder(d / 2, length)
 
 
 def _light_cutters(p: Params) -> list[Part]:
@@ -971,8 +980,10 @@ def ledge_holder(p: Params, top: bool = False) -> Part:
     if not top:
         x0 = p.gap_side + p.ledge_pocket_x0 + p.ledge_side_clear
         x1 = p.gap_side + p.ledge_pocket_x0 + p.ledge_pocket_w - p.ledge_side_clear
-        o = p.cut_overshoot
-        prof = Polygon((yb + o, lp["z_root"] - o), (yb, lp["z_root"]),
+        # the ledge roots fuse_overlap inside the block; its underside line is continued
+        # there, but never below the tape face
+        o = p.fuse_overlap
+        prof = Polygon((yb + o, max(lp["z_root"] - o, 0.0)), (yb, lp["z_root"]),
                        (lp["y_tip"], lp["z_tip_under"]), (lp["y_tip"], lp["z_top"]),
                        (yb + o, lp["z_top"]), align=None)
         raised.append(extrude(Plane.YZ.offset(x0) * prof, x1 - x0, dir=(1, 0, 0)))  # ledge
@@ -1027,7 +1038,7 @@ def mount(p: Params) -> Mount:
 class Split:
     regions: dict[str, Sketch]                       # piece name -> 2D region (front view)
     pins: list[tuple[str, tuple[float, float, float], float, float]]
-    # (axis, centre xyz, pin diameter, hole depth per side); axis 'x' | 'y' | angle(deg)
+    # (axis, centre xyz, pin diameter, hole depth per side); axis 'x' | 'y'
 
 
 def _frame_pins(p: Params, split_y: float) -> list:
@@ -1040,9 +1051,11 @@ def _frame_pins(p: Params, split_y: float) -> list:
 
 
 def seam_crossings(material: Sketch, y: float, x0: float, x1: float,
-                   probe_h: float = Params.seam_probe_h) -> list[tuple[float, float]]:
+                   probe_h: float | None = None) -> list[tuple[float, float]]:
     """x intervals where the horizontal seam line y crosses material (x0..x1), found
-    with a strip of height probe_h on the line (Params.seam_probe_h)."""
+    with a strip of height probe_h on the line (default: Params.seam_probe_h)."""
+    if probe_h is None:
+        probe_h = Params.seam_probe_h
     band = (material & _rect(x0, y - probe_h / 2, x1, y + probe_h / 2))
     if band is None:
         return []
