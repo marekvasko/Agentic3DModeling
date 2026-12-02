@@ -114,8 +114,17 @@ class Params:
     rose_head_frac: float = 0.55   # spoke outer end radius / rose clear radius
     sub_trefoil_top: float = 0.62  # top foil = head scaled by this about the apex
     sub_trefoil_side: float = 0.55  # side foil radius / clear half width of sub-lancet
+    oculus_foils: int = 4          # foils in each oculus (quatrefoil)
+    oculus_foil_phase: float = 45.0  # deg, direction of the first oculus foil, from +X
     oculus_foil_frac: float = 0.5  # quatrefoil foil radius / oculus clear radius
+    roundel_foils: int = 3         # foils in each spandrel roundel (trefoil)
+    roundel_foil_phase: float = 90.0  # deg, direction of the first roundel foil, from +X
     roundel_foil_frac: float = 0.54  # trefoil foil radius / roundel clear radius
+    roundel_r_min: float = 1.0     # mm, lower bound of the roundel radius search
+    roundel_r_max: float = 200.0   # mm, upper bound of the roundel radius search
+    roundel_solver_steps: int = 60  # bisection steps of the roundel radius search
+    rose_clip_factor: float = 3.0  # petal clip sector radius / rose clear radius (any
+    # value that reaches past the rose ring; the ring covers the petal tips)
     spoke_overlap: float = 0.5     # mm, spokes run this far into the petal heads
     min_light_area: float = 25.0   # mm2, smaller slivers are filled solid (not printable)
     light_tip_r: float = 0.6       # mm, acute light corners are rounded to this radius
@@ -145,6 +154,8 @@ class Params:
     seam_pin_min_w: float = 3.75   # mm, bars the seam crosses at least this wide get a pin
     seam_pin_full_w: float = 8.0   # mm, narrower crossings get the short pin depth
     seam_pin_short_depth: float = 2.0  # mm, pin depth per side in narrow / oblique bars
+    seam_probe_h: float = 0.01     # mm, height of the strip that probes the seam line for
+    # the bars it crosses (a measuring aid, not a cutter)
     pin_min_wall: float = 1.2      # mm, material around every pin hole (AGENTS.md 6)
     pin_end_clear: float = 0.5     # mm, extra hole depth per side (pin never bottoms)
     # --- mount "magnet_holders" ---
@@ -157,6 +168,7 @@ class Params:
     holder_front_recess: float = 1.0   # mm, holder tongue stops this far behind the front
     holder_block_depth: float = 10.0   # mm, stop block behind the door (magnet carrier)
     holder_block_h: float = 20.0   # mm, stop block height above the board
+    tongue_min_t: float = 1.0      # mm, thinnest printable tongue (else ValueError)
     tongue_clear: float = 0.75     # mm, tongue = gap_tb - tongue_clear - tape_t; the door
     # has 2 x tongue_clear vertical clearance (lift-off + cell tolerance)
     holder_wall: float = 2.0       # mm, holder wall beside the magnet pocket
@@ -172,7 +184,8 @@ class Params:
     ledge_tip_clear: float = 1.0   # mm, pocket deeper than the ledge reach (bridge sag)
     ledge_side_clear: float = 0.3  # mm, per side, pocket vs ledge (self-centring)
     ledge_lift: float = 1.0        # mm, MAX lift while hooking on: the window is 0..ledge_lift
-    ledge_mouth_chamfer: float = 0.75  # mm, 45 deg lead-in chamfer at the pocket mouth
+    ledge_mouth_chamfer: float = 0.75  # mm, lead-in chamfer at the pocket mouth (height)
+    ledge_mouth_angle: float = 45.0  # deg from vertical, flare of that lead-in
     ledge_notch: float = 13.0      # mm, square notch in the acrylic at each bottom corner
     notch_relief_d: float = 3.0    # mm, relief hole drilled at the notch's inner corner
     holder_wall_gap: float = 1.0   # mm, holders stop short of the side wall (cell tolerance)
@@ -181,10 +194,15 @@ class Params:
     holder_base_t: float = 3.0     # mm, holder base plate thickness
     holder_block_clear: float = 3.0  # mm, block height above the ledge top / magnet
     # --- grip "rose_boss" ---
+    boss_sides: int = 8            # sides of the boss polygon (octagon)
     boss_r: float = 13.0           # mm, octagonal boss circumradius (covers the hub light)
     boss_shaft_h: float = 3.0      # mm, straight octagon above the frame front
-    boss_neck: float = 2.5         # mm, depth of the 45 deg necking groove (finger hold)
+    boss_neck: float = 2.5         # mm, depth of the necking groove (finger hold)
+    boss_neck_angle: float = 45.0  # deg from vertical, both flanks of the necking groove
+    # (the upper flank is an overhang: keep <= 45)
     boss_cap_taper: float = 50.0   # deg from vertical, faces of the pyramidal finial
+    boss_cap_frac: float = 0.97    # finial height / height of the full pyramid (< 1: the
+    # tip is a small flat, not a degenerate point)
     boss_collar: float = 2.0       # mm, collar step (wider ring) height at the boss foot
     boss_collar_extra: float = 2.0  # mm, collar radius beyond the boss
 
@@ -364,8 +382,8 @@ def _roundel(p: Params, R, ys):
     non-manifold). Solved by bisection on the radius."""
     hx, hy = p.inner_w / 2, p.inner_h / 2
     cxa = -(R - p.inner_w / 2)       # centre of the right-hand arc of the main arch
-    lo, hi = 1.0, 200.0
-    for _ in range(60):
+    lo, hi = p.roundel_r_min, p.roundel_r_max
+    for _ in range(p.roundel_solver_steps):
         rr = (lo + hi) / 2
         if math.hypot(hx - rr - cxa, hy - rr - ys) - (R + rr) > 0:
             lo = rr
@@ -494,8 +512,8 @@ def _rose_petal(p: Params, rc, r_end, r_tip) -> Sketch:
     outer = Pos(c0x, c0y) * Circle(rho0 + w2 / 2) & Pos(c1x, c1y) * Circle(rho1 + w2 / 2)
     inner = Pos(c0x, c0y) * Circle(rho0 - w2 / 2) & Pos(c1x, c1y) * Circle(rho1 - w2 / 2)
     # keep only the petal's own sector, on the outer (tip) side of the chord between
-    # the spoke ends; the sector reaches well beyond the rose (3 x its clear radius)
-    far = 3 * rc
+    # the spoke ends; the sector reaches well beyond the rose
+    far = p.rose_clip_factor * rc
     keep = Polygon(_polar(r_end, -half), _polar(far, -half), _polar(far, 0),
                    _polar(far, half), _polar(r_end, half), align=None)
     return (outer - inner) & keep
@@ -537,8 +555,10 @@ def cusps(p: Params) -> Sketch | None:
     oculi, trefoil spandrel roundels."""
     L = layout(p)
     w2, o = p.bar_secondary, p.cut_overshoot
-    oculus = _foils(_common_radius(L.oculi) - w2 / 2, 4, 45, p.oculus_foil_frac, o)
-    roundel = _foils(_common_radius(L.roundels) - w2 / 2, 3, 90, p.roundel_foil_frac, o)
+    oculus = _foils(_common_radius(L.oculi) - w2 / 2, p.oculus_foils,
+                    p.oculus_foil_phase, p.oculus_foil_frac, o)
+    roundel = _foils(_common_radius(L.roundels) - w2 / 2, p.roundel_foils,
+                     p.roundel_foil_phase, p.roundel_foil_frac, o)
     sub_lancets = Pos(0, L.ys) * GridLocations(L.span / 4, 0, 4, 1)
     return Sketch() + (
         _centres(L.oculi) * oculus
@@ -706,8 +726,8 @@ def grip_none(p: Params) -> Grip:
 
 def boss_top(p: Params) -> float:
     """Height of the rose boss finial tip above the back plane."""
-    r_in = p.boss_r * math.cos(math.pi / 8)
-    cap_h = 0.97 * r_in / math.tan(math.radians(p.boss_cap_taper))
+    r_in = p.boss_r * math.cos(math.pi / p.boss_sides)
+    cap_h = p.boss_cap_frac * r_in / math.tan(math.radians(p.boss_cap_taper))
     return p.frame_h + p.boss_shaft_h + 2 * p.boss_neck + cap_h
 
 
@@ -718,18 +738,21 @@ def grip_rose_boss(p: Params) -> Grip:
     feats = tracery(p).features
     assert "rose" in feats, "grip 'rose_boss' needs a layout with a rose window"
     x, y, _ = feats["rose"]
-    r, n = p.boss_r, p.boss_neck
-    oct_ = RegularPolygon(r, 8)
+    r, n, sides, ang = p.boss_r, p.boss_neck, p.boss_sides, p.boss_neck_angle
+    oct_ = RegularPolygon(r, sides)
     z1 = p.frame_h + p.boss_shaft_h
-    collar = extrude(RegularPolygon(r + p.boss_collar_extra, 8), tracery_top(p) + p.boss_collar)
+    collar = extrude(RegularPolygon(r + p.boss_collar_extra, sides),
+                     tracery_top(p) + p.boss_collar)
     shaft = extrude(oct_, z1)
-    neck_in = Pos(0, 0, z1) * extrude(oct_, n, taper=45)                 # shrinks: OK
-    neck_out = Pos(0, 0, z1 + n) * extrude(RegularPolygon(r - n / math.cos(math.pi / 8), 8),
-                                           n, taper=-45)             # 45 deg overhang
+    neck_in = Pos(0, 0, z1) * extrude(oct_, n, taper=ang)                # shrinks: OK
+    # circumradius at the bottom of the groove: the faces moved in by n * tan(ang)
+    r_neck = r - n * math.tan(math.radians(ang)) / math.cos(math.pi / sides)
+    neck_out = Pos(0, 0, z1 + n) * extrude(RegularPolygon(r_neck, sides),
+                                           n, taper=-ang)                # overhang
     cap_h = boss_top(p) - (z1 + 2 * n)
     cap = Pos(0, 0, z1 + 2 * n) * extrude(oct_, cap_h, taper=p.boss_cap_taper)
     boss = Pos(x, y, 0) * (collar + [shaft, neck_in, neck_out, cap])
-    foot = Pos(x, y) * RegularPolygon(r + p.boss_collar_extra, 8)
+    foot = Pos(x, y) * RegularPolygon(r + p.boss_collar_extra, sides)
     return Grip(boss, foot)
 
 
@@ -786,9 +809,10 @@ _FACING_FRONT = Rot(-90, 0, 0)
 
 def tongue_t(p: Params) -> float:
     t = p.gap_tb - p.tongue_clear - p.tape_t
-    if t <= 1.0:
+    if t <= p.tongue_min_t:
         raise ValueError(f"mount 'magnet_holders' needs gap_tb > "
-                         f"{p.tongue_clear + p.tape_t + 1.0} mm (tongues sit in the gap)")
+                         f"{p.tongue_clear + p.tape_t + p.tongue_min_t} mm "
+                         f"(tongues sit in the gap)")
     return t
 
 
@@ -971,9 +995,10 @@ def mount_ledge_holders(p: Params) -> Mount:
     # one ledge pocket at the origin, mouth on the door back (XY), pocket into +Z
     pocket = Pos(0, 0, -o) * Box(w, h, ledge_pocket_depth(p) + o,
                                  align=(Align.CENTER, Align.CENTER, Align.MIN))
-    # 45 deg lead-in at the mouth (widens towards the bed: no overhang > 45 deg). The
+    # lead-in at the mouth (widens towards the bed: no overhang beyond its angle). The
     # cutter flares (rule 5); the door's edges exist only after the cut.
-    mouth = extrude(Rectangle(w + 2 * c, h + 2 * c), c, taper=45)
+    flare = c * math.tan(math.radians(p.ledge_mouth_angle))
+    mouth = extrude(Rectangle(w + 2 * flare, h + 2 * flare), c, taper=p.ledge_mouth_angle)
     cuts = (Locations(*(top_magnets(p) + bottom_magnets(p))) * _magnet_pocket_cutter(p)
             + ledge_pocket_centres(p) * pocket + ledge_pocket_centres(p) * mouth)
     width, depth = ledge_holder_dims(p)
@@ -1014,11 +1039,11 @@ def _frame_pins(p: Params, split_y: float) -> list:
             + [("x", tuple(loc.position), p.pin_d, p.pin_depth) for loc in rails])
 
 
-def seam_crossings(material: Sketch, y: float, x0: float, x1: float
-                   ) -> list[tuple[float, float]]:
-    """x intervals where the horizontal seam line y crosses material (x0..x1)."""
-    # a 0.01 mm high probe strip on the seam line (a measuring aid, not a cutter)
-    band = (material & _rect(x0, y - 0.005, x1, y + 0.005))
+def seam_crossings(material: Sketch, y: float, x0: float, x1: float,
+                   probe_h: float = Params.seam_probe_h) -> list[tuple[float, float]]:
+    """x intervals where the horizontal seam line y crosses material (x0..x1), found
+    with a strip of height probe_h on the line (Params.seam_probe_h)."""
+    band = (material & _rect(x0, y - probe_h / 2, x1, y + probe_h / 2))
     if band is None:
         return []
     out = sorted((f.bounding_box().min.X, f.bounding_box().max.X) for f in band.faces())
@@ -1030,7 +1055,7 @@ def _seam_pins(p: Params, material: Sketch, y: float) -> list:
     (the stiles get the frame pins)."""
     hx = p.inner_w / 2
     pins = []
-    for a, b in seam_crossings(material, y, -hx, hx):
+    for a, b in seam_crossings(material, y, -hx, hx, p.seam_probe_h):
         if b - a >= p.seam_pin_min_w and not (a < 0 < b):
             depth = p.rose_pin_depth if b - a >= p.seam_pin_full_w else p.seam_pin_short_depth
             pins.append(("y", ((a + b) / 2, y, p.rose_pin_z), p.rose_pin_d, depth))
