@@ -304,7 +304,7 @@ models are left as they are) and builds it from source, without tests, when it i
 viewed or downloaded, with the toolchain baked into its image (§2: model code is pure
 build123d); builds are cached on its disk.
 Users download printable files from the registry (STL, STEP, sketches, renders), or STEP
-files from the PR's Actions run or a Release — never commit STL/STEP to git. To release: `git tag v0.X.0 && git push origin v0.X.0`.
+files from the PR's Actions run or a Release — never commit STL/STEP to git. To release: bump `version` in `pyproject.toml` (`uv lock`), then `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
 ## 9. Printer integration (how to go from export to print)
 
