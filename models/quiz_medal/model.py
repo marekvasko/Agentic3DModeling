@@ -137,9 +137,9 @@ class Params:
     edge_chamfer: float = 0.6       # mm, top outer edge
     bed_chamfer: float = 0.4        # mm, bottom outer edge (hides elephant foot)
     # --- hang point ---
-    hang: str = "slot"              # "slot": an arced hole inside the medal, just under
-    #                                 the rim; "lug": a tab with a slot on top of the
-    #                                 disc; "none": plain disc (pure coaster)
+    hang: str = "lug"               # "lug": a tab with a slot on top of the disc (for an
+    #                                 external hanger); "slot": an arced hole inside the
+    #                                 medal, just under the rim; "none": plain disc
     hang_slot_w: float = 3.5        # mm, width of the arced slot (its ends are round)
     hang_slot_len: float = 18.0     # mm, overall length along its middle
     hang_slot_gap: float = 1.0      # mm, field left between the slot and the rim
@@ -664,6 +664,19 @@ def _monogram(p: Params) -> dict[str, Sketch]:
             "rungs": rung, "windows": holes}
 
 
+def monogram(p: Params | None = None) -> dict[str, Sketch]:
+    """The JF + DNA monogram on its own, for use in other models: centred on the centre of
+    the letters (not placed on the medal), monogram_h high. "all": everything that shows,
+    one flat sketch; "raised": the front strand and its dot, which stand helix_extra
+    higher on the medal; "base": the rest (letters, back strand, rungs, its dot).
+    From another model: load_model("quiz_medal").monogram(Params(monogram_h=...))."""
+    p = p or Params()
+    m = _monogram(p)
+    base = Sketch() + [*m["letters"].faces(), *m["helix_back"].faces()]
+    return {"all": Sketch() + [*base.faces(), *m["helix_front"].faces()],
+            "raised": m["helix_front"], "base": base}
+
+
 @cache
 def _monogram_cached(p: Params) -> dict[str, Sketch]:
     return {k: _place(p, v) for k, v in _monogram(p).items()}
@@ -854,6 +867,10 @@ def build(p: Params | None = None) -> dict[str, Part]:
 
 def sketches(p: Params | None = None) -> dict[str, Sketch]:
     """1:1: `front`, everything raised above the field; `back`, the engraving in the
-    back as read when the medal is turned over."""
+    back as read when the medal is turned over; `monogram` (all of it) and
+    `monogram_raised` (only the higher front strand): the JF + DNA monogram on its own,
+    centred on the letters, to import into other models."""
     p = p or Params()
-    return {"front": front_elevation(p), "back": back_art(p)}
+    m = monogram(p)
+    return {"front": front_elevation(p), "back": back_art(p), "monogram": m["all"],
+            "monogram_raised": m["raised"]}

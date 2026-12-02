@@ -7,8 +7,8 @@ laurels, "QUIZ WINNER", a star and the year, inside a flat rim.
 
 ## Part
 
-`medal`: Ø 90 × 4.6 mm, about 22 cm³ (≈ 27 g PLA). It hangs by an arced slot inside the
-medal, just under the rim.
+`medal`: 90 × 98 × 4.6 mm (Ø 90 disc and the hanging lug), about 22 cm³ (≈ 28 g PLA).
+It hangs by the slot in the lug on top (16 × 4 mm), for an external hanger or a ribbon.
 
 ## Print
 
@@ -38,14 +38,22 @@ medal, just under the rim.
 | `edge_period`, `edge_amplitude` | 12 / 1.1 | mm, length of one twist along the edge and swing of each strand |
 | `edge_groove_w`, `edge_groove_depth` | 0.8 / 0.4 | mm, the V-groove |
 | `year` | "2026" | split in two halves around the star |
-| `hang` | "slot" | "slot": arced hole inside the medal; "lug": tab on top; "none": plain disc |
+| `hang` | "lug" | "lug": tab with a slot on top; "slot": arced hole inside the medal; "none": plain disc |
+| `loop_slot_w`, `loop_slot_h` | 16 / 4 | mm, the lug's slot |
 | `hang_slot_w`, `hang_slot_len`, `hang_slot_fillet` | 3.5 / 18 / 0.8 | mm, the arced slot and the rounding of its edges |
-| `loop_slot_w` | 16 | mm, slot of the lug, for a 15 mm ribbon |
 
 ## 2D deliverables
 
-`back` (the engraving, as read from behind) and `front` (DXF / SVG / PNG, 1:1): everything that stands above the
-field. The 3D part is extruded from the same sketch functions.
+DXF / SVG / PNG, 1:1:
+
+- `front`: everything that stands above the field. The 3D part is extruded from the same
+  sketch functions.
+- `back`: the engraving, as read from behind.
+- `monogram`: the JF + DNA monogram on its own, centred on the letters, 38.6 mm high, to
+  import into other models; `monogram_raised`: only its front strand and dot (they stand
+  0.4 mm higher on the medal). From another model's code:
+  `load_model("quiz_medal").monogram(Params(monogram_h=...))` gives the same sketches at
+  any size.
 
 ## Files
 
