@@ -80,7 +80,7 @@ class Params:
     field_thickness: float = 3.0    # mm, the "inner part": back to the flat field
     rim_height: float = 1.6         # mm, rim band above the field
     relief_height: float = 1.0      # mm, letters / laurels / star above the field
-    helix_extra: float = 0.4        # mm, DNA helix above the letters it crosses
+    helix_extra: float = 0.4        # mm, front strand of the helix above letters / back strand
     # --- rim (outline style) ---
     rim_style: str = "grooved"      # "grooved" (band, groove, bead) or "flat" (one band)
     rim_band_w: float = 2.2         # mm, raised outer band of the grooved rim
@@ -107,7 +107,8 @@ class Params:
     monogram_x: float = -1.2        # mm, centre of the monogram
     monogram_y: float = 11.1        # mm
     serif_r: float = 2.4            # mm, rounded bar/stem and stem/foot corners
-    helix_strand_w: float = 1.3     # mm
+    helix_strand_w: float = 1.6     # mm, diameter of the strand "tube"
+    helix_round_r: float = 0.5      # mm, rounding of strand and dot tops (tube look)
     helix_rung_w: float = 1.0       # mm
     helix_rung_pitch: float = 2.1   # mm
     helix_dot_d: float = 2.2        # mm
@@ -190,7 +191,7 @@ class Params:
 # Every artwork length of Params: the fields art_params() scales with the field radius.
 ART_LENGTHS = (
     "art_margin", "monogram_h", "monogram_x", "monogram_y", "serif_r", "helix_strand_w",
-    "helix_rung_w", "helix_rung_pitch", "helix_dot_d", "helix_gap", "quiz_cap_h", "quiz_y",
+    "helix_round_r", "helix_rung_w", "helix_rung_pitch", "helix_dot_d", "helix_gap", "quiz_cap_h", "quiz_y",
     "winner_cap_h", "winner_y", "year_cap_h", "star_y", "star_r", "star_gap", "bar_len",
     "bar_w", "laurel_r", "laurel_cx", "laurel_cy", "leaf_len", "leaf_w", "stem_w")
 ART_AREAS = ("min_island",)
@@ -284,16 +285,31 @@ def _strand(p: Params, t0: float, t1: float, sign: float = 1.0) -> Spline:
     return Spline(*[((t - 0.5) * length, a * math.sin(2 * math.pi * t)) for t in ts])
 
 
-def helix_parts(p: Params, grow: float = 0.0) -> dict[str, Sketch]:
-    """The helix in the monogram frame: strands, the two lobes between them, rungs, dots.
+def strand_point(p: Params, t: float, front: bool, off: float = 0.0) -> tuple[float, float]:
+    """Point of a strand's centre line on the medal, at t = 0..1 along the axis; `off`
+    shifts it sideways (across the axis). The tests probe the solid there."""
+    length, _, place = _helix_frame(p)
+    a = (1 if front else -1) * GLYPH_HELIX_AMPLITUDE * p.glyph_scale
+    at = Pos(p.monogram_x, p.monogram_y) * place * Pos(
+        (t - 0.5) * length, a * math.sin(2 * math.pi * t) + off)
+    return at.position.X, at.position.Y
 
-    `grow` widens strands and dots on every side (used for the channel in the letters).
+
+def helix_parts(p: Params, grow: float = 0.0) -> dict[str, Sketch]:
+    """The helix in the monogram frame: front strand, back strand, the two lobes between
+    them, rungs, dots.
+
+    The front strand is the one that passes over the other at the crossing (in the
+    reference: left of the lower lobe, right of the upper one). `grow` widens the front
+    strand and the dots on every side (used for the channel in the letters).
     """
     length, angle, place = _helix_frame(p)
-    w = p.helix_strand_w + 2 * grow
-    strands = place * (trace(_strand(p, 0, 1), w) + trace(_strand(p, 0, 1, sign=-1), w))
-    # a round cap where the two strands meet at each end of the axis
-    strands += Locations(*[_g(p, e) for e in GLYPH_HELIX_ENDS]) * Circle(w / 2)
+    ends = Locations(*[_g(p, e) for e in GLYPH_HELIX_ENDS])
+
+    def band(sign: float, w: float) -> Sketch:
+        # a strand with round ends: its outline is then smooth all the way round
+        return place * trace(_strand(p, 0, 1, sign), w) + ends * Circle(w / 2)
+
     lobe = make_face([_strand(p, 0, 0.5), _strand(p, 0.5, 0, sign=-1)])
     lobes = Sketch() + [lobe, Rot(0, 0, 180) * lobe]      # the curve is point-symmetric
     # rungs are horizontal on the medal, i.e. turned back by the axis angle
@@ -301,20 +317,33 @@ def helix_parts(p: Params, grow: float = 0.0) -> dict[str, Sketch]:
     bars = Rot(0, 0, -angle) * GridLocations(0, p.helix_rung_pitch, 1, n) * Rectangle(
         length, p.helix_rung_w)
     dots = Locations(*[_g(p, d) for d in GLYPH_DOTS]) * Circle(p.helix_dot_d / 2 + grow)
-    return {"strands": strands, "lobes": place * lobes,
-            "rungs": place * (lobes & (Sketch() + bars)), "dots": Sketch() + dots}
+    return {"front": band(1, p.helix_strand_w + 2 * grow), "back": band(-1, p.helix_strand_w),
+            "lobes": place * lobes, "rungs": place * (lobes & (Sketch() + bars)),
+            "dots": Sketch() + dots}
+
+
+def helix_groups(p: Params) -> dict[str, Sketch]:
+    """The helix on the medal, by height: `helix_front` (front strand and dots) stands
+    helix_extra above `helix_back` (back strand and rungs), which is level with the
+    letters."""
+    h = helix_parts(p)
+    at = Pos(p.monogram_x, p.monogram_y)
+    return {"helix_front": at * (h["front"] + h["dots"]),
+            "helix_back": at * (h["back"] + h["rungs"] - h["front"])}
 
 
 def helix(p: Params) -> Sketch:
-    """DNA double helix, placed on the medal."""
-    h = helix_parts(p)
-    return Pos(p.monogram_x, p.monogram_y) * (h["strands"] + h["rungs"] + h["dots"])
+    """The whole DNA double helix as one outline."""
+    g = helix_groups(p)
+    return g["helix_front"] + g["helix_back"]
 
 
 def letters(p: Params) -> Sketch:
-    """J and F with a channel of helix_gap cut around the helix that crosses them."""
+    """J and F, cut where the helix goes through them: a channel of helix_gap around the
+    front strand and the dots, open lobes, and the back strand's own footprint (the back
+    strand is as high as the letters, so there it simply takes their place)."""
     h = helix_parts(p, grow=p.helix_gap)
-    cut = (letter_j(p) + letter_f(p)) - (h["strands"] + h["lobes"] + h["dots"])
+    cut = (letter_j(p) + letter_f(p)) - (h["front"] + h["back"] + h["lobes"] + h["dots"])
     kept = [f for f in cut.faces() if f.area >= p.min_island]
     return Pos(p.monogram_x, p.monogram_y) * (Sketch() + kept)
 
@@ -406,7 +435,7 @@ def artwork_groups(p: Params) -> dict[str, Sketch]:
     The motif functions above take the artwork lengths as they are: call them with
     art_params(p) (the same as p at the default size)."""
     q = art_params(p)
-    return {"letters": letters(q), "helix": helix(q), "wording": wording(q),
+    return {"letters": letters(q), **helix_groups(q), "wording": wording(q),
             "star": star(q), "year_row": year_row(q), "laurels": laurels(q)}
 
 
@@ -414,6 +443,22 @@ def front_elevation(p: Params) -> Sketch:
     """Everything that stands above the field: rim and artwork."""
     return Sketch() + [f for sk in (rim_band(p), rim_bead(p), *artwork_groups(p).values())
                        for f in sk.faces()]
+
+
+def helix_strand(p: Params, front: bool) -> Sketch:
+    return Pos(p.monogram_x, p.monogram_y) * helix_parts(p)["front" if front else "back"]
+
+
+def helix_rungs(p: Params) -> Sketch:
+    return Pos(p.monogram_x, p.monogram_y) * helix_parts(p)["rungs"]
+
+
+def tube(sk: Sketch, height: float, r: float) -> Part:
+    """`sk` raised to `height` with its top edges rounded: strands read as round tubes,
+    dots as their cut ends. Convex and upward only, so it prints without support."""
+    solid = extrude(sk, height)
+    tops = solid.faces().filter_by(Axis.Z).group_by(Axis.Z)[-1]
+    return fillet([e for f in tops for e in f.edges()], r)
 
 
 def medal(p: Params) -> Part:
@@ -428,8 +473,11 @@ def medal(p: Params) -> Part:
     body = chamfer(bottom.outer_wire().edges(), p.bed_chamfer)
     relief = Sketch() + [f for name in ("letters", "wording", "star", "year_row", "laurels")
                          for f in art[name].faces()]
-    raised = [extrude(relief, p.field_thickness + p.relief_height),
-              extrude(art["helix"], p.field_thickness + p.relief_height + p.helix_extra)]
+    low = p.field_thickness + p.relief_height
+    q = art_params(p)
+    raised = [extrude(relief, low), extrude(helix_rungs(q), low),
+              tube(helix_strand(q, front=False), low, q.helix_round_r),
+              tube(art["helix_front"], low + p.helix_extra, q.helix_round_r)]
     if p.rim_style == "grooved":
         raised.append(extrude(rim_bead(p), p.field_thickness + p.rim_bead_height))
     # every motif is extruded from Z = 0 through the plate, so it fuses without a seam

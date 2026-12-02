@@ -62,7 +62,7 @@ def main() -> None:
 
     fig, ax = plt.subplots(figsize=(9, 9), dpi=140)
     draw_face(ax, parts["medal_grooved"], p, "monogram (grooved rim)",
-              zoom=(-27, 25, -11, 41))
+              zoom=(-27, 25, -12, 40))
     fig.savefig(DOCS / "detail.png", bbox_inches="tight")
     plt.close(fig)
     print(DOCS / "preview.png", DOCS / "detail.png")

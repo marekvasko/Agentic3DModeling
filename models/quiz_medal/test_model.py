@@ -183,32 +183,67 @@ def test_r3_same_field_and_artwork_in_both(parts, fronts):
 
 # --- R4 monogram -------------------------------------------------------------------------
 def test_r4_monogram(groups):
-    letters, helix = groups["letters"], groups["helix"]
+    letters, front, back = groups["letters"], groups["helix_front"], groups["helix_back"]
     # J bar + stem, J hook, F below the helix, F top arm: cut apart only by the helix
     assert len(letters.faces()) == 4
     w, h = bbox2d(letters)
     assert h == pytest.approx(P.monogram_h, abs=0.01)          # top of the J to the F's foot
     assert 0.5 * P.field_r < w and h < P.field_r               # the dominant motif
-    # helix: one body of two strands with rungs (2 lobes of windows) + 3 dots at each end
-    bodies = sorted(helix.faces(), key=lambda f: f.area)
+    # front: one strand, end to end, + 3 dots at each end
+    bodies = sorted(front.faces(), key=lambda f: f.area)
     assert len(bodies) == 7
     assert all(f.area == pytest.approx(math.pi * P.helix_dot_d ** 2 / 4, rel=1e-3)
                for f in bodies[:6])
-    assert len(bodies[-1].inner_wires()) >= 10                 # the gaps between the rungs
-    # the channel that separates the helix from the letters it crosses
-    assert letters.distance_to(helix) == pytest.approx(P.helix_gap, abs=0.02)
-    assert (letters & helix).area < 1e-6
+    assert not bodies[-1].inner_wires()
+    # the whole helix: two strands closing two lobes, with the gaps between the rungs
+    whole = max(M.helix(P).faces(), key=lambda f: f.area)
+    assert len(whole.inner_wires()) >= 10
+    # a channel separates the front strand from the letters it passes over ...
+    assert letters.distance_to(front) == pytest.approx(P.helix_gap, abs=0.02)
+    # ... while the back strand takes the letters' place without a gap or an overlap
+    assert letters.distance_to(back) < 1e-6
+    assert (letters & back).area < 1e-6 and (front & back).area < 1e-6
 
 
-def test_r4_helix_stands_above_the_letters(parts):
-    f = P.field_thickness
-    for part in parts.values():
-        levels = up_levels(part)
-        assert f + P.relief_height in levels
-        assert f + P.relief_height + P.helix_extra in levels
-        top = section_2d(part, Plane.XY.offset(f + P.relief_height + P.helix_extra / 2))
-        assert_iou_at_least(top & Circle(P.field_r), M.helix(P), 0.995)
+def test_r4_front_strand_over_back_strand(parts):
+    low = P.field_thickness + P.relief_height
+    high = low + P.helix_extra
+    eps = 0.05
     assert P.relief_height + P.helix_extra < P.rim_height      # rim protects the relief
+    for part in parts.values():
+        assert high in up_levels(part)
+        # mid-lobe (t = 1/4, 3/4) both strands are clear of each other and of the letters'
+        # channel: the front one reaches `high`, the back one stops level with the letters
+        for t in (0.25, 0.75):
+            fx, fy = M.strand_point(P, t, front=True)
+            bx, by = M.strand_point(P, t, front=False)
+            assert part.is_inside((fx, fy, high - eps))
+            assert part.is_inside((bx, by, low - eps))
+            assert not part.is_inside((bx, by, low + eps))
+        # at the crossing (t = 1/2) the front strand is on top
+        cx, cy = M.strand_point(P, 0.5, front=True)
+        assert part.is_inside((cx, cy, high - eps))
+        # letters are level with the back strand: top of the J's stem
+        jx, jy = P.monogram_x + M._g(P, (478, 250))[0], P.monogram_y + M._g(P, (478, 250))[1]
+        assert part.is_inside((jx, jy, low - eps)) and not part.is_inside((jx, jy, low + eps))
+
+
+def test_r4_strands_are_tubes(parts):
+    # round cross-section: full height on the centre line, cut away at the top corners
+    r, w = P.helix_round_r, P.helix_strand_w
+    assert 0.3 <= r < w / 2
+    part = parts["medal_grooved"]
+    for front, top in ((True, P.field_thickness + P.relief_height + P.helix_extra),
+                       (False, P.field_thickness + P.relief_height)):
+        for side in (-1, 1):
+            x, y = M.strand_point(P, 0.25, front, off=side * (w / 2 - 0.1))
+            assert not part.is_inside((x, y, top - 0.1))       # the rounded shoulder
+            assert part.is_inside((x, y, top - r - 0.1))       # the wall below it
+    # dots are rounded the same way: the cut ends of the tube
+    dx, dy = (P.monogram_x + M._g(P, M.GLYPH_DOTS[0])[0], P.monogram_y + M._g(P, M.GLYPH_DOTS[0])[1])
+    top = P.field_thickness + P.relief_height + P.helix_extra
+    assert part.is_inside((dx, dy, top - 0.05))
+    assert not part.is_inside((dx + P.helix_dot_d / 2 - 0.1, dy, top - 0.1))
 
 
 # --- R5 wording, R6 star and year --------------------------------------------------------
@@ -286,8 +321,8 @@ def test_r8_motifs_do_not_touch(groups):
     names = sorted(groups)
     for i, a in enumerate(names):
         for b in names[i + 1:]:
-            if {a, b} == {"letters", "helix"}:
-                continue                                       # R4: separated by the channel
+            if {a, b} <= {"letters", "helix_front", "helix_back"}:
+                continue                                       # R4: the monogram's own parts
             d = groups[a].distance_to(groups[b])
             assert d >= 0.8, f"{a} <-> {b}: {d:.2f} mm"
 

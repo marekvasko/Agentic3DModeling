@@ -32,7 +32,8 @@ Print one of them. Both are 90 × 98 × 4.6 mm, about 22 cm³ (≈ 28 g PLA).
 | `diameter` | 90 | mm; the artwork scales with it (not below 80 with a 0.4 mm nozzle) |
 | `field_thickness` | 3.0 | mm, the inner part |
 | `rim_style` | — | `build()` makes both; `medal(Params(rim_style="flat"))` makes one |
-| `rim_height`, `relief_height`, `helix_extra` | 1.6 / 1.0 / 0.4 | mm above the field |
+| `rim_height`, `relief_height`, `helix_extra` | 1.6 / 1.0 / 0.4 | mm: rim and relief above the field, front helix strand above the relief |
+| `helix_strand_w`, `helix_round_r` | 1.6 / 0.5 | mm, strand "tube" diameter and the rounding of its top |
 | `year` | "2026" | split in two halves around the star |
 | `loop` | True | False = plain disc |
 | `loop_slot_w` | 16 | mm, for a 15 mm ribbon |
