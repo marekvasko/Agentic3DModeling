@@ -17,8 +17,8 @@ outline style (with an inlay / groove, or flat all around).
 | Parts | `medal_grooved`, `medal_flat`: the same medal with the two rim styles |
 | Rim, grooved | band 2.2 mm, groove 0.8 mm (open down to the field), bead 1.0 mm wide and 1.0 mm high |
 | Rim, flat | one plain band 4.0 mm wide; the field is the same Ø 82 mm in both |
-| Monogram | J (bar, stem, crescent hook) and F (serif foot, two arms), traced from the reference, 36.9 mm high; the helix goes through both |
-| Helix | two strands Ø 1.6 mm (one sine period: two lobes) with tops rounded R 0.5 so they read as tubes. The **front strand** (left of the lower lobe, right of the upper one, on top at the crossing) stands 0.4 mm above everything, with a 0.5 mm channel in the letters around it. The **back strand** is level with the top of J and F and takes their place where it meets them. Rungs 1.0 mm at 2.1 mm pitch, level with the back strand. Three Ø 2.2 dots at each end, rounded like the strands (cut ends of the tube) |
+| Monogram | traced from the reference image by `trace_reference.py` (brightness threshold → outline of every raised region, ≤ 0.04 mm from the image's contour) into `monogram_trace.json`: J (bar and stem), its hook, F (stem, foot, middle arm), F top arm; 38.6 mm high. See `docs/trace.png` |
+| Helix | as in the image: the **front strand** is one piece and passes over the rest; it stands 0.4 mm above everything else in the monogram. The **back strand** is two pieces, level with the top of J and F; it stops at the letters and does not cross the strip between their stems. 10 rungs, level with the back strand (thickened to ≈ 1 mm). One dot beyond the top end of the front strand and one beyond the lower end of the back strand: the strand's cross-section (user); the image's other five dots are dropped |
 | Wording | "QUIZ" 6.6 mm and "WINNER" 7.0 mm capitals, TeX Gyre Heros Bold |
 | Star row | "— 20 ★ 26 —": star Ø 5.4, year halves 5.6 mm high, rules 5 × 1 mm |
 | Laurels | per side a stem arc with 5 outer + 5 inner leaves (alternating) and a tip leaf, 8.8 × 3.0 mm; right = mirror of left |
@@ -28,6 +28,7 @@ outline style (with an inlay / groove, or flat all around).
 ![preview](docs/preview.png)
 ![detail](docs/detail.png)
 ![front elevation](docs/front_elevation.png)
+![trace over the reference](docs/trace.png)
 
 ## Requirements
 | ID | Requirement | Verified by |
@@ -35,13 +36,13 @@ outline style (with an inlay / groove, or flat all around).
 | R1 | Coaster-sized: Ø 90 mm by default (80–110), diameter configurable; the artwork scales with the field and stays inside it; a plain disc without loop is possible | `test_r1_*` |
 | R2 | Thickness of the inner part (field) configurable, default 3.0 mm; the plate is solid | `test_r2_field_thickness_is_configurable` |
 | R3 | Two rim styles: **grooved** (raised band, groove down to the field, lower thin bead) and **flat** (one plain band); same field radius and identical artwork in both | `test_r3_*` |
-| R4 | JF monogram: J and F as four pieces cut only by the helix; DNA helix (two strands, ≥ 10 rung gaps, 2 × 3 dots) going through them (user, 2nd message): the front strand passes over the back strand and stands 0.4 mm above the letters, with a 0.5 mm channel around it; the back strand is level with the top of J and F, no gap; strands and dots have a round (tube) cross-section; all below the rim | `test_r4_*` |
+| R4 | JF monogram with the DNA helix exactly as in the reference image (user: trace it; "this is perfect" on the traced regions): the traced regions J, hook, F, F arm, front strand, two back-strand pieces, rungs, none overlapping; the front strand is one piece and 0.4 mm higher than letters and back strand; the back strand is in two pieces with nothing in the middle; one dot per strand end (user: drop the other five); all below the rim | `test_r4_*`, `docs/trace.png` |
 | R5 | Wording "QUIZ" over "WINNER", capitals ≥ 5 mm, centred, each on its baseline | `test_r5_wording` |
 | R6 | Five-pointed star, centred; the year "2026" as "20" left and "26" right of it, a rule on each side; the year is a parameter | `test_r6_*` |
 | R7 | Laurel left and right, mirror images, 11 leaves each | `test_r7_laurels` |
 | R8 | Layout: every motif ≥ 1.0 mm inside the rim; motifs ≥ 0.8 mm apart (so they do not fuse in print); every sketch face looks up | `test_r8_*` |
 | R9 | Ribbon loop: slot 16 × 4 mm right through, centred, clear of the disc, 3 mm wall | `test_r9_loop` |
-| R10 | Printability: each part one valid watertight solid, flat back on Z = 0, fits the Ender 3 S1 (≤ 215 mm); no supports (only the back and the 45° bed chamfer look down); field ≥ 2 mm, relief ≥ 0.6 mm high, no feature narrower than 0.8 mm, checked at Ø 90 and Ø 80 with 0.04 mm raster slack | `test_r10_*`, `test_thin_spots_finds_thin_features` |
+| R10 | Printability: each part one valid watertight solid, flat back on Z = 0, fits the Ender 3 S1 (≤ 215 mm); no supports (only the back and the 45° bed chamfer look down); field ≥ 2 mm, relief ≥ 0.6 mm high; no feature narrower than 0.8 mm, checked at Ø 90 and Ø 85 with 0.04 mm raster slack. **Exception, justified:** the monogram follows the image, whose serifs and strand ends taper to points; those tips may be under 0.8 mm for their last 3.5 mm (6 of them at Ø 90). The printer blunts them | `test_r10_*`, `test_thin_spots_finds_thin_features` |
 | R11 | 2D deliverables `front_grooved` / `front_flat` (DXF/SVG/PNG, 1:1) are exactly what stands above the field in the 3D parts | `test_r11_front_elevation_is_the_relief` |
 | R12 | All dimensions are `Params` fields; every artwork length scales with the field | `test_r1_every_artwork_length_scales` + review |
 | R13 | Looks like the reference: proportions and position of monogram, laurels, wording, star row; helix reads as a DNA strand | render only: `docs/preview.png`, `docs/detail.png` — a likeness to a raster image cannot be asserted |
@@ -56,17 +57,21 @@ outline style (with an inlay / groove, or flat all around).
 - **A3 Year** sits in the star row, split around the star ("20 ★ 26"), where the
   reference has two rules; shorter rules are kept outside the digits. `year`, `bar_len`.
 - **A4 Ribbon loop** as in the reference; sized for a 15 mm ribbon. `loop`, `loop_slot_w`.
-- **A5 Monogram** is traced by hand from the raster reference (`GLYPH_*` tables in
-  `model.py`). It is a concept until the user approves the front elevation (§5a).
-  Simplifications: the helix is a regular sine double helix (two lobes), and the leaves have no centre vein (a 0.3 mm groove
-  does not print with a 0.4 mm nozzle).
+- **A5 Monogram** is traced from the raster reference by a script, at the user's
+  request (third message: "take the screenshot of the J and F and outline it"), instead
+  of being redrawn by hand; the user approved the traced regions and chose the dots.
+  This goes beyond §5a (rasters are normally only a guide for a hand-drawn concept).
+  `model.py` reads only the resulting JSON. Outlines are polygons, not arcs, because
+  they follow the image point by point. The helix is a flat relief on two levels; the
+  earlier rounded "tube" strands were dropped with the hand-built helix. The leaves
+  have no centre vein (a 0.3 mm groove does not print with a 0.4 mm nozzle).
 - **A6 Font.** The reference's lettering is a bold geometric sans; TeX Gyre Heros Bold
   (GUST Font License, free to redistribute) is committed in `fonts/`, because the model
   registry image has no system fonts. It is a data file, not a package dependency.
 - **A7 One-sided.** The back is plain and lies on the bed.
 - **A8 PLA**, 0.4 mm nozzle, 0.2 mm layers.
-- **A9 Smallest size.** The artwork scales with the medal; below Ø 80 mm the year digits
-  and rungs drop under 0.8 mm (0.4 mm nozzle).
+- **A9 Smallest size.** The artwork scales with the medal; checked down to Ø 85 mm. Below
+  that the rungs and year digits drop under 0.8 mm (0.4 mm nozzle).
 - **A10 Process.** The user said to go ahead and design, so the front elevation and the
   3D parts come together in one draft PR instead of waiting for sketch approval.
 
@@ -82,17 +87,12 @@ outline style (with an inlay / groove, or flat all around).
   OCCT cannot offset its spline / many-arc outlines. `test_model.py` therefore runs the
   same rule (opening with a Ø 0.8 disc) on a 0.05 mm raster (`thin_spots`), with a test
   that it does find thin features.
-- The 0.5 mm channel between the front strand and the letters is narrower than a
-  0.4 mm nozzle resolves and may close up in print; the strand then reads by its 0.4 mm
-  step alone (`helix_gap`, `helix_extra`). The R 0.5 rounding is two or three 0.2 mm
-  layers: print at 0.12 mm if the tube look matters. Part of R14.
-- The back strand is deliberately flush with the letters; where it borders the J's and
-  the F's stem only the groove of its rounded shoulder shows it.
-- "The dots are the cross section of the helix" (user) is read as: the strands are
-  tubes and the dots their cut ends, so both get the same rounded top. The dots stay
-  Ø 2.2 (`helix_dot_d`), a little larger than the Ø 1.6 strand, as in the reference.
+- The grooves between the helix pieces and the letters are as narrow as in the image
+  (0.2-0.5 mm) and will partly close up in print: the back strand then merges into the
+  letters, which is how the image reads too. The front strand stays readable by its
+  0.4 mm step. Part of R14.
 - Face-up as a coaster, a glass narrower than the field (Ø 82) stands on the relief
-  (highest point: the helix, 0.2 mm below the rim), not on the rim.
+  (highest point: the front strand, 0.2 mm below the rim), not on the rim.
 - `Params` rejects a year that cannot be halved, a relief higher than the rim and
   chamfers larger than the rim band / field. Below about Ø 65 the lug no longer blends
   into the disc and the chamfer fails.

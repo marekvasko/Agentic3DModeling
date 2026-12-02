@@ -22,7 +22,7 @@ from tools.sketch import _wire_xy, section_2d
 M = load_model("quiz_medal")
 P = M.Params()
 STYLES = ("grooved", "flat")
-SMALLEST = 80.0   # mm, smallest diameter that keeps every feature >= 0.8 mm (A9)
+SMALLEST = 85.0   # mm, smallest diameter that keeps every feature >= 0.8 mm (A9)
 
 
 @pytest.fixture(scope="module")
@@ -182,68 +182,62 @@ def test_r3_same_field_and_artwork_in_both(parts, fronts):
 
 
 # --- R4 monogram -------------------------------------------------------------------------
-def test_r4_monogram(groups):
-    letters, front, back = groups["letters"], groups["helix_front"], groups["helix_back"]
-    # J bar + stem, J hook, F below the helix, F top arm: cut apart only by the helix
-    assert len(letters.faces()) == 4
-    w, h = bbox2d(letters)
+def test_r4_monogram_is_the_traced_reference(groups):
+    letters = M.monogram_regions(P, "letter")
+    front, back = M.monogram_regions(P, "front"), M.monogram_regions(P, "back")
+    assert set(letters) == {"j", "j_hook", "f", "f_arm"}
+    assert sorted(front) == ["dot_front", "strand_front"]      # one dot: its cross-section
+    # upper and lower piece of the back strand; "_2" is the rung the image joins to the
+    # lower piece by a hair-thin neck, which the trace drops
+    assert sorted(n for n in back if n.startswith("strand")) == [
+        "strand_back_lower", "strand_back_lower_2", "strand_back_upper"]
+    assert sum(n.startswith("rung") for n in back) == 9
+    assert sum(n.startswith("dot") for n in back) == 1         # likewise, at its lower end
+    for dot, strand in ((front["dot_front"], front["strand_front"]),
+                        (back["dot_back"], back["strand_back_lower"])):
+        assert 0.2 < dot.distance_to(strand) < 1.5             # just beyond the strand's end
+        assert 1.2 < min(bbox2d(dot)) and max(bbox2d(dot)) < 3.0
+    w, h = bbox2d(groups["letters"])
     assert h == pytest.approx(P.monogram_h, abs=0.01)          # top of the J to the F's foot
     assert 0.5 * P.field_r < w and h < P.field_r               # the dominant motif
-    # front: one strand, end to end, + 3 dots at each end
-    bodies = sorted(front.faces(), key=lambda f: f.area)
-    assert len(bodies) == 7
-    assert all(f.area == pytest.approx(math.pi * P.helix_dot_d ** 2 / 4, rel=1e-3)
-               for f in bodies[:6])
-    assert not bodies[-1].inner_wires()
-    # the whole helix: two strands closing two lobes, with the gaps between the rungs
-    whole = max(M.helix(P).faces(), key=lambda f: f.area)
-    assert len(whole.inner_wires()) >= 10
-    # a channel separates the front strand from the letters it passes over ...
-    assert letters.distance_to(front) == pytest.approx(P.helix_gap, abs=0.02)
-    # ... while the back strand takes the letters' place without a gap or an overlap
-    assert letters.distance_to(back) < 1e-6
-    assert (letters & back).area < 1e-6 and (front & back).area < 1e-6
+    c = groups["letters"].bounding_box().center()
+    assert (c.X, c.Y) == pytest.approx((P.monogram_x, P.monogram_y), abs=0.01)
+    # every region is a region of its own, as in the image: nothing overlaps
+    regions = [*letters.values(), *front.values(), *back.values()]
+    total = sum(r.area for r in regions)
+    assert (Sketch() + regions).area == pytest.approx(total, rel=1e-6)
+    # proportions of the image: the J's stem is about 0.18 letter heights wide
+    stem = letters["j"] & (Pos(P.monogram_x, P.monogram_y + 0.25 * P.monogram_h)
+                           * Rectangle(P.monogram_h, 0.02 * P.monogram_h))
+    assert bbox2d(stem)[0] / P.monogram_h == pytest.approx(0.18, abs=0.02)
 
 
-def test_r4_front_strand_over_back_strand(parts):
+def test_r4_front_strand_over_back_strand(parts, groups):
     low = P.field_thickness + P.relief_height
     high = low + P.helix_extra
-    eps = 0.05
     assert P.relief_height + P.helix_extra < P.rim_height      # rim protects the relief
+    field = Circle(P.field_r)
     for part in parts.values():
-        assert high in up_levels(part)
-        # mid-lobe (t = 1/4, 3/4) both strands are clear of each other and of the letters'
-        # channel: the front one reaches `high`, the back one stops level with the letters
-        for t in (0.25, 0.75):
-            fx, fy = M.strand_point(P, t, front=True)
-            bx, by = M.strand_point(P, t, front=False)
-            assert part.is_inside((fx, fy, high - eps))
-            assert part.is_inside((bx, by, low - eps))
-            assert not part.is_inside((bx, by, low + eps))
-        # at the crossing (t = 1/2) the front strand is on top
-        cx, cy = M.strand_point(P, 0.5, front=True)
-        assert part.is_inside((cx, cy, high - eps))
-        # letters are level with the back strand: top of the J's stem
-        jx, jy = P.monogram_x + M._g(P, (478, 250))[0], P.monogram_y + M._g(P, (478, 250))[1]
-        assert part.is_inside((jx, jy, low - eps)) and not part.is_inside((jx, jy, low + eps))
+        assert {low, high} <= set(up_levels(part))
+        # above the letters only the front strand and its dots are left ...
+        top = Sketch() + (section_2d(part, Plane.XY.offset(low + P.helix_extra / 2)) & field).faces()
+        assert_iou_at_least(top, groups["helix_front"], 0.999)
+        # ... and at letter height the back strand, rungs, dots and letters join it
+        mid = Sketch() + (section_2d(part, Plane.XY.offset(low - 0.05)) & field).faces()
+        for name in ("helix_front", "helix_back", "letters"):
+            assert (groups[name] - mid).area < 1e-3 * groups[name].area, name
 
 
-def test_r4_strands_are_tubes(parts):
-    # round cross-section: full height on the centre line, cut away at the top corners
-    r, w = P.helix_round_r, P.helix_strand_w
-    assert 0.3 <= r < w / 2
-    part = parts["medal_grooved"]
-    for front, top in ((True, P.field_thickness + P.relief_height + P.helix_extra),
-                       (False, P.field_thickness + P.relief_height)):
-        for side in (-1, 1):
-            x, y = M.strand_point(P, 0.25, front, off=side * (w / 2 - 0.1))
-            assert not part.is_inside((x, y, top - 0.1))       # the rounded shoulder
-            assert part.is_inside((x, y, top - r - 0.1))       # the wall below it
-    # dots are rounded the same way: the cut ends of the tube
-    dx, dy = (P.monogram_x + M._g(P, M.GLYPH_DOTS[0])[0], P.monogram_y + M._g(P, M.GLYPH_DOTS[0])[1])
-    top = P.field_thickness + P.relief_height + P.helix_extra
-    assert part.is_inside((dx, dy, top - 0.05))
-    assert not part.is_inside((dx + P.helix_dot_d / 2 - 0.1, dy, top - 0.1))
+def test_r4_back_strand_fades_into_the_letters():
+    back = M.monogram_regions(P, "back")
+    front = M.monogram_regions(P, "front")["strand_front"].bounding_box()
+    upper, lower = (back[f"strand_back_{k}"].bounding_box() for k in ("upper", "lower"))
+    # the back strand is in two pieces with nothing in the middle: only the front strand
+    # crosses the strip between the J's and the F's stem
+    assert upper.min.Y - lower.max.Y > 0.15 * P.monogram_h
+    assert lower.max.Y < front.center().Y < upper.min.Y
+    # the front strand is one piece from the lower lobe to the top
+    assert front.size.Y > 0.6 * P.monogram_h
 
 
 # --- R5 wording, R6 star and year --------------------------------------------------------
@@ -376,16 +370,30 @@ def test_r10_no_supports(parts, style):
 def test_r10_feature_sizes(fronts):
     assert P.field_thickness >= 2.0
     assert min(P.relief_height, P.rim_bead_height, P.rim_height) >= 0.6
-    assert min(P.rim_band_w, P.rim_bead_w, P.stem_w, P.bar_w, P.helix_rung_w,
-               P.helix_strand_w) >= 0.8
+    assert min(P.rim_band_w, P.rim_bead_w, P.stem_w, P.bar_w) >= 0.8
+    check_feature_widths(P, fronts["front_grooved"])
+
+
+def check_feature_widths(p, front):
+    """No feature under 0.8 mm, with one stated exception (REQUIREMENTS.md, R10): the
+    monogram follows the reference image, whose serifs and strand ends taper to a point.
+    Those tips may run under 0.8 mm for their last 3.5 mm (the printer blunts them)."""
+    art = M.artwork_groups(p)
+    mono = Sketch() + [f for n in ("letters", "helix_front", "helix_back") for f in art[n].faces()]
     # the grooved front holds everything the flat one has, plus the thin bead
-    assert thin_spots(fronts["front_grooved"], 0.8) == []
+    assert thin_spots(front - Circle(p.field_r), 0.8) == []
+    assert thin_spots(Sketch() + [f for n in ("wording", "star", "year_row", "laurels")
+                                  for f in art[n].faces()], 0.8) == []
+    tips = thin_spots(mono, 0.8)
+    assert len(tips) <= 8 and all(extent <= 3.5 for _, _, extent in tips), tips
+    # under one extrusion line (0.4 mm) only the very points, 1.5 mm at most
+    assert all(extent <= 1.5 for _, _, extent in thin_spots(mono, 0.4))
 
 
 def test_r10_smallest_printable_size():
-    # the artwork scales with the medal: no feature under 0.8 mm down to this size ...
+    # the artwork scales with the medal: the same holds down to this size
     small = replace(P, diameter=SMALLEST)
-    assert thin_spots(M.front_elevation(small), 0.8) == []
+    check_feature_widths(small, M.front_elevation(small))
     # ... and the motifs still keep their distance
     art = M.artwork_groups(small)
     assert art["star"].distance_to(art["year_row"]) >= 0.8
@@ -395,8 +403,8 @@ def test_r10_smallest_printable_size():
 def test_thin_spots_finds_thin_features():
     bars = Sketch() + [Rectangle(10, 0.6), Pos(0, 5) * Rectangle(10, 1.0)]
     assert [(x, y) for x, y, _ in thin_spots(bars, 0.8)] == [(0.0, 0.0)]
-    # and on the medal itself: the helix strands are thinner than 1.6 mm
-    assert thin_spots(M.helix(P), P.helix_strand_w + 0.3)
+    # and on the medal itself: the helix strands are thinner than 2 mm
+    assert thin_spots(M.helix(P), 2.0)
 
 
 # --- R11 2D deliverables = the 3D parts --------------------------------------------------

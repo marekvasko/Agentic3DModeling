@@ -1,0 +1,171 @@
+"""Trace the JF + DNA monogram from the reference image -> ``monogram_trace.json``.
+
+    uv run python -m models.quiz_medal.trace_reference
+
+The user asked for the monogram to follow the reference image as it is. The raised gold
+of the image is much lighter than the field, so a brightness threshold separates it
+cleanly; each connected region (J, hook, F, F arm, the helix strands, rungs, dots) is
+outlined, simplified and written as a polygon in units of the letter height (top of the
+J to the foot of the F), origin at the centre of the letters, Y up.
+
+``model.py`` only reads the JSON (standard library); this script is a tool like
+``drawings.py`` and is run by hand when the reference or the settings below change.
+It also writes ``docs/trace.png``: the traced outlines over the image, to check them.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+from contourpy import contour_generator
+from PIL import Image
+from scipy import ndimage
+
+HERE = Path(__file__).parent
+REFERENCE = HERE / "references" / "medal_reference.jpg"
+OUT = HERE / "monogram_trace.json"
+CROP = (490, 170, 1010, 640)   # px of the reference: the monogram with its dots
+UPSCALE = 4                    # the crop is enlarged before thresholding (smoother edges)
+BLUR = 3.0                     # px (enlarged), Gaussian blur before the threshold
+THRESHOLD = 165                # mean RGB: raised gold is above, field and grooves below
+MIN_AREA = 1500                # px2 (enlarged): smaller specks are noise
+SIMPLIFY = 1.5                 # px (enlarged) = 0.04 mm on a 90 mm medal
+RUNG_GROW = 7                  # px (enlarged) up and down: rungs are 0.65-0.75 mm in the
+#                                image, about 1 mm with this (a 0.4 mm nozzle needs 0.8)
+MIN_WIDTH = 8                  # px (enlarged) = 0.2 mm on a 90 mm medal: only hair-thin
+#                                slivers are trimmed. The tapering tips of serifs and
+#                                strand ends are kept as drawn (REQUIREMENTS.md, R10)
+
+# A pixel (enlarged crop, x right / y down) inside each region, with its role:
+#   letter - J and F;  front - the strand that passes over the other, and the dot at
+#   its end;  back - the two pieces of the other strand, the rungs, the dot at its end.
+REGIONS = {
+    "j": ("letter", (912, 357)), "j_hook": ("letter", (468, 1391)),
+    "f": ("letter", (1226, 985)), "f_arm": ("letter", (1905, 537)),
+    "strand_front": ("front", (976, 783)),
+    "dot_front": ("front", (1547, 135)),
+    "strand_back_upper": ("back", (1117, 606)), "strand_back_lower": ("back", (669, 1541)),
+    "rung_1": ("back", (1468, 299)), "rung_2": ("back", (1362, 366)),
+    "rung_3": ("back", (1413, 437)), "rung_4": ("back", (1189, 509)),
+    "rung_5": ("back", (1177, 591)), "rung_6": ("back", (1014, 861)),
+    "rung_7": ("back", (867, 944)), "rung_9": ("back", (740, 1123)),
+    "rung_10": ("back", (729, 1207)),
+    "dot_back": ("back", (477, 1603)),
+}
+# rung 8 of the image is joined to the lower back strand and comes with it.
+# Dots (user): only the one next to each strand end is kept, as that strand's
+# cross-section; the image's other three at the bottom and two at the top are dropped.
+
+
+def simplify(pts: np.ndarray, eps: float) -> np.ndarray:
+    """Ramer-Douglas-Peucker on an open run of points."""
+    if len(pts) < 3:
+        return pts
+    a, b = pts[0], pts[-1]
+    d = b - a
+    n = np.hypot(*d)
+    rel = pts - a
+    dist = np.abs(d[0] * rel[:, 1] - d[1] * rel[:, 0]) / n if n else np.hypot(*rel.T)
+    i = int(dist.argmax())
+    if dist[i] <= eps:
+        return np.array([a, b])
+    return np.vstack([simplify(pts[: i + 1], eps)[:-1], simplify(pts[i:], eps)])
+
+
+def closed_simplify(ring: np.ndarray, eps: float) -> np.ndarray:
+    """RDP on a closed ring (first point repeated at the end is dropped)."""
+    ring = ring[:-1] if np.allclose(ring[0], ring[-1]) else ring
+    far = int(np.hypot(*(ring - ring[0]).T).argmax())       # split at two far-apart points
+    return np.vstack([simplify(ring[: far + 1], eps)[:-1],
+                      simplify(np.vstack([ring[far:], ring[:1]]), eps)[:-1]])
+
+
+def opened(comp: np.ndarray, r: float) -> np.ndarray:
+    """Morphological opening with a disc of radius r: drops what is narrower than 2 r."""
+    core = ndimage.distance_transform_edt(comp) >= r
+    return ndimage.distance_transform_edt(~core) < r
+
+
+def area(ring: np.ndarray) -> float:
+    x, y = ring.T
+    return 0.5 * float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))
+
+
+def main() -> None:
+    im = Image.open(REFERENCE).convert("RGB").crop(CROP)
+    im = im.resize((im.width * UPSCALE, im.height * UPSCALE), Image.Resampling.LANCZOS)
+    lum = np.asarray(im).astype(float).mean(axis=2)
+    mask = ndimage.gaussian_filter(lum, BLUR) > THRESHOLD
+    labels, _ = ndimage.label(mask)
+
+    rings: dict[str, tuple[str, list[np.ndarray]]] = {}
+    for name, (role, (sx, sy)) in REGIONS.items():
+        lab = labels[sy, sx]
+        assert lab, f"{name}: seed {sx, sy} is not on a raised region"
+        comp = labels == lab
+        assert comp.sum() >= MIN_AREA, name
+        if name.startswith("rung"):
+            comp = ndimage.binary_dilation(comp, np.ones((3, 1), bool), iterations=RUNG_GROW)
+        # trimming a needle-thin neck can split a region: every piece is kept
+        pieces, n = ndimage.label(opened(comp, MIN_WIDTH / 2))
+        sizes = ndimage.sum_labels(np.ones_like(pieces), pieces, range(1, n + 1))
+        kept = [i + 1 for i in np.argsort(-sizes) if sizes[i] >= MIN_AREA / 3]
+        assert kept, f"{name} is narrower than MIN_WIDTH everywhere"
+        for k, piece in enumerate(kept):
+            # sub-pixel outline of the softened piece (outer ring first, then holes)
+            soft = ndimage.gaussian_filter((pieces == piece).astype(float), 1.5)
+            lines = contour_generator(z=soft).lines(0.5)
+            loops = sorted((closed_simplify(np.asarray(ln), SIMPLIFY) for ln in lines),
+                           key=lambda r: -abs(area(r)))
+            loops = [r for r in loops if abs(area(r)) >= MIN_AREA / 10 and len(r) >= 3]
+            rings[name if k == 0 else f"{name}_{k + 1}"] = (role, loops)
+            print(f"  {name}{'' if k == 0 else f'_{k + 1}'}: {int(sizes[piece - 1])} px2, "
+                  f"{len(loops) - 1} hole(s)")
+
+    # letter frame: top of the J to the foot of the F, hook tip to the F's arm
+    letter_pts = np.vstack([r for role, loops in rings.values() if role == "letter"
+                            for r in loops[:1]])
+    lo, hi = letter_pts.min(axis=0), letter_pts.max(axis=0)
+    centre, height = (lo + hi) / 2, hi[1] - lo[1]
+
+    def norm(ring: np.ndarray) -> list[list[float]]:
+        out = (ring - centre) / height * np.array([1, -1])   # Y up
+        if area(out) < 0:                                    # counter-clockwise
+            out = out[::-1]
+        return [[round(float(x), 5), round(float(y), 5)] for x, y in out]
+
+    data = {
+        "source": f"references/{REFERENCE.name}, crop {CROP}, x{UPSCALE}, "
+                  f"threshold {THRESHOLD}",
+        "unit": "letter height (top of the J to the foot of the F); origin = centre of "
+                "the letters; Y up",
+        "letter_height_px": round(float(height) / UPSCALE, 2),
+        "regions": [{"name": name, "role": role, "outer": norm(loops[0]),
+                     "holes": [norm(h) for h in loops[1:]]}
+                    for name, (role, loops) in rings.items()],
+    }
+    OUT.write_text(json.dumps(data, separators=(",", ":")) + "\n")
+    n = sum(len(r["outer"]) + sum(map(len, r["holes"])) for r in data["regions"])
+    print(f"{OUT}: {len(data['regions'])} regions, {n} points, "
+          f"letter height {data['letter_height_px']} px of the reference")
+
+    fig, ax = plt.subplots(figsize=(10, 9), dpi=110)
+    ax.imshow(im)
+    colour = {"letter": "#00e5ff", "front": "#ff2d2d", "back": "#39ff14"}
+    for role, loops in rings.values():
+        for r in loops:
+            ax.plot(*np.vstack([r, r[:1]]).T, color=colour[role], lw=1.0)
+    ax.set_axis_off()
+    ax.set_title("trace over the reference: letters cyan, front strand red, back green",
+                 fontsize=9)
+    fig.savefig(HERE / "docs" / "trace.png", bbox_inches="tight")
+    plt.close(fig)
+
+
+if __name__ == "__main__":
+    main()
