@@ -2,7 +2,7 @@
 
 | File | What | Source / licence |
 |---|---|---|
-| `acroterion_photo.jpg` | Plaster reconstruction (1990) of the floral central akroterion of the Parthenon, with the original marble fragments set in (tinted). Acropolis Museum, Athens. Cropped to the akroterion (crop x 1000–3010, y 180–3520 of the 3970 × 5225 px original), then halved to 1005 × 1670 px | [Wikimedia Commons: Marble Acroterion of the Parthenon, Acropolis Museum, Athens, Greece.jpg](https://commons.wikimedia.org/wiki/File:Marble_Acroterion_of_the_Parthenon,_Acropolis_Museum,_Athens,_Greece.jpg), CC0 |
+| `acroterion_photo.jpg` | Plaster reconstruction (1990) of the floral central akroterion of the Parthenon, with the original marble fragments set in (tinted). Acropolis Museum, Athens. Cropped to the akroterion at full resolution: x 1000–3010, y 180–3520 of the 3970 × 5225 px original (2010 × 3340 px) | [Wikimedia Commons: Marble Acroterion of the Parthenon, Acropolis Museum, Athens, Greece.jpg](https://commons.wikimedia.org/wiki/File:Marble_Acroterion_of_the_Parthenon,_Acropolis_Museum,_Athens,_Greece.jpg), CC0 |
 | `trace_outline.py` | Masks the plaster out of the photo and writes the outline as a DXF in mm. The script documents each step | generated here |
 | `acroterion_outline.dxf` | Traced silhouette, 300 mm tall: foot at y = −150, axis at x = 0. **This is the reference the model imports** | output of `trace_outline.py` |
 
@@ -16,6 +16,13 @@ then serves as an ordinary vector reference. Check it with
 **Known weak spot:** the acanthus leaves at the bottom stand in front of a whitish city
 skyline. Their mask has small holes and ragged edges, to be reworked later. A small
 museum fixing bracket near the axis (y ≈ −3 mm) is also in the mask.
+
+**Other views (local only).** `views/` holds photos the user collected for the 3D
+relief: side, oblique and from-below views of the cast and close-ups of original
+fragments (fluted crown bands, sheath leaves). Their licences are unknown, so they are
+git-ignored and never committed. One of them, a frontal photo on a plain grey
+background, would give a much cleaner mask of the acanthus leaves; switching the trace
+to it needs a photo with a known licence.
 
 ## Background
 - 437–432 BC, Pheidias' workshop. About 27 fragments of one or two central floral akroteria survive, in the Acropolis Museum and the British Museum. The estimated original height is 3.9–4.0 m (Danner 1988; Korres 1994).

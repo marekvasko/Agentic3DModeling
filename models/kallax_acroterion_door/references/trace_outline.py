@@ -43,12 +43,12 @@ OUT = HERE / "acroterion_outline.dxf"
 
 WARM_THRESHOLD = 5.0   # R - B above this is plaster
 BLUR_PX = 1.0          # gaussian sigma on the warmth map
-APEX_Y = 28            # px, top of the apex in the photo
-FOOT_Y = 1650          # px, top edge of the plinth (foot of the acanthus)
+APEX_Y = 56            # px, top of the apex in the photo
+FOOT_Y = 3300          # px, top edge of the plinth (foot of the acanthus)
 MOTIF_H = 300.0        # mm, motif height the outline is written for
-MIN_W = 1.2            # mm, denoise: narrowest opening / material kept
-MIN_HOLE = 4.0         # mm2, smaller openings are filled
-SIMPLIFY = 0.15        # mm, Douglas-Peucker tolerance
+MIN_W = 0.5            # mm, denoise only: narrowest opening / material kept
+MIN_HOLE = 1.5         # mm2, smaller openings are filled (speckle)
+SIMPLIFY = 0.1         # mm, Douglas-Peucker tolerance
 
 
 def _disk(r_px: float) -> np.ndarray:
