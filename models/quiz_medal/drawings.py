@@ -41,7 +41,7 @@ def draw_face(ax, part, p, title: str, zoom: tuple[float, float, float, float] |
                                      facecolors=np.clip(GOLD[None, :] * shade[keep][order, None], 0, 1),
                                      edgecolors="face", linewidths=0.15))
     x0, x1, y0, y1 = zoom or (-p.radius - 2, p.radius + 2, -p.radius - 2,
-                              p.radius + (p.loop_rise if p.loop else 0) + 2)
+                              p.radius + p.loop_rise + 2)
     ax.set_xlim(x0, x1)
     ax.set_ylim(y0, y1)
     ax.set_aspect("equal")

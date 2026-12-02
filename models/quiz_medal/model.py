@@ -35,10 +35,13 @@ from build123d import (
     RectangleRounded,
     Rot,
     Sketch,
+    SlotArc,
     Text,
     TextAlign,
+    Vertex,
     chamfer,
     extrude,
+    fillet,
     loft,
     make_face,
     make_hull,
@@ -50,6 +53,7 @@ from build123d import (
 FONT = Path(__file__).parent / "fonts" / "texgyreheros-bold.otf"
 
 EDGE_STYLES = ("helix", "plain")
+HANG_STYLES = ("slot", "lug", "none")
 EDGE_SAMPLES = 12   # cross-sections per twist of an edge strand (the loft is smooth between)
 TRACE = Path(__file__).parent / "monogram_trace.json"
 
@@ -74,8 +78,15 @@ class Params:
     edge_groove_depth: float = 0.4  # mm, depth of the V (w / 2 = 45 deg sides, no support)
     edge_chamfer: float = 0.6       # mm, top outer edge
     bed_chamfer: float = 0.4        # mm, bottom outer edge (hides elephant foot)
-    # --- ribbon loop ---
-    loop: bool = True               # False = plain disc (pure coaster)
+    # --- hang point ---
+    hang: str = "slot"              # "slot": an arced hole inside the medal, just under
+    #                                 the rim; "lug": a tab with a slot on top of the
+    #                                 disc; "none": plain disc (pure coaster)
+    hang_slot_w: float = 3.5        # mm, width of the arced slot (its ends are round)
+    hang_slot_len: float = 18.0     # mm, overall length along its middle
+    hang_slot_gap: float = 1.0      # mm, field left between the slot and the rim
+    hang_slot_fillet: float = 0.8   # mm, rounding of the slot's edges, face and back
+    # the lug (hang = "lug"):
     loop_slot_w: float = 16.0       # mm, slot for a 15 mm ribbon / lanyard
     loop_slot_h: float = 4.0        # mm
     loop_slot_r: float = 1.2        # mm, slot corner radius
@@ -141,6 +152,10 @@ class Params:
     leaf_w: float = 3.0             # mm
     stem_w: float = 1.0             # mm
     def __post_init__(self) -> None:
+        if self.hang not in HANG_STYLES:
+            raise ValueError(f"hang must be one of {HANG_STYLES}, got {self.hang!r}")
+        if self.hang_slot_fillet >= min(self.hang_slot_w / 2, self.field_thickness / 2):
+            raise ValueError("hang_slot_fillet must be under half the slot width / field thickness")
         if self.edge_style not in EDGE_STYLES:
             raise ValueError(f"edge_style must be one of {EDGE_STYLES}, got {self.edge_style!r}")
         if self.edge_groove_depth > self.edge_groove_w / 2 + 1e-9:
@@ -184,8 +199,15 @@ class Params:
 
     @property
     def loop_rise(self) -> float:
-        """Top of the lug above the disc's edge."""
+        """Top of the lug above the disc's edge (0 without a lug)."""
+        if self.hang != "lug":
+            return 0.0
         return self.loop_gap + self.loop_slot_h + self.loop_wall
+
+    @property
+    def hang_slot_r(self) -> float:
+        """Radius of the arced slot's middle line."""
+        return self.field_r - self.hang_slot_gap - self.hang_slot_w / 2
 
 
 # Every artwork length of Params: the fields art_params() scales with the field radius.
@@ -214,10 +236,19 @@ def loop_slot(p: Params) -> Sketch:
     return Pos(0, p.radius + p.loop_gap + p.loop_slot_h / 2) * slot
 
 
+def hang_slot(p: Params) -> Sketch:
+    """The arced hole to hang the medal by: it follows the rim at the top of the field,
+    with round ends."""
+    half = math.degrees((p.hang_slot_len - p.hang_slot_w) / p.hang_slot_r) / 2
+    return Sketch() + SlotArc(CenterArc((0, 0), p.hang_slot_r, 90 - half, 2 * half), p.hang_slot_w)
+
+
 def outline(p: Params) -> Sketch:
-    """Silhouette: the disc, plus the ribbon lug with its slot."""
+    """Silhouette: the disc with its hang point (arced slot, or lug with its slot)."""
     disc = Sketch() + Circle(p.radius)
-    if not p.loop:
+    if p.hang == "slot":
+        return disc - hang_slot(p)
+    if p.hang == "none":
         return disc
     # the lug starts inside the rim band, so its lower corners vanish in the disc
     lug_w = p.loop_slot_w + 2 * p.loop_wall
@@ -231,7 +262,7 @@ def edge_twists(p: Params) -> tuple[float, int, float]:
     degrees. It runs counter-clockwise from one side of the ribbon lug to the other (all
     the way round without a loop), in a whole number of twists."""
     lug = p.loop_slot_w / 2 + p.loop_wall + p.edge_groove_w
-    skip = 2 * math.degrees(math.asin(lug / p.radius)) if p.loop else 0.0
+    skip = 2 * math.degrees(math.asin(lug / p.radius)) if p.hang == "lug" else 0.0
     arc = 360 - skip
     n = max(1, round(math.radians(arc) * p.radius / p.edge_period))
     return 90 + skip / 2, n, arc / n
@@ -493,6 +524,15 @@ def medal(p: Params) -> Part:
     body = chamfer(top.outer_wire().edges(), p.edge_chamfer)
     bottom = body.faces().sort_by(Axis.Z)[0]
     body = chamfer(bottom.outer_wire().edges(), p.bed_chamfer)
+    if p.hang == "slot":
+        # round the slot's rim on the face and on the back: the edges of its wall
+        # of the slot (the horizontal edges that lie on its outline; picked by position,
+        # since the plate's top and bottom faces have several other holes' edges)
+        rim = hang_slot(p).face().outer_wire()
+        edges = [e for e in body.edges()
+                 if e.bounding_box().size.Z < p.hang_slot_fillet / 100
+                 and rim.distance_to(Vertex((e @ 0.5).X, (e @ 0.5).Y, 0)) < p.hang_slot_fillet / 100]
+        body = fillet(edges, p.hang_slot_fillet)
     if p.edge_style == "helix":
         body -= edge_cutters(p)          # while the body is still a plain disc
     relief = Sketch() + [f for name in ("letters", "helix_back", "wording", "star", "year_row",

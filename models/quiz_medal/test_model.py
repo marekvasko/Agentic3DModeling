@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from build123d import Axis, Circle, Plane, Pos, Rectangle, Sketch, mirror
+from build123d import Axis, Circle, Plane, Pos, Rectangle, Sketch, Vertex, mirror
 from matplotlib.path import Path as MplPath
 from scipy import ndimage
 
@@ -17,6 +17,7 @@ from tools.checks import (
     bbox,
     bbox2d,
 )
+from tools.mesh import to_trimesh
 from tools.registry import load_model
 from tools.sketch import _wire_xy, iou, section_2d
 
@@ -128,7 +129,7 @@ def test_r1_every_artwork_length_scales():
 
 
 def test_r1_plain_coaster_without_loop():
-    part = M.medal(replace(P, loop=False))
+    part = M.medal(replace(P, hang="none"))
     assert bbox(part)[:2] == pytest.approx((90, 90), abs=0.01)
     assert_single_body(part)
 
@@ -383,19 +384,64 @@ def test_r8_faces_look_up(fronts):
     assert all(f.normal_at().Z > 0.999 for sk in fronts.values() for f in sk.faces())
 
 
-# --- R9 ribbon loop ----------------------------------------------------------------------
-def test_r9_loop(parts):
-    for part in parts.values():
-        cut = section_2d(part, Plane.XY.offset(P.thickness / 2))
-        holes = cut.faces()[0].inner_wires()
-        assert len(cut.faces()) == 1 and len(holes) == 1       # the slot goes right through
-        bb = holes[0].bounding_box()
-        assert (bb.size.X, bb.size.Y) == pytest.approx((P.loop_slot_w, P.loop_slot_h), abs=1e-3)
-        assert bb.center().X == pytest.approx(0, abs=1e-6)
-        assert bb.min.Y >= P.radius + P.loop_gap - 1e-6        # clear of the disc's rim
-        assert cut.bounding_box().max.Y - bb.max.Y == pytest.approx(P.loop_wall, abs=1e-3)
-    assert P.loop_wall >= 2.0                                  # structural wall
-    assert P.loop_slot_w >= 15.5                               # 15 mm ribbon
+# --- R9 hang point ---------------------------------------------------------------------
+def test_r9_inset_arced_slot(parts):
+    # user: the hang point inset into the medal, an arced hole with round ends, its
+    # edges rounded inside on both sides
+    assert P.hang == "slot"
+    part = parts["medal"]
+    assert bbox(part)[:2] == pytest.approx((90, 90), abs=0.01)     # nothing sticks out
+    slot = M.hang_slot(P)
+    w, r_mid, fil = P.hang_slot_w, P.hang_slot_r, P.hang_slot_fillet
+    # an arc that follows the rim: both long sides are arcs about the medal's centre,
+    # the two ends half circles
+    edges = slot.faces()[0].outer_wire().edges()
+    assert all(e.geom_type.name == "CIRCLE" for e in edges)
+    assert {round(e.radius, 3) for e in edges} == {
+        round(w / 2, 3), round(r_mid - w / 2, 3), round(r_mid + w / 2, 3)}
+    mid_len = slot.area / w - (math.pi / 4 - 1) * w                # area = w * straight + disc
+    assert mid_len == pytest.approx(P.hang_slot_len, rel=0.01)
+    c = slot.bounding_box().center()
+    assert c.X == pytest.approx(0, abs=1e-6) and c.Y > 0           # top, centred
+    # inside the field, a little field left to the rim, clear of the artwork
+    assert r_mid + w / 2 == pytest.approx(P.field_r - P.hang_slot_gap)
+    assert P.hang_slot_gap >= fil
+    assert min(slot.distance_to(g) for g in M.artwork_groups(P).values()) >= 1.5
+    # through the whole plate
+    for z in (fil + 0.05, P.field_thickness / 2, P.field_thickness - fil - 0.05):
+        hole = Sketch() + Circle(P.field_r) - section_2d(part, Plane.XY.offset(z))
+        assert_iou_at_least(hole, slot, 0.998)
+    assert not part.is_inside((0, r_mid, P.field_thickness / 2))
+    # rounded on the face and on the back: at the slot's edge the corner is gone,
+    # by the fillet radius, and the hole is wider there than in the middle
+    for z in (0.05, P.field_thickness - 0.05):
+        for r in (r_mid + w / 2 + 0.2, r_mid - w / 2 - 0.2):       # outer and inner side
+            assert not part.is_inside((0, r, z))
+            assert part.is_inside((0, r, P.field_thickness / 2))
+    for r in (r_mid + w / 2 + fil + 0.1, r_mid - w / 2 - fil - 0.1):
+        assert part.is_inside((0, r, 0.05)) and part.is_inside((0, r, P.field_thickness - 0.05))
+    assert w >= 3.0 and P.hang_slot_len >= 15                      # ribbon / split ring
+
+
+def test_r9_lug_still_available():
+    p = replace(P, hang="lug")
+    part = M.medal(p)
+    assert_valid_solid(part)
+    assert_single_body(part)
+    assert bbox(part)[1] == pytest.approx(90 + p.loop_rise, abs=0.01)
+    cut = section_2d(part, Plane.XY.offset(p.thickness - p.edge_chamfer - 0.1))
+    rim = max(cut.faces(), key=lambda f: f.area)
+    holes = sorted(rim.inner_wires(), key=lambda wr: wr.length)
+    bb = holes[0].bounding_box()                                   # the lug's slot
+    assert (bb.size.X, bb.size.Y) == pytest.approx((p.loop_slot_w, p.loop_slot_h), abs=1e-3)
+    assert bb.min.Y >= p.radius + p.loop_gap - 1e-6
+    with pytest.raises(ValueError):
+        replace(P, hang="hook")
+    # with a lug the edge helix leaves the lug's stretch plain and covers the rest
+    start, n, step = M.edge_twists(p)
+    lug_half = math.degrees(math.asin((p.loop_slot_w / 2 + p.loop_wall) / p.radius))
+    assert start - 90 > lug_half and 90 + 360 - (start + n * step) > lug_half
+    assert n * step > 320
 
 
 # --- R10 printability --------------------------------------------------------------------
@@ -409,7 +455,10 @@ def test_r10_printable(parts):
     assert part.bounding_box().min.Z == pytest.approx(0, abs=1e-6)
     # flat back on the bed: everything but the engraving (and the bed chamfer's width)
     back = sum(f.area for f in part.faces().filter_by(Axis.Z).group_by(Axis.Z)[0])
-    assert back == pytest.approx(M.outline(P).area - M.back_art(P).area, rel=0.02)
+    chamfer_ring = math.pi * (P.radius ** 2 - (P.radius - P.bed_chamfer) ** 2)
+    slot_rim = M.hang_slot(P).faces()[0].outer_wire().length * P.hang_slot_fillet
+    flat = M.outline(P).area - M.back_art(P).area - chamfer_ring - slot_rim
+    assert back == pytest.approx(flat, rel=0.005)
 
 
 def test_r10_no_supports(parts):
@@ -423,6 +472,10 @@ def test_r10_no_supports(parts):
                 # flat and looking straight down: the back, or a ceiling of the
                 # engraving in the back (narrow bridges, R15)
                 assert f.bounding_box().max.Z <= P.back_depth + 1e-6
+            elif M.hang_slot(P).distance_to(Vertex(f.center().X, f.center().Y, 0)) < 1.0:
+                # the rounded back edge of the hang slot (user: rounded on both sides):
+                # a short overhang, hang_slot_fillet wide, on the first layers
+                assert f.bounding_box().max.Z <= P.hang_slot_fillet + 1e-6
             else:
                 # sloping: the bed chamfer and the upper walls of the edge grooves (R16),
                 # none steeper than 45 deg
@@ -479,6 +532,14 @@ def wall_point(p, turns, sign, inset, dz=0.0):
     return (r * math.cos(a), r * math.sin(a), M.edge_height(p, turns, sign) + dz)
 
 
+def solid_at(part, point):
+    """Material at `point`? OCCT's point classifier now and then answers wrongly for a
+    single point beside the B-spline groove walls (seen on 2 of 576 probes, each time
+    between correct neighbours), so three points 0.01 mm apart along Z vote."""
+    x, y, z = point
+    return sum(part.is_inside((x, y, z + dz)) for dz in (-0.01, 0.0, 0.01)) >= 2
+
+
 def test_r16_edge_helix(parts):
     # user: a double helix as V-grooves, twisting all the way round the outside
     assert P.edge_style == "helix"
@@ -486,33 +547,59 @@ def test_r16_edge_helix(parts):
     start, n, step = M.edge_twists(P)
     d, w, amp = P.edge_groove_depth, P.edge_groove_w, P.edge_swing
     assert math.radians(step) * P.radius == pytest.approx(P.edge_period, rel=0.05)
-    assert n >= 20 and n * step > 320                          # all around ...
-    lug_half = math.degrees(math.asin((P.loop_slot_w / 2 + P.loop_wall) / P.radius))
-    assert start - 90 > lug_half and 90 + 360 - (start + n * step) > lug_half   # ... but the lug
+    # all the way round: the hang slot is inside the medal, so nothing interrupts the edge
+    assert n >= 20 and n * step == pytest.approx(360)
     # two strands that wind around each other: apart, crossing, apart and swapped
     assert M.edge_height(P, 0, 1) - M.edge_height(P, 0, -1) == pytest.approx(2 * amp)
     assert M.edge_height(P, 0.25, 1) == pytest.approx(M.edge_height(P, 0.25, -1))
     assert M.edge_height(P, 0.5, -1) - M.edge_height(P, 0.5, 1) == pytest.approx(2 * amp)
     # in the part: on each strand a groove exactly edge_groove_depth deep, a V in section
     # (half as deep a quarter width off its line), solid wall between the strands
-    for k in (0, 3, n // 2, n - 1):                            # twists all around
+    for k in (0, n // 2, n - 1):                               # (all around: next test)
         # clear of the crossings (1/4, 3/4); 0.01 / 0.99: right beside a joint of two twists
         for frac in (0.01, 0.1, 0.4, 0.5, 0.9, 0.99):
             t = k + frac
             for sign in (1, -1):
-                assert not part.is_inside(wall_point(P, t, sign, d - 0.06))
-                assert part.is_inside(wall_point(P, t, sign, d + 0.06))
-                assert not part.is_inside(wall_point(P, t, sign, d / 2 - 0.06, dz=w / 4))
-                assert part.is_inside(wall_point(P, t, sign, d / 2 + 0.08, dz=w / 4))
+                assert not solid_at(part, wall_point(P, t, sign, d - 0.06))
+                assert solid_at(part, wall_point(P, t, sign, d + 0.06))
+                assert not solid_at(part, wall_point(P, t, sign, d / 2 - 0.06, dz=w / 4))
+                assert solid_at(part, wall_point(P, t, sign, d / 2 + 0.08, dz=w / 4))
         mid = (M.edge_height(P, k, 1) + M.edge_height(P, k, -1)) / 2
         a = math.radians(start + k * step)
         r = P.radius - 0.05
-        assert part.is_inside((r * math.cos(a), r * math.sin(a), mid))
+        assert solid_at(part, (r * math.cos(a), r * math.sin(a), mid))
     # the grooves stay on the flat of the wall, between the two edge chamfers
     assert M.edge_height(P, 0, 1) + w / 2 <= P.thickness - P.edge_chamfer + 1e-9
     assert M.edge_height(P, 0, -1) - w / 2 >= P.bed_chamfer - 1e-9
     # printable sideways: 45 deg V, wide enough for two layers each side
     assert d <= w / 2 + 1e-9 and w >= 0.8
+
+
+def test_r16_edge_helix_runs_all_around(parts):
+    # user: is the helix there all around the medal? The bottom of each V-groove is the
+    # only place on the wall at radius R - depth. Looking at the part's mesh, there must
+    # be such points in every 5 degrees of the circumference, for both strands, with no
+    # gap anywhere (the hang slot is inside the medal and does not interrupt the edge).
+    mesh = to_trimesh(parts["medal"], tolerance=0.02, angular_tolerance=0.1)
+    v = mesh.vertices
+    r = np.hypot(v[:, 0], v[:, 1])
+    on_wall = (v[:, 2] > P.bed_chamfer + 0.05) & (v[:, 2] < P.thickness - P.edge_chamfer - 0.05)
+    deep = v[on_wall & (np.abs(r - (P.radius - P.edge_groove_depth)) < 0.02)]
+    assert len(deep) > 1000
+    angle = np.degrees(np.arctan2(deep[:, 1], deep[:, 0])) % 360
+    counts, _ = np.histogram(angle, bins=72, range=(0, 360))
+    assert counts.min() >= 4, f"no groove around {np.flatnonzero(counts < 4) * 5} deg"
+    # and they are where the two strands should be, at every angle
+    start, _, step = M.edge_twists(P)
+    turns = ((angle - start) % 360) / step
+    z0 = (P.bed_chamfer + P.thickness - P.edge_chamfer) / 2
+    expected = P.edge_swing * np.abs(np.cos(2 * np.pi * turns))
+    assert np.abs(np.abs(deep[:, 2] - z0) - expected).max() < 0.03
+    above = deep[:, 2] > z0 + 0.3 * P.edge_swing
+    below = deep[:, 2] < z0 - 0.3 * P.edge_swing
+    for half in (above, below):                                # both strands, all around
+        c, _ = np.histogram(angle[half], bins=24, range=(0, 360))
+        assert c.min() >= 2
 
 
 def test_r16_edge_grooves_are_smooth(parts):
@@ -578,11 +665,13 @@ def test_r15_back_engraving(parts, fronts):
     # inset into the bed side, mirrored there so that it reads when the medal is turned
     # over: the cut 0.1 mm above the bed is the outline minus the mirrored art
     cut = section_2d(part, Plane.XY.offset(P.back_depth / 2))
-    removed = (Sketch() + Circle(P.field_r)) - cut
+    field = Sketch() + Circle(P.field_r - 10)                  # clear of the hang slot
+    removed = field - cut
     assert_iou_at_least(removed, mirror(art, Plane.YZ), 0.995)
     assert iou(removed, art) < 0.9                             # not the unmirrored text
-    assert (Sketch() + Circle(P.field_r) - section_2d(part, Plane.XY.offset(
-        P.back_depth + 0.05))).area < 1e-6                     # and no deeper
+    deeper = Sketch() + Circle(P.field_r - 10) - section_2d(part, Plane.XY.offset(
+        P.back_depth + 0.05))
+    assert deeper.area < 1e-6                                  # and no deeper
     assert 0.3 <= P.back_depth <= 0.6
 
 

@@ -7,7 +7,8 @@ laurels, "QUIZ WINNER", a star and the year, inside a flat rim.
 
 ## Part
 
-`medal`: 90 × 98 × 4.6 mm, about 22 cm³ (≈ 28 g PLA).
+`medal`: Ø 90 × 4.6 mm, about 22 cm³ (≈ 27 g PLA). It hangs by an arced slot inside the
+medal, just under the rim.
 
 ## Print
 
@@ -35,8 +36,9 @@ laurels, "QUIZ WINNER", a star and the year, inside a flat rim.
 | `edge_period`, `edge_amplitude` | 12 / 1.1 | mm, length of one twist along the edge and swing of each strand |
 | `edge_groove_w`, `edge_groove_depth` | 0.8 / 0.4 | mm, the V-groove |
 | `year` | "2026" | split in two halves around the star |
-| `loop` | True | False = plain disc |
-| `loop_slot_w` | 16 | mm, for a 15 mm ribbon |
+| `hang` | "slot" | "slot": arced hole inside the medal; "lug": tab on top; "none": plain disc |
+| `hang_slot_w`, `hang_slot_len`, `hang_slot_fillet` | 3.5 / 18 / 0.8 | mm, the arced slot and the rounding of its edges |
+| `loop_slot_w` | 16 | mm, slot of the lug, for a 15 mm ribbon |
 
 ## 2D deliverables
 
