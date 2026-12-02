@@ -39,17 +39,20 @@ show which holes take which module. Hole columns/rows are numbered as on the sto
    **Flush-cut every pin to ≤ 1.5 mm** behind the board.
 3. **BME280 leads.** Solder four ≈ 40 mm wires from the board to the BME280 header pin
    tips.
-4. **Antenna first**, into the empty tray: stick it flat on the inside of the right-hand
-   side wall (right when you look at the display with USB-C up), its upper end 6.5 mm
-   below the USB-end wall, its long edge just under the rim groove. Solder blob facing
-   into the case and in the upper half (away from the tape face); the coax then leaves
-   towards the sensor end.
-5. **Battery** into the pocket, pushed towards the sensor end, **lead end at the USB
+4. **Battery** into the pocket, pushed towards the sensor end, **lead end at the USB
    end**. The leads lie in the space behind the block there and come up in the right
    corner.
-6. **Carrier** onto the ledges above the battery. Its top right corner notch is open to
+5. **Carrier** onto the ledges above the battery. Its top right corner notch is open to
    the edge: slip the battery leads in sideways. Its right edge has a second notch for
    the antenna's solder blob.
+6. **Antenna after the carrier**: push it down between the carrier's right edge and the
+   right-hand side wall (right when you look at the display with USB-C up) until it lies
+   flat on the wall, its upper end about 8 mm below the USB-end wall, its long edge just
+   under the rim groove. Solder blob facing into the case, in the upper half (away from
+   the tape face) and in the carrier's notch; the coax then leaves towards the sensor
+   end. No glue is needed: it stays in place (tried by the user on a printed case). It
+   must go in after the carrier - the carrier plate does not pass the solder blob once
+   the antenna is in place.
 7. **Board + BME280 together:** lower the board onto the carrier rails (USB-C into its
    slot) while sliding the BME280 breakout, sensor facing the vented end wall, into the
    bay rails with its pins in the partition slot. Lead the coax from the blob a few mm

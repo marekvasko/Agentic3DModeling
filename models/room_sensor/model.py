@@ -386,7 +386,7 @@ def antenna_zone(p: Params, L: Layout) -> tuple[float, float, float, float]:
     wall is cut back to a post at each end to make the wall flat."""
     a = p.parts.antenna
     y1 = min(L.ym1 - p.lead_notch_l - p.antenna_lead_gap,  # clear of the battery leads
-             L.py1 - p.antenna_ledge_top)                 # battery held at both ends
+             L.py1 - p.antenna_ledge_top)                 # leaves a ledge post at the USB end
     z1 = L.z_fi - p.lip_h - p.antenna_under_lip
     return y1 - a.l - 2 * p.antenna_fit, y1, z1 - a.w - p.antenna_fit, z1
 

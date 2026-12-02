@@ -1,6 +1,6 @@
 # room_sensor — requirements
 
-Issues: #10 (original), #17 (more vents at the sensor, lip-free BME280 mount, battery-lead route). Components: #9 (`models/electronic_components`, where the user's photos and
+Issues: #10 (original), #17 (more vents at the sensor, BME280 rail mount, battery-lead route). Components: #9 (`models/electronic_components`, where the user's photos and
 all part dimensions and their sources live).
 
 A compact, tape-mounted case for a battery-powered wireless room sensor: temperature +
@@ -34,7 +34,7 @@ outside" so the other parts' heat does not affect it; battery on the back; no op
 | Antenna | (#17) the 42 × 20 mm FPC antenna is stuck flat on the inside of the **right-hand side wall**, at the USB / XIAO end, from just above the pocket floor to just under the cover's snap lip. The carrier ledge on that wall is cut back to a post at each end. Its solder blob sits above the battery in a notch of the carrier rail; the feed is level with the connector strip, so the coax runs ≈ 55 mm of its 70 mm: a few mm down the notch, onto the board, along the strip, up to the U.FL; the spare 15 mm stows in the strip |
 | Radar | behind a 1.0 mm zone of the cover, 4.0 mm air gap, nothing else in front |
 | Battery connection | (#17) JST-PH 2-pin side-entry header (S2B-PH) on the board in the connector strip, mouth to the right. The battery leads come up through the carrier's top right corner notch from a 5 mm lead space behind the battery's lead end, run under the radar's corner into the strip, and the plug slides into the header sideways — with everything assembled except the cover |
-| Mount | flat 47 × 64 mm back for two strips of 19 mm foam tape (keep the sensor end free), or lying on a long side. Standing on the sensor-bay end blocks the end-wall vents |
+| Mount | flat 46.8 × 69.1 mm back for two strips of 19 mm foam tape (keep the sensor end free), or lying on a long side. Standing on the sensor-bay end blocks the end-wall vents |
 
 ![layout](docs/layout.png)
 ![sections](docs/sections.png)
@@ -64,8 +64,8 @@ outside" so the other parts' heat does not affect it; battery on the back; no op
   tape it. With the bay at the right, the antenna wall is on top.
 - **A2 Perfboard is cut** (user: fine) to 40 × 53.3 mm from a stock 40 × 60 board: sawn
   2.54 mm outside the first and the last hole row; all 14 × 20 holes remain. A narrower or shorter board would
-  **not** shrink the case: width (battery 40.5 + play + two 1 mm carrier ledges = 43.0)
-  and length (battery 52.5 + play) are set by the battery; the modules need 43.2 × 50.4.
+  **not** shrink the case: the width (battery 40.5 + play + two 1 mm carrier ledges = 43.0)
+  is set by the battery and the length by the module stack (see *Envelope*).
 - **A3 Headers stay** on the modules (user, for handling and soldering); pins are flush-cut to ≤ 1.5 mm
   behind the board (`pin_stub`) after soldering.
 - **A4 Radar gap**: Hi-Link's radome guide asks for a 6.2 mm air gap (λ/2) and a wall of
@@ -76,8 +76,9 @@ outside" so the other parts' heat does not affect it; battery on the back; no op
 - **A6 PETG**, 0.4 mm nozzle, 0.2 mm layers.
 - **A7 Component dimensions** are those of `electronic_components`. BME280 breakout and
   antenna are scaled from the user's ruler photos (± 0.3 / ± 1 mm); several pin offsets
-  and heights are still estimates (#9). The antenna has 0.6 mm of play in the 43.2 mm
-  bay: if it is longer than 42.5 mm, trim the bare FPC margin or widen `step_w`.
+  and heights are still estimates (#9). The antenna lies in a 43.0 mm zone between the two
+  ledge posts on the side wall (`antenna_fit` each end): if it is longer, trim the bare
+  FPC margin or raise `antenna_fit`.
 - **A8 Snap fit**: the lips are rigid; the 1.6 mm tray walls must flex 0.35 mm at
   mid-span. Unverifiable in CAD - if too tight/loose change `bead`. The right lip is
   shorter (nothing may sit in front of the radar); a plain tab at the top wall supports
@@ -85,7 +86,7 @@ outside" so the other parts' heat does not affect it; battery on the back; no op
   high band - accepted, a thicker wall would cost 0.4 mm of width.
 - **A9 Opening in the partition**: only the slot the BME280 header pins sit in
   (≤ 15 mm² of 1000 mm²).
-- **A10 Sensor bay** (user: acceptable). The BME280 has it to itself. The sensor is 37 mm from the XIAO; the display's lower edge (backlight)
+- **A10 Sensor bay** (user: acceptable). The BME280 has it to itself. The sensor is 42 mm from the XIAO; the display's lower edge (backlight)
   is ≈ 8 mm away behind the partition; the battery's lead end is behind the same
   partition (warm only while charging).
 - **A14 Back vents are in the tape face.** Keep tape off the last 8 mm at the sensor end.
@@ -95,15 +96,22 @@ outside" so the other parts' heat does not affect it; battery on the back; no op
   needs only 5–10 m, typically 5 m line of sight to the router; that is a small fraction
   of the antenna's free-air range, so the loss is accepted. Not verifiable in CAD -
   check the Wi-Fi RSSI on the first build.
-- **A17 Coax**: 70 mm from solder joint to U.FL plug (user measured); the route needs
-  ≈ 55 mm.
 - **A16 Connector strip** (user, #17): three empty hole rows, 8.7 mm. The 5.9 mm header
   sits on rows 8 / 9 with 0.5 mm to the XIAO's lower edge and 2.2 mm to the display;
   each pin is bent 0.27 mm (2.0 mm pitch into 2.54 mm holes). The case is 5.2 mm longer
   than the battery alone would need; that length is the battery leads' space.
+- **A17 Coax**: 70 mm from solder joint to U.FL plug (user measured); the route needs
+  ≈ 55 mm.
 - **A18 JST-PH details**: body 5.9 × 7.6 × 4.8 mm from the JST datasheet; the pin
   position in the body and the mated plug's outline (3 mm out of the mouth, 7 mm of
   travel to insert) are estimates.
+- **A19 The antenna goes in after the carrier** (user, tried on a printed case): the
+  film is pushed down between the carrier edge and the side wall and stays there without
+  glue. In CAD the rigid carrier plate cannot pass the antenna's solder blob (the blob
+  notch is cut only above the plate) and the seated plate is 0.05 mm from the blob, so
+  the reverse order - antenna first, carrier dropped in - does not work. The blob position
+  is scaled from a photo (± 1 mm); if a blob sits lower than modelled, cut the notch
+  through the plate (`feed_notch`). Verified by print, not by a test.
 - **A11 The fits radar-to-display (0.43 mm) and radar pin row** follow from the 2.54 mm
   grid and cannot be widened without another hole row.
 - **A12 One header type** (2.54 mm spacer) is assumed under all three board modules.

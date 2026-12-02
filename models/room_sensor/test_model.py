@@ -230,7 +230,7 @@ def test_r5_partition_separates_the_bay(printed):
     solid = (_ivol(printed["base"], wall) + _ivol(printed["cover"], wall)) / wall.volume
     assert solid >= 0.965, f"partition only {solid:.1%} closed"
     assert P.partition_t >= 1.2
-    # what stays open: the pins' own slot height and the coax notch
+    # what stays open: the pins' own slot height
     sx0, sx1, _ = M.pin_slot(P, L)
     pins_h = CP.bme.header.pin_w + 2 * P.pin_slot_play
     open_mm2 = (sx1 - sx0) * pins_h
@@ -466,7 +466,7 @@ def test_r9_flat_back_for_tape(parts):
     m = to_trimesh(parts["base"], 0.05, 0.2)
     down = (m.face_normals[:, 2] < -0.99) & (np.abs(m.triangles_center[:, 2]) < 1e-3)
     area = m.area_faces[down].sum()
-    assert area >= 0.96 * L.width * L.height     # less the 11 back vent slots
+    assert area >= 0.97 * L.width * L.height     # R9; less the 11 back vent slots
     assert L.width >= 2 * 19 and L.height >= 50     # two strips of 19 mm tape, 50 long
 
 
