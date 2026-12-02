@@ -750,10 +750,12 @@ def build(p: Params | None = None) -> dict[str, Part]:
 def _to_wall(part: Part) -> Part:
     """Case frame -> repo assembly frame (Z up, front at -Y).
 
-    AGENTS.md 3a rule 8: all parts are modelled as assembled, in one common frame - but
-    that frame is the case frame (Z out of the wall, see the module docstring), in which
-    the Z stack and the print orientation of ``base`` are natural. So ``assembly()``
-    applies this one rigid turn to everything instead of returning the parts untouched;
+    Deviation from AGENTS.md section 3a rule 8, accepted by the user (issue #25): all
+    parts are modelled as assembled, in one common frame - but that frame is the case
+    frame (Z out of the wall, see the module docstring), in which the Z stack and the
+    print orientation of ``base`` are natural, not the repo's Z-up assembly frame. So
+    ``assembly()`` applies this one rigid turn to everything instead of returning the
+    parts untouched;
     ``build()`` only lays ``carrier`` and ``cover`` on the bed."""
     return Rot(90, 0, 0) * part
 
