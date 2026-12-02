@@ -23,8 +23,8 @@ from build123d import (
     Align,
     Box,
     Circle,
-    Cylinder,
     GridLocations,
+    Locations,
     Part,
     Pos,
     Rectangle,
@@ -88,15 +88,24 @@ class PinHeader:
     pin_w: float = 0.64        # square pin
     pin_len: float = 6.0       # pin length below the spacer (before trimming)
     pin_up: float = 1.4        # pin stub + solder joint above the module PCB
+    pcb_hole_d: float = 1.0    # plated hole a pin is soldered into (module outline sketch)
 
 
 HEADER = PinHeader()
 
 
-def _row(n: int, pitch: float, cx: float, cy: float, along: str = "x") -> list[XY]:
-    """``n`` pin centres on a line through (cx, cy), centred on it."""
-    off = [(i - (n - 1) / 2) * pitch for i in range(n)]
-    return [(cx + o, cy) for o in off] if along == "x" else [(cx, cy + o) for o in off]
+def _grid_xy(x_pitch: float, y_pitch: float, nx: int, ny: int,
+             cx: float = 0.0, cy: float = 0.0) -> list[XY]:
+    """The (x, y) of an ``nx`` x ``ny`` ``GridLocations`` centred on (cx, cy).
+
+    This is what ``pins()`` / ``holes()`` hand to tests and enclosures. Order: column by
+    column from -X, each from -Y upwards (callers rely on it). A count below 1 gives no
+    points (``GridLocations`` itself refuses it), so a pin-less module still builds.
+    """
+    if nx < 1 or ny < 1:
+        return []
+    return [(loc.position.X, loc.position.Y)
+            for loc in Pos(cx, cy) * GridLocations(x_pitch, y_pitch, nx, ny)]
 
 
 # ------------------------------------------------------------------------- modules
@@ -133,8 +142,7 @@ class XiaoEsp32C3:
     def pins(self) -> list[XY]:
         cy = self.l / 2 - self.first_pin_from_usb_edge \
             - (self.pins_per_side - 1) / 2 * self.header.pitch
-        return (_row(self.pins_per_side, self.header.pitch, -self.row_spacing / 2, cy, "y")
-                + _row(self.pins_per_side, self.header.pitch, self.row_spacing / 2, cy, "y"))
+        return _grid_xy(self.row_spacing, self.header.pitch, 2, self.pins_per_side, 0, cy)
 
     def blocks(self) -> list[Block]:
         ant = -self.l / 2
@@ -174,20 +182,27 @@ class Ld2410s:
     first_pin_from_edge: float = 1.62  # OT2 pin centre from the -X edge (antenna side up)
     chip_w: float = 5.0        # radar SoC (QFN) on the antenna side
     chip_h: float = 0.9
+    chip_cx: float = 0.5       # radar SoC centre in the module frame (estimate)
+    chip_cy: float = 1.5
+    passives_w: float = 6.0    # square area taken by the small parts (estimate)
     passives_h: float = 0.6    # small parts on the antenna side
+    passives_cx: float = 4.5   # centre of that area in the module frame (estimate)
+    passives_cy: float = -5.0
     radome_gap_ideal: float = 6.2  # Hi-Link radome guide: air gap = n x 6.2 mm (+-1.2)
     radome_wall_max: float = 1.0   # ... and plastic <= lambda/8 (about 1 mm) or about 3.7 mm
     header: PinHeader = HEADER
 
     def pins(self) -> list[XY]:
         cx = -self.w / 2 + self.first_pin_from_edge + (self.n_pins - 1) / 2 * self.header.pitch
-        return _row(self.n_pins, self.header.pitch, cx,
-                    self.l / 2 - self.pin_row_from_edge)
+        return _grid_xy(self.header.pitch, 0, self.n_pins, 1,
+                        cx, self.l / 2 - self.pin_row_from_edge)
 
     def blocks(self) -> list[Block]:
         return [
-            Block("radar_soc", 0.5, 1.5, self.chip_w, self.chip_w, self.t, self.chip_h),
-            Block("passives", 4.5, -5.0, 6.0, 6.0, self.t, self.passives_h),
+            Block("radar_soc", self.chip_cx, self.chip_cy, self.chip_w, self.chip_w,
+                  self.t, self.chip_h),
+            Block("passives", self.passives_cx, self.passives_cy, self.passives_w,
+                  self.passives_w, self.t, self.passives_h),
         ]
 
     def holes(self) -> list[Hole]:
@@ -223,7 +238,8 @@ class Gmt130:
     header: PinHeader = HEADER
 
     def pins(self) -> list[XY]:
-        return _row(self.n_pins, self.header.pitch, 0.0, self.l / 2 - self.pin_row_from_edge)
+        return _grid_xy(self.header.pitch, 0, self.n_pins, 1,
+                        0, self.l / 2 - self.pin_row_from_edge)
 
     def blocks(self) -> list[Block]:
         return [
@@ -237,8 +253,8 @@ class Gmt130:
                      self.t + self.glass_h, 0.0)
 
     def holes(self) -> list[Hole]:
-        return [Hole("mount", sx * self.hole_dx / 2, sy * self.hole_dy / 2, self.hole_d)
-                for sx in (-1, 1) for sy in (-1, 1)]
+        return [Hole("mount", x, y, self.hole_d)
+                for x, y in _grid_xy(self.hole_dx, self.hole_dy, 2, 2)]
 
     @property
     def top_h(self) -> float:
@@ -266,7 +282,8 @@ class GyBme280:
     header: PinHeader = HEADER
 
     def pins(self) -> list[XY]:
-        return _row(self.n_pins, self.header.pitch, 0.0, self.l / 2 - self.pin_row_from_edge)
+        return _grid_xy(self.header.pitch, 0, self.n_pins, 1,
+                        0, self.l / 2 - self.pin_row_from_edge)
 
     def blocks(self) -> list[Block]:
         return [Block("bme280", self.sensor_cx, self.sensor_cy, self.sensor_w, self.sensor_w,
@@ -289,6 +306,8 @@ class Lipo104050:
     l: float = 50.0            # cell body length (Y), nominal
     t: float = 10.0            # thickness, nominal
     pcm_l: float = 2.0         # protection PCB + tape beyond the cell body (Y)
+    pcm_inset: float = 2.0     # protection PCB narrower than the cell, per side (X, estimate)
+    pcm_t_frac: float = 0.5    # protection PCB height as a fraction of t, centred (estimate)
     w_max: float = 40.5        # worst case incl. tolerance and tape
     l_max: float = 52.5        # worst case overall length incl. protection PCB
     t_max: float = 10.0        # worst case thickness when new
@@ -317,6 +336,7 @@ class Perfboard:
     mount_d: float = 2.0       # 4 corner mounting holes
     mount_inset: float = 2.4   # mounting hole centre from both edges
     corner_r: float = 1.0
+    cut_overshoot: float = 1.0 # the snap band sticks out of the board edges by this
 
     @property
     def margin_x(self) -> float:
@@ -331,6 +351,19 @@ class Perfboard:
         """Hole centre in the *uncut* board frame (origin = board centre); row 0 at +Y."""
         return (-self.w / 2 + self.margin_x + col * self.pitch,
                 self.l / 2 - self.margin_y - row * self.pitch)
+
+    def grid_holes(self) -> GridLocations:
+        """Every hole of the solder grid.
+
+        No offset: ``margin_x`` / ``margin_y`` are derived from w, l and the hole counts,
+        so the grid is centred on the board for every board (``hole_xy`` of the middle
+        column / row is always (0, 0)).
+        """
+        return GridLocations(self.pitch, self.pitch, self.cols, self.rows)
+
+    def mount_holes(self) -> GridLocations:
+        """The four corner mounting holes."""
+        return GridLocations(self.w - 2 * self.mount_inset, self.l - 2 * self.mount_inset, 2, 2)
 
 
 @dataclass(frozen=True)
@@ -372,13 +405,14 @@ class JstPhSide2:
     pin_from_back: float = 1.6     # pin row from the rear face (estimate)
     pin_w: float = 0.5
     pin_len: float = 3.4       # pin below the body (before trimming)
+    pin_embed: float = 0.5     # pin length modelled inside the body (keeps one solid)
     plug_w: float = 5.8        # mated PHR-2 plug outside the mouth (X) - estimate
     plug_h: float = 4.0        # ... (Z) - estimate
     plug_out: float = 3.0      # ... length sticking out of the mouth - estimate
     plug_travel: float = 7.0   # free length in front of the mouth needed to insert it
 
     def pins(self) -> list[XY]:
-        return _row(self.n_pins, self.pitch, 0.0, 0.0)
+        return _grid_xy(self.pitch, 0, self.n_pins, 1)
 
 
 @dataclass(frozen=True)
@@ -415,45 +449,67 @@ SOURCES: dict[str, str] = {
 }
 
 
+# -------------------------------------------------------------------- 2D outlines
+def _board(c) -> Sketch:
+    """PCB outline of a module minus its mounting holes (shared by the 2D and 3D views)."""
+    sk = Sketch() + RectangleRounded(c.w, c.l, c.corner_r)
+    # a loop, not a pattern: every Hole carries its own diameter (instances differ in
+    # shape); the circles are collected and cut in one boolean
+    holes = [Pos(h.cx, h.cy) * Circle(h.d / 2) for h in c.holes()]
+    return sk - holes if holes else sk
+
+
+def outline(c) -> Sketch:
+    """Top view of a module: PCB outline minus mounting holes and header pin holes."""
+    return _board(c) - Locations(*c.pins()) * Circle(c.header.pcb_hole_d / 2)
+
+
+def perfboard_outline(c: Perfboard | None = None,
+                      snap_rows: tuple[int, int] | None = None) -> Sketch:
+    """Top view of the prototype board (see ``perfboard``): outline minus every hole."""
+    c = c or Perfboard()
+    sk = Sketch() + RectangleRounded(c.w, c.l, c.corner_r)
+    sk -= c.grid_holes() * Circle(c.hole_d / 2) + c.mount_holes() * Circle(c.mount_d / 2)
+    if snap_rows is not None:
+        y_top = c.hole_xy(0, snap_rows[0])[1]
+        y_bot = c.hole_xy(0, snap_rows[1])[1]
+        sk &= Pos(0, (y_top + y_bot) / 2) * Rectangle(c.w + 2 * c.cut_overshoot, y_top - y_bot)
+    return sk
+
+
 # ----------------------------------------------------------------------- 3D bodies
-def _pcb(c, holes: bool = True) -> Part:
-    body = extrude(RectangleRounded(c.w, c.l, c.corner_r), c.t)
-    if holes:
-        for h in c.holes():
-            body -= Pos(h.cx, h.cy, 0) * Cylinder(h.d / 2, c.t * 3)
-    return body
+def _header(c) -> list[Part]:
+    """Plastic spacers and pins below the PCB (pin stubs above it), one of each per pin.
 
-
-def _header(c) -> Part:
-    """Plastic spacer strip(s) and pins below the PCB, stubs above it."""
+    Returns the shapes unfused: ``module()`` joins them with the PCB in one boolean.
+    """
     hd: PinHeader = c.header
-    pins = c.pins()
-    part = Part()
-    for x, y in pins:
-        part += Pos(x, y, -hd.spacer_h) * Box(
-            hd.spacer_w, hd.spacer_w, hd.spacer_h, align=(Align.CENTER, Align.CENTER, Align.MIN))
-        part += Pos(x, y, -hd.spacer_h - hd.pin_len) * Box(
-            hd.pin_w, hd.pin_w, hd.spacer_h + hd.pin_len + c.t + hd.pin_up,
-            align=(Align.CENTER, Align.CENTER, Align.MIN))
-    return part
+    below = (Align.CENTER, Align.CENTER, Align.MIN)
+    spacer = Box(hd.spacer_w, hd.spacer_w, hd.spacer_h, align=below)
+    pin = Box(hd.pin_w, hd.pin_w, hd.spacer_h + hd.pin_len + c.t + hd.pin_up, align=below)
+    at_pins = Locations(*c.pins())
+    return (Pos(0, 0, -hd.spacer_h) * at_pins * spacer
+            + Pos(0, 0, -hd.spacer_h - hd.pin_len) * at_pins * pin)
 
 
 def module(c, header: bool = True) -> Part:
     """3D reference body of a PCB module in its module frame."""
-    part = _pcb(c)
-    for b in c.blocks():
-        part += Pos(b.cx, b.cy, b.z0) * Box(
-            b.sx, b.sy, b.h, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    # a loop, not a pattern: the blocks differ in size (shape), not only in position;
+    # they are collected and fused with the PCB (and the header) in one boolean
+    parts = [Pos(b.cx, b.cy, b.z0) * Box(b.sx, b.sy, b.h,
+                                         align=(Align.CENTER, Align.CENTER, Align.MIN))
+             for b in c.blocks()]
     if header:
-        part += _header(c)
-    return part
+        parts += _header(c)
+    return extrude(_board(c), c.t) + parts
 
 
 def battery(c: Lipo104050 | None = None) -> Part:
     """Pouch cell lying flat: Z = 0 on its back, protection PCB at +Y."""
     c = c or Lipo104050()
     cell = extrude(Pos(0, -c.pcm_l / 2) * RectangleRounded(c.w, c.l, c.corner_r), c.t)
-    pcm = Pos(0, c.l_total / 2 - c.pcm_l / 2, c.t / 2) * Box(c.w - 4, c.pcm_l, c.t * 0.5)
+    pcm = Pos(0, c.l_total / 2 - c.pcm_l / 2, c.t / 2) * Box(
+        c.w - 2 * c.pcm_inset, c.pcm_l, c.t * c.pcm_t_frac)
     return cell + pcm
 
 
@@ -464,32 +520,20 @@ def perfboard(c: Perfboard | None = None, snap_rows: tuple[int, int] | None = No
     ``b``; rows ``a+1 .. b-1`` remain (the usual way to shorten a perfboard).
     """
     c = c or Perfboard()
-    sk = Sketch() + RectangleRounded(c.w, c.l, c.corner_r)
-    cx, cy = c.hole_xy((c.cols - 1) / 2, (c.rows - 1) / 2)
-    sk -= Pos(cx, cy) * GridLocations(c.pitch, c.pitch, c.cols, c.rows) * Circle(c.hole_d / 2)
-    for sx in (-1, 1):
-        for sy in (-1, 1):
-            sk -= Pos(sx * (c.w / 2 - c.mount_inset), sy * (c.l / 2 - c.mount_inset)) \
-                * Circle(c.mount_d / 2)
-    if snap_rows is not None:
-        y_top = c.hole_xy(0, snap_rows[0])[1]
-        y_bot = c.hole_xy(0, snap_rows[1])[1]
-        sk &= Pos(0, (y_top + y_bot) / 2) * Rectangle(c.w + 1, y_top - y_bot)
-    return extrude(sk, c.t)
+    return extrude(perfboard_outline(c, snap_rows), c.t)
 
 
 def jst_header(c: JstPhSide2 | None = None, plug: bool = False, pin_len: float | None = None) -> Part:
     """Side-entry header in its header frame; ``plug=True`` adds the mated plug."""
     c = c or JstPhSide2()
-    part = Pos(0, -c.pin_from_back, 0) * Box(c.w, c.l, c.h, align=(Align.CENTER, Align.MIN, Align.MIN))
+    body = Pos(0, -c.pin_from_back, 0) * Box(c.w, c.l, c.h, align=(Align.CENTER, Align.MIN, Align.MIN))
     n = c.pin_len if pin_len is None else pin_len
-    for x, y in c.pins():
-        part += Pos(x, y, -n) * Box(c.pin_w, c.pin_w, n + 0.5,
-                                    align=(Align.CENTER, Align.CENTER, Align.MIN))
+    pin = Box(c.pin_w, c.pin_w, n + c.pin_embed, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    parts = Pos(0, 0, -n) * Locations(*c.pins()) * pin
     if plug:
-        part += Pos(0, c.l - c.pin_from_back, (c.h - c.plug_h) / 2) * Box(
-            c.plug_w, c.plug_out, c.plug_h, align=(Align.CENTER, Align.MIN, Align.MIN))
-    return part
+        parts.append(Pos(0, c.l - c.pin_from_back, (c.h - c.plug_h) / 2) * Box(
+            c.plug_w, c.plug_out, c.plug_h, align=(Align.CENTER, Align.MIN, Align.MIN)))
+    return body + parts
 
 
 def antenna(c: FpcAntenna | None = None) -> Part:
@@ -497,17 +541,6 @@ def antenna(c: FpcAntenna | None = None) -> Part:
     feed = Pos(c.feed_cx, c.feed_cy, c.t) * Box(
         c.feed_w, c.feed_l, c.feed_h, align=(Align.CENTER, Align.CENTER, Align.MIN))
     return extrude(RectangleRounded(c.w, c.l, c.corner_r), c.t) + feed
-
-
-# -------------------------------------------------------------------- 2D outlines
-def outline(c) -> Sketch:
-    """Top view of a module: PCB outline minus mounting holes and header pin holes."""
-    sk = Sketch() + RectangleRounded(c.w, c.l, c.corner_r)
-    for h in c.holes():
-        sk -= Pos(h.cx, h.cy) * Circle(h.d / 2)
-    for x, y in c.pins():
-        sk -= Pos(x, y) * Circle(0.5)
-    return sk
 
 
 # ---------------------------------------------------------------- repo entry points
@@ -536,6 +569,8 @@ def assembly(p: Params | None = None) -> dict[str, Part]:
     p = p or Params()
     out: dict[str, Part] = {}
     x = y = row_h = 0.0
+    # a loop, not a pattern: every part is different and its place depends on the sizes
+    # of the ones before it (row packing); nothing is combined, so there is no boolean
     for name, part in catalogue(p).items():
         bb = part.bounding_box()
         if x + bb.size.X > p.layout_row_w:      # wrap to the next row
@@ -551,5 +586,5 @@ def sketches(p: Params | None = None) -> dict[str, Sketch]:
     out = {c.name: outline(c) for c in (p.xiao, p.radar, p.display, p.bme)}
     b = p.battery
     out[b.name] = Sketch() + RectangleRounded(b.w, b.l_total, b.corner_r)
-    out[p.board.name] = Sketch() + perfboard(p.board).faces().sort_by()[0]
+    out[p.board.name] = perfboard_outline(p.board)
     return out

@@ -89,6 +89,154 @@ STL/STEP, so `tools/build.py` also writes `exports/<model>/viewer/<scene>.json` 
 scene per printable part (as it lies on the bed) and `assembly` when the model has
 `assembly()` (`ref_*` geometry translucent). Viewer data is not part of the zip.
 
+## Build tree
+
+Beside the canvas, **Build tree** shows what the model's `build()` did, step by step,
+in the order Python evaluated it:
+
+- a *function* row for every function of the model's source that made geometry
+  (`base`, `_box`, ...), holding the steps made inside it;
+- a *step* row for every build123d call made from model code that yields a shape:
+  `Box(...)`, `a - b` (cut), `Pos(...) * shape` (place), `extrude(...)`, `fillet(...)`.
+
+A row shows the call's arguments (without those left at their default) and the size of
+its result. Selecting it shows the source line, the result (type, bounding box, volume or
+area), the time it took, a link to the line on GitHub, and *made from*: the earlier
+steps whose results went into it. In a part's scene the tree is cut down to the steps
+that part is made of, found by following those links back from the part; `assembly`
+shows the whole `build()`.
+
+![Build tree beside the 3D view, one cut step selected](registry-build-tree.png)
+
+Model scripts are not changed or annotated for this. `tools/build.py` runs `build()`
+under a profile hook (`sys.setprofile`, `tools/buildtree.py`) that records the calls
+entering model code and build123d, and writes `exports/<model>/buildtree.json`. What
+follows from that:
+
+- a function with a cached result (`lru_cache`) appears where it actually ran, once;
+- generators, comprehensions and lambdas belong to the function they are written in;
+- model code written in build123d's *builder mode* (`with BuildPart() as bp:`) gets its
+  steps listed, but without the links between them (the builder passes shapes on
+  internally), so a part's scene shows little more than the final `bp.part`. Models
+  here are written in algebra mode (`a + b`, `Pos(...) * shape`; AGENTS.md §2);
+- only `build()` is recorded, not `assembly()` or `sketches()`;
+- what build123d does inside a step is not shown, and neither are selections
+  (`.edges()`, `.filter_by()`, ...);
+- a part that reaches `build()`'s result without a recorded step (say, built with raw
+  OCP calls) has no tree of its own; its scene shows the whole tree. A shape changed
+  through an attribute (`shape.position = ...`) is not a step either;
+- a tree stops at 20 000 nodes (functions that made no geometry do not count) and
+  says so; parts finished after that point have no tree of their own;
+- capturing never fails a build: if it goes wrong the model is exported without a tree.
+
+Besides what the page shows, `buildtree.json` (format 1, described field by field at
+the top of `tools/buildtree.py`) records what a viewer of step geometry needs:
+
+- `inputs` of a step are in operand order (`a - b`: a, then b), and `target` names the
+  one that is worked on (what is cut, added to, placed, filleted); the other inputs are
+  the tools. `target` is left out when no recorded step made that operand, so do not
+  read `inputs[0]` as the target;
+- `count` of a `pattern` step (`GridLocations(...) * shape` and the other location
+  patterns: one step for all copies);
+- `placement` of a `place` step: position (mm) and rotation (degrees) as numbers;
+- `output` of a function: the step that made the shape it returned, so a closed function
+  can stand for one operation;
+- `parts.<name>`: `result`, the part's last step, and `nodes`, everything it is made of.
+
+Readers ignore fields they do not know; the page shows no tree (and no error) for a
+`format` other than the one it reads. `trace_build` also hands the shapes of the steps
+to `tools/build.py` (`{step id: shape}`), which makes the step view from them.
+
+Like viewer data, the tree is not part of the zip. Every version gets one, old commits
+included, because the registry builds all of them with its current `tools/`.
+
+## Step view
+
+Selecting a step in the build tree shows that step in the 3D view instead of the scene:
+
+| Object | Drawn | What it is |
+|---|---|---|
+| `kept` | as the part | what the step left as it was |
+| `removed` | red, translucent | what was in the step's target before and is gone after (the hole of a cut, not the whole tool) |
+| `added` | green | what is new after the step (the boss of a fuse, the fillet in an inside corner, all of an extrusion) |
+| `before` | grey, translucent | where a placed / moved shape was, or the sketch an extrusion started from |
+| `result` | blue | a new object (`Box(...)`), a placed shape, or a step with no target to compare with; its inputs are then drawn grey (`input_<id>`) |
+| *built before* | one colour each, translucent | the results of the earlier steps that are still there: made, and not yet used by a later step (the body so far while a tool is made, the tools waiting for a cut) |
+
+A result that several steps use (a body one step measures and a later one cuts) stays
+until the last of them. So every picture holds all the solids that exist at that step,
+and only what the step changes moves. The frame is the same for all steps of a part - the box around every state
+of the part itself; tools do not count, since a slab that trims the part would make the
+part tiny - so the camera stays exactly where it was left from step to step.
+
+A bar over the canvas names the step, says which of these it shows, walks to the
+previous / next step of the scene and leads back to the scene. Its arrows stay in one
+place whatever the text beside them (text that does not fit goes to a line above them),
+so they can be clicked through; with the focus on the bar, ← and → do the same, and so
+do the two buttons in the tree's header. The camera, the clip planes, the viewer's tool
+tab and display toggles, and the objects hidden in its list carry over from step to
+step. On a narrow window, where the tree lies over the canvas, selecting a step closes
+the tree. A part's
+steps end at the step that made the part. A function row shows the result of the
+function (its `output` step) in one colour. The viewer's own object list can hide
+`removed` / `added` / `kept` and each earlier solid (group *built before*) one by one.
+At most 150 earlier solids are drawn with a step (the newest); the bar says when there
+were more.
+
+![Step view: a vent cutter placed on room_sensor's cover - the cutter in blue, where it was made in grey, the cover so far translucent](registry-step-view.png)
+
+**Where the solids come from.** `tools/steps.py` makes them from the step shapes of the
+trace: `removed` = target − result, `added` = result − target, `kept` = what both have
+(only computed when a step both removes and adds). A step whose target is of another
+kind than its result (sketch → solid) is all `added`; a step that leaves nothing is its
+target as `removed`. When OCCT cannot work out a difference the step is drawn as its
+`result` with the target as `before`, not as a guess. `tools/build.py` packs one scene
+per step (gzip) into `exports/<model>/steps.zip`; the registry sends a single step from it,
+still compressed, at
+`/files/<model>/<ver>/steps/<step id>.json` and leaves the archive out of the download
+zip. `steps/index.json` lists the steps that have a scene and the bounding box of each
+step's result (for the frame). Both answers carry an `ETag`, so a browser that has a
+scene asks and gets a 304 instead of the scene again. The earlier solids of a step are not stored with it: the
+page works out from the tree's `inputs` which results are still there and draws them
+from their own step scenes, which it keeps from step to step, so walking the steps
+fetches one new scene at a time. A version without `steps.zip` simply has no step view.
+
+**Why they are cached with the build and not made when a step is looked at** (#23 asked
+for live solids if they are fast enough). Measured on the development machine:
+
+| | `example_bracket` | `room_sensor` | `kallax_gothic_door` |
+|---|---|---|---|
+| steps | 10 | 142 | 2,440 |
+| traced `build()` (what "live" has to repeat to get the shapes back) | < 0.1 s | 0.6 s | 44 s |
+| memory of the process holding the shapes | 0.4 GB | 0.4 GB | 6.7 GB |
+| one step's solids + tessellation: median / slowest | 3 ms / 62 ms | 1 ms / 59 ms | 3 ms / 7.5 s |
+| all steps: time, `steps.zip` | 0.1 s, 0.04 MB | 1.1 s, 0.4 MB | 71 s, 45 MB |
+| whole build of the version in a local registry (renders included) | 2 s | 15 s | 128 s, 71 s of it for the step scenes |
+| a cached step from the registry: request | 2 ms | 2 ms | 7 ms; 15 ms for the largest (4.6 MB) |
+| ... until it is on screen, earlier solids included (headless Chromium) | | | 0.2–0.9 s when walking; a few seconds for the first step of a door front |
+
+Making one step's solids is real time for nearly every step (nine steps of the door, the
+booleans on whole door fronts, take 3.7–7.5 s). Getting at the shapes is not: they only
+exist while `build()` runs, so a live step needs a process per viewed version that has
+run the traced build (44 s for the door before the first step shows) and keeps
+its shapes (6.7 GB) for as long as someone might click. So the solids are made once, in
+the build that is cached anyway, and a step is then a file read: a few milliseconds.
+
+Limits:
+
+- a build stops making step scenes after 15 minutes (`tools.steps.BUDGET_S`); the steps
+  left over and steps whose shape a later step changed in place (`shape.move(...)`) have
+  no 3D view, and the bar says so;
+- a shape changed through an attribute after it was used (`a.position = ...`) is drawn
+  where it ended up, also in the earlier steps that used it;
+- a function row shows the function's result in one colour; it does not compare the
+  result with what went into the function (#23 asks for that);
+- `assembly()` is not traced, so the `assembly` scene steps through the parts as they lie
+  on the bed, not as assembled;
+- clicking a face to find the step that made it is not implemented;
+- the page logic (which solids are still there, the frame, the scene cache) has no
+  automated tests: the repository has no JavaScript test setup.
+
 ## Importing the history
 
 The registry can fill itself from the repository alone, without CI:
