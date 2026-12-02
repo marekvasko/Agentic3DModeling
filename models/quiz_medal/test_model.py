@@ -367,6 +367,13 @@ def test_r7_leaf_veins(parts):
         assert probe(loc, t, 0, d / 2 + 0.05)
     # the leaf beside the groove is at full height: tip leaf, 0.8 mm off its midline
     assert probe(M.laurel_leaf_locations(P)[-1], 0.5, 0.8, 0.05)
+    # the grooves stay in the leaves: the rim's inner edge is still one clean circle
+    # (a cutter that widened above the leaf once notched it), at every height
+    for z in (low + 0.05, P.thickness - 0.05):
+        rim = max(section_2d(part, Plane.XY.offset(z)).faces(), key=lambda f: f.area)
+        edge = min(rim.inner_wires(), key=lambda wr: abs(wr.length - 2 * math.pi * P.field_r))
+        assert len(edge.edges()) == 1 and edge.edges()[0].geom_type.name == "CIRCLE"
+        assert edge.edges()[0].radius == pytest.approx(P.field_r, abs=1e-6)
     # no flat floor: the groove's faces are the only sloping faces above the field
     sloping = [f for f in part.faces() if f.geom_type.name == "PLANE"
                and 0.05 < f.normal_at().Z < 0.95 and f.center().Z > P.field_thickness

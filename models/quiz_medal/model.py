@@ -358,30 +358,24 @@ def laurels(p: Params) -> Sketch:
     return left + mirror(left, Plane.YZ)
 
 
-def _vein_points(p: Params, grow: float = 1.0) -> list[tuple[float, float]]:
-    """The vein's diamond in the leaf's frame (foot at the origin, tip on +X), enlarged
-    by `grow` about its widest point."""
+def vein(p: Params) -> Sketch:
+    """The vein of one leaf as seen from above, in the leaf's frame (foot at the
+    origin, tip on +X): a slim diamond."""
     x0, xm, x1 = (t * p.leaf_len for t in (p.vein_from, p.vein_peak, p.vein_to))
     half = p.vein_w / 2
-    return [(xm + (x - xm) * grow, y * grow)
-            for x, y in ((x0, 0), (xm, -half), (x1, 0), (xm, half))]
-
-
-def vein(p: Params) -> Sketch:
-    """The vein of one leaf as seen from above, in the leaf's frame."""
-    return Sketch() + Polygon(*_vein_points(p), align=None)
+    return Sketch() + Polygon((x0, 0), (xm, -half), (x1, 0), (xm, half), align=None)
 
 
 def vein_cutter(p: Params) -> Part:
     """The groove of one leaf as a cutter, leaf top at Z = 0: an upside-down pyramid
     with its point vein_depth below the top. Every cross-section is a V, and width and
-    depth fade to nothing at both ends. It sticks out of the top by cut_overshoot (the
-    pyramid is simply continued upwards), so the cut does not depend on that value."""
-    grow = (p.vein_depth + p.cut_overshoot) / p.vein_depth
-    top = Pos(0, 0, p.cut_overshoot) * Polygon(*_vein_points(p, grow), align=None)
+    depth fade to nothing at both ends. Above the top it goes straight up by
+    cut_overshoot, staying inside the leaf's outline, so it cannot touch the rim."""
+    diamond = vein(p)
     # a loft to a point, not an extrusion with taper: the four faces must meet in one
     # point below the widest spot, which an even inward taper of a slim diamond does not do
-    return loft([top.face(), Vertex(p.vein_peak * p.leaf_len, 0, -p.vein_depth)])
+    point = Vertex(p.vein_peak * p.leaf_len, 0, -p.vein_depth)
+    return loft([diamond.face(), point]) + extrude(diamond, p.cut_overshoot)
 
 
 def veins(p: Params) -> Sketch:
