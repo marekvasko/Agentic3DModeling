@@ -38,6 +38,7 @@ SIMPLIFY = 1.5                 # px (enlarged) = 0.04 mm on a 90 mm medal
 LOBE_GAP = 14                  # px (enlarged) = 0.36 mm: the two windows between the
 #                                strands (where model.py puts the rungs) keep this
 #                                distance from strands and letters
+LINK_WIDTH = 44                # px (enlarged) = 1.1 mm, the back strand's width: see main()
 SEAL = 40                      # px (enlarged): margin that closes the lobe tips, see main()
 MIN_WIDTH = 8                  # px (enlarged) = 0.2 mm on a 90 mm medal: only hair-thin
 #                                slivers are trimmed. The tapering tips of serifs and
@@ -98,6 +99,14 @@ def outline(region: np.ndarray) -> list[np.ndarray]:
     return [r for r in loops if abs(area(r)) >= MIN_AREA / 10 and len(r) >= 3]
 
 
+def fit_circle(pts: np.ndarray) -> tuple[np.ndarray, float]:
+    """Least-squares circle through points: (centre, radius)."""
+    x, y = pts.T
+    sol, *_ = np.linalg.lstsq(np.column_stack([2 * x, 2 * y, np.ones_like(x)]),
+                              x ** 2 + y ** 2, rcond=None)
+    return sol[:2], float(np.sqrt(sol[2] + sol[:2] @ sol[:2]))
+
+
 def area(ring: np.ndarray) -> float:
     x, y = ring.T
     return 0.5 * float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))
@@ -127,6 +136,18 @@ def main() -> None:
     # the windows: what the strands and letters enclose, LOBE_GAP away from them
     # (sealed with a wider margin first: the strands do not quite touch at the lobe tips)
     walls = np.any([m for name, m in solid.items() if not name.startswith("dot")], axis=0)
+    # Keep-out (user): the back strand is in two pieces, but the rungs end as if it ran
+    # on between them. A straight link of the strand's width, from the lowest point of
+    # the upper piece to the highest point of the lower one, is a wall for the windows
+    # only: nothing is raised there, the strip between the letters stays open.
+    ys, xs = np.nonzero(solid["strand_back_upper"])
+    a = np.array([xs[ys.argmax()], ys.max()], float)
+    ys, xs = np.nonzero(solid["strand_back_lower"])
+    b = np.array([xs[ys.argmin()], ys.min()], float)
+    gy, gx = np.mgrid[: walls.shape[0], : walls.shape[1]]
+    t = np.clip(((gx - a[0]) * (b - a)[0] + (gy - a[1]) * (b - a)[1]) / ((b - a) @ (b - a)), 0, 1)
+    link = np.hypot(gx - a[0] - t * (b - a)[0], gy - a[1] - t * (b - a)[1]) <= LINK_WIDTH / 2
+    walls |= link
     off = ndimage.distance_transform_edt(~walls)
     cores, _ = ndimage.label(ndimage.binary_fill_holes(off <= SEAL) & ~(off <= SEAL))
     for name, (sx, sy) in WINDOWS.items():
@@ -142,6 +163,16 @@ def main() -> None:
     lo, hi = letter_pts.min(axis=0), letter_pts.max(axis=0)
     centre, height = (lo + hi) / 2, hi[1] - lo[1]
 
+    # The J's hook is a crescent between two circular arcs. The helix covers where it
+    # runs on, so the two circles are fitted here and model.py continues the hook with
+    # them where it shows between the strands.
+    hook = rings["j_hook"][1][0]
+    c0, r0 = fit_circle(hook)
+    side = np.hypot(*(hook - c0).T) - r0
+    ang = np.degrees(np.arctan2(*(hook - c0).T[::-1]))
+    mid = (ang > np.percentile(ang, 15)) & (ang < np.percentile(ang, 85))   # not the ends
+    arcs = {"outer": fit_circle(hook[mid & (side > 0)]), "inner": fit_circle(hook[mid & (side < 0)])}
+
     def norm(ring: np.ndarray) -> list[list[float]]:
         out = (ring - centre) / height * np.array([1, -1])   # Y up
         if area(out) < 0:                                    # counter-clockwise
@@ -154,6 +185,9 @@ def main() -> None:
         "unit": "letter height (top of the J to the foot of the F); origin = centre of "
                 "the letters; Y up",
         "letter_height_px": round(float(height) / UPSCALE, 2),
+        "hook_arcs": {k: [round(float((c[0] - centre[0]) / height), 5),
+                          round(float((centre[1] - c[1]) / height), 5),
+                          round(float(r / height), 5)] for k, (c, r) in arcs.items()},
         "regions": [{"name": name, "role": role, "outer": norm(loops[0]),
                      "holes": [norm(h) for h in loops[1:]]}
                     for name, (role, loops) in rings.items()],
@@ -169,9 +203,13 @@ def main() -> None:
     for role, loops in rings.values():
         for r in loops:
             ax.plot(*np.vstack([r, r[:1]]).T, color=colour[role], lw=1.0)
+    for c, r in arcs.values():
+        ax.add_patch(plt.Circle(c, r, fill=False, color="#ffd400", lw=0.8, ls="--"))
+    ax.set_xlim(0, im.width)
+    ax.set_ylim(im.height, 0)
     ax.set_axis_off()
     ax.set_title("trace over the reference: letters cyan, front strand red, back green, "
-                 "rung windows white",
+                 "rung windows white, hook circles yellow",
                  fontsize=9)
     fig.savefig(HERE / "docs" / "trace.png", bbox_inches="tight")
     plt.close(fig)

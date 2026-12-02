@@ -19,7 +19,6 @@ from functools import cache
 from pathlib import Path
 
 from build123d import (
-    Align,
     Axis,
     CenterArc,
     Circle,
@@ -86,9 +85,7 @@ class Params:
     helix_rung_pitch: float = 2.0   # mm, rung to rung (they are horizontal)
     helix_rung_shift: float = 0.0   # mm, moves the whole row of rungs up
     helix_rung_min: float = 1.6     # mm, shorter stubs in the lobe tips are left out
-    helix_gap: float = 0.5          # mm, last rung <-> the J seen through the lower lobe
-    j_window_y: float = -6.5        # mm from the letters' centre: below this the J's hook
-    #                                 shows between the strands instead of rungs
+    helix_gap: float = 0.5          # mm, rungs <-> the J seen through the lower lobe
     quiz_text: str = "QUIZ"
     quiz_cap_h: float = 6.6         # mm, capital height
     quiz_y: float = -18.5           # mm, baseline
@@ -161,7 +158,7 @@ class Params:
 # Every artwork length of Params: the fields art_params() scales with the field radius.
 ART_LENGTHS = (
     "art_margin", "monogram_h", "monogram_x", "monogram_y", "helix_rung_w",
-    "helix_rung_pitch", "helix_rung_shift", "helix_rung_min", "helix_gap", "j_window_y",
+    "helix_rung_pitch", "helix_rung_shift", "helix_rung_min", "helix_gap",
     "quiz_cap_h", "quiz_y",
     "winner_cap_h", "winner_y", "year_cap_h", "star_y", "star_r", "star_gap", "bar_len",
     "bar_w", "laurel_r", "laurel_cx", "laurel_cy", "leaf_len", "leaf_w", "stem_w")
@@ -238,15 +235,19 @@ def monogram_regions(p: Params, role: str) -> dict[str, Sketch]:
     return {r["name"]: face(r) for r in _trace()["regions"] if r["role"] == role}
 
 
-def _below(p: Params, y: float) -> Sketch:
-    """Everything of the monogram's area below `y` (mm from the letters' centre)."""
-    size = 2 * p.monogram_h
-    return Pos(p.monogram_x, p.monogram_y + y) * Rectangle(size, size, align=(Align.CENTER, Align.MAX))
+def hook_disc(p: Params, which: str, grow: float = 0.0) -> Sketch:
+    """Disc of the "outer" or "inner" circle of the J's hook (fitted to the traced hook),
+    its radius changed by `grow`. The hook is the crescent between the two."""
+    x, y, r = _trace()["hook_arcs"][which]
+    return Pos(p.monogram_x + x * p.monogram_h, p.monogram_y + y * p.monogram_h) * Circle(
+        r * p.monogram_h + grow)
 
 
 def j_under(p: Params) -> Sketch:
-    """The J's hook where it shows between the strands, at the bottom of the lower lobe."""
-    return monogram_regions(p, "window")["window_lower"] & _below(p, p.j_window_y)
+    """The J itself where it shows between the strands: its hook, continued along its
+    own two arcs through the lower window of the helix."""
+    window = monogram_regions(p, "window")["window_lower"]
+    return window & hook_disc(p, "outer") - hook_disc(p, "inner")
 
 
 def letters(p: Params) -> Sketch:
@@ -261,8 +262,11 @@ def rungs(p: Params) -> Sketch:
     n = int(p.monogram_h // p.helix_rung_pitch) + 1
     bars = (Pos(p.monogram_x, p.monogram_y + p.helix_rung_shift)
             * GridLocations(0, p.helix_rung_pitch, 1, n) * Rectangle(p.monogram_h, p.helix_rung_w))
-    windows = Sketch() + list(monogram_regions(p, "window").values())
-    cut = (windows - _below(p, p.j_window_y + p.helix_gap)) & (Sketch() + bars)
+    w = monogram_regions(p, "window")
+    # in the lower window the rungs keep helix_gap away from the J that shows there
+    free = Sketch() + [w["window_upper"],
+                       w["window_lower"] & hook_disc(p, "inner", grow=-p.helix_gap)]
+    cut = free & (Sketch() + bars)
     # a stub in a lobe tip (shorter than helix_rung_min at full width) is left out
     return Sketch() + [f for f in cut.faces() if f.area >= p.helix_rung_min * p.helix_rung_w]
 

@@ -237,15 +237,31 @@ def test_r4_rungs_are_even():
 
 
 def test_r4_j_shows_through_the_lower_lobe(groups):
-    # the piece of the J's hook between the strands, below the last rung (user)
+    # the J's own shape (user): its hook continued along its two arcs, cut by the helix
     piece = M.j_under(P)
     assert len(piece.faces()) == 1 and piece.area > 2.0
-    top = piece.bounding_box().max.Y
-    assert top == pytest.approx(P.monogram_y + P.j_window_y, abs=1e-6)
-    lowest = min(f.bounding_box().min.Y for f in M.rungs(P).faces())
-    assert lowest - top >= P.helix_gap - 1e-6
+    hook = M.monogram_regions(P, "letter")["j_hook"]
+    crescent = M.hook_disc(P, "outer") - M.hook_disc(P, "inner")
+    # the two circles are the hook's: the traced hook lies between them (its two blunt
+    # ends aside), and so does the piece
+    assert (hook - crescent).area < 0.06 * hook.area
+    assert (piece - crescent).area < 1e-6
+    assert (piece - M.monogram_regions(P, "window")["window_lower"]).area < 1e-6
+    # the rungs keep their distance from it
+    assert M.rungs(P).distance_to(piece) >= P.helix_gap - 0.02
     assert len(groups["letters"].faces()) == 5                 # J, hook, this, F, F arm
     assert (piece - groups["letters"]).area < 1e-6
+
+
+def test_r4_keep_out_between_the_letters():
+    # user: the rungs end as if the back strand ran on between its two pieces; they
+    # do not reach the F, and nothing is raised in the strip between the letters
+    letters = M.monogram_regions(P, "letter")
+    back = M.monogram_regions(P, "back")
+    gap_to_f = M.rungs(P).distance_to(letters["f"])
+    assert gap_to_f >= 1.0                                     # about a strand's width
+    lower = [f for f in M.rungs(P).faces() if f.center().Y < P.monogram_y]
+    assert min(f.distance_to(back["strand_back_lower"]) for f in lower) >= 0.2
 
 
 def test_r4_front_strand_over_back_strand(parts, groups):
