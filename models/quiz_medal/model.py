@@ -41,7 +41,9 @@ from build123d import (
     extrude,
     loft,
     make_face,
+    make_hull,
     mirror,
+    offset,
     trace,
 )
 
@@ -70,6 +72,22 @@ class Params:
     loop_r: float = 2.5             # mm, outer corner radius of the lug
     loop_gap: float = 1.0           # mm, slot above the disc's edge
     cut_overshoot: float = 1.0      # mm, cutters stick out of the faces they cut by this
+    # --- back: a small heart with two names and a plus, engraved into the bed side ---
+    back_top: str = "NCBR"          # upper line
+    back_bottom: str = "CEITEC"     # lower line
+    back_depth: float = 0.4         # mm, engraving depth (2 layers, bridged above)
+    back_y: float = 0.0             # mm, centre of the heart above the medal's centre
+    heart_w: float = 44.0           # mm
+    heart_h: float = 40.0           # mm
+    heart_lobe_r: float = 11.5      # mm, the two round lobes (> heart_w / 4: they overlap)
+    heart_tip_r: float = 0.8        # mm, rounding of the bottom tip
+    heart_line: float = 0.8         # mm, width of the engraved heart outline
+    back_cap_h: float = 4.2         # mm, capital height of both lines
+    back_top_y: float = 4.5         # mm, baseline of the upper line, from the heart's centre
+    back_bottom_y: float = -6.5     # mm, baseline of the lower line
+    plus_y: float = 0.6             # mm, centre of the plus
+    plus_size: float = 3.2          # mm, length of each bar of the plus
+    plus_w: float = 0.9             # mm, width of each bar
     # --- artwork: sizes in mm, positions from the medal centre, all drawn for a field of
     # radius art_field_r. On another diameter or rim width every length below is scaled by
     # field_r / art_field_r (see art_params), so it always fills the field the same way.
@@ -124,6 +142,8 @@ class Params:
             raise ValueError(f"year needs an even number of characters, got {self.year!r}")
         if self.laurel_leaves < 2:
             raise ValueError("laurel_leaves must be at least 2")
+        if not 0 < self.back_depth < self.field_thickness - 1.0:
+            raise ValueError("back_depth must leave at least 1 mm of the field")
         if not 0 < self.vein_depth < self.relief_height:
             raise ValueError("vein_depth must be smaller than relief_height")
         if self.relief_height + self.helix_extra >= self.rim_height:
@@ -384,6 +404,28 @@ def veins(p: Params) -> Sketch:
     return left + mirror(left, Plane.YZ)
 
 
+# ---------------------------------------------------------------------------------- back
+def heart(p: Params) -> Sketch:
+    """Heart centred on the origin: two overlapping teardrops, each the hull of a lobe
+    circle and the small circle that rounds the tip."""
+    lobe_x = p.heart_w / 2 - p.heart_lobe_r
+    lobe_y = p.heart_h / 2 - p.heart_lobe_r
+    tip = Pos(0, -p.heart_h / 2 + p.heart_tip_r) * Circle(p.heart_tip_r)
+    half = make_hull((Pos(lobe_x, lobe_y) * Circle(p.heart_lobe_r)).edges() + tip.edges())
+    return Sketch() + [half, mirror(half, Plane.YZ)]
+
+
+def back_art(p: Params) -> Sketch:
+    """What is engraved in the back, as read when the medal is turned over: the outline
+    of a heart and, inside it, the two names with a plus between them."""
+    outline_ = heart(p) - offset(heart(p), amount=-p.heart_line)
+    plus = Pos(0, p.plus_y) * (Rectangle(p.plus_size, p.plus_w) + Rectangle(p.plus_w, p.plus_size))
+    words = [Pos(0, p.back_top_y) * lettering(p.back_top, p.back_cap_h),
+             Pos(0, p.back_bottom_y) * lettering(p.back_bottom, p.back_cap_h)]
+    return Pos(0, p.back_y) * (Sketch() + [*outline_.faces(), *plus.faces(),
+                                           *[f for w in words for f in w.faces()]])
+
+
 # ---------------------------------------------------------------------------- everything
 def artwork_groups(p: Params) -> dict[str, Sketch]:
     """Every raised motif of the face, by name, scaled to this medal's field.
@@ -421,7 +463,10 @@ def medal(p: Params) -> Part:
     # leaf veins: grooves cut into the top of the leaves
     q = art_params(p)
     left = Pos(q.laurel_cx, q.laurel_cy, low) * Compound(laurel_leaf_locations(q) * vein_cutter(q))
-    return part - [left, mirror(left, Plane.YZ)]
+    # the back is the bed side: its engraving is cut mirrored, so it reads from behind
+    engraving = Pos(0, 0, -p.cut_overshoot) * extrude(
+        mirror(back_art(p), Plane.YZ), p.back_depth + p.cut_overshoot)
+    return part - [left, mirror(left, Plane.YZ), engraving]
 
 
 def build(p: Params | None = None) -> dict[str, Part]:
@@ -430,6 +475,7 @@ def build(p: Params | None = None) -> dict[str, Part]:
 
 
 def sketches(p: Params | None = None) -> dict[str, Sketch]:
-    """Front elevation 1:1: everything raised above the field."""
+    """1:1: `front`, everything raised above the field; `back`, the engraving in the
+    back as read when the medal is turned over."""
     p = p or Params()
-    return {"front": front_elevation(p)}
+    return {"front": front_elevation(p), "back": back_art(p)}

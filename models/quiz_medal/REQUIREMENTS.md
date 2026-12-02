@@ -21,6 +21,7 @@ outline style (with an inlay / groove, or flat all around).
 | Wording | "QUIZ" 6.6 mm and "WINNER" 7.0 mm capitals, TeX Gyre Heros Bold |
 | Star row | "— 20 ★ 26 —": star Ø 5.4, year halves 5.6 mm high, rules 5 × 1 mm |
 | Laurels | per side a stem arc with 5 outer + 5 inner leaves (alternating) and a tip leaf, 8.8 × 3.0 mm; right = mirror of left. Every leaf has a **vein** (user): a V-groove along its middle from the foot to the very tip, a slim diamond seen from above. It starts at nothing, is 0.9 mm wide and 0.5 mm deep at 45 % of the length, and fades to nothing again at the tip |
+| Back | engraved 0.4 mm into the bed side, in the centre: the outline of a heart (44 × 40 mm, line 0.8 mm) and inside it **NCBR**, a **+**, **CEITEC**, one below the other (capitals 4.2 mm, TeX Gyre Heros Bold). Cut mirrored, so it reads when the medal is turned over. See `docs/back.png` |
 | Ribbon loop | lug 22 mm wide, slot 16 × 4 mm, 3 mm wall; `loop=False` gives a plain disc |
 | Print | face up, back on the bed, no supports; 22 cm³ ≈ 28 g PLA |
 
@@ -28,6 +29,7 @@ outline style (with an inlay / groove, or flat all around).
 ![detail](docs/detail.png)
 ![laurel](docs/laurel.png)
 ![front elevation](docs/front_elevation.png)
+![back](docs/back.png)
 ![trace over the reference](docs/trace.png)
 
 ## Requirements
@@ -42,7 +44,8 @@ outline style (with an inlay / groove, or flat all around).
 | R7 | Laurel left and right, mirror images, 11 leaves each; every leaf has a diamond V-groove along its middle, foot to tip, deepest (0.5 mm) at its widest (0.9 mm), V-shaped in section, fading out at both ends; the leaf beside it at full height | `test_r7_*` |
 | R8 | Layout: every motif ≥ 1.0 mm inside the rim; motifs ≥ 0.8 mm apart (so they do not fuse in print); every sketch face looks up | `test_r8_*` |
 | R9 | Ribbon loop: slot 16 × 4 mm right through, centred, clear of the disc, 3 mm wall | `test_r9_loop` |
-| R10 | Printability: each part one valid watertight solid, flat back on Z = 0, fits the Ender 3 S1 (≤ 215 mm); no supports (only the back and the 45° bed chamfer look down); field ≥ 2 mm, relief ≥ 0.6 mm high; no feature narrower than 0.8 mm, checked at Ø 90 and Ø 85 with 0.04 mm raster slack. **Exception, justified:** the monogram follows the image, whose serifs and strand ends taper to points; those tips may be under 0.8 mm for their last 3.5 mm (6 of them at Ø 90). The printer blunts them | `test_r10_*`, `test_thin_spots_finds_thin_features` |
+| R10 | Printability: each part one valid watertight solid, flat back on Z = 0, fits the Ender 3 S1 (≤ 215 mm); no supports (only the back, the 45° bed chamfer and the narrow ceilings of the back engraving look down); field ≥ 2 mm, relief ≥ 0.6 mm high; no feature narrower than 0.8 mm, checked at Ø 90 and Ø 85 with 0.04 mm raster slack. **Exception, justified:** the monogram follows the image, whose serifs and strand ends taper to points; those tips may be under 0.8 mm for their last 3.5 mm (6 of them at Ø 90). The printer blunts them | `test_r10_*`, `test_thin_spots_finds_thin_features` |
+| R15 | Back (user): a small heart, inset into the surface the medal is printed on, holding the two institutions' short names below each other with a plus between them: NCBR + CEITEC. Heart outline with notch and point; three centred rows, clear of the line and of each other; ≤ half the diameter; mirrored in the part, 0.4 mm deep and no deeper; grooves ≥ 0.7 mm wide (do not close on the first layer) and all narrow lines (bridged without support) | `test_r15_*` |
 | R11 | 2D deliverable `front` (DXF/SVG/PNG, 1:1) is exactly what stands above the field in the 3D part | `test_r11_front_elevation_is_the_relief` |
 | R12 | All dimensions are `Params` fields; every artwork length scales with the field | `test_r1_every_artwork_length_scales` + review |
 | R13 | Looks like the reference: proportions and position of monogram, laurels, wording, star row; helix reads as a DNA strand | render only: `docs/preview.png`, `docs/detail.png` — a likeness to a raster image cannot be asserted |
@@ -68,7 +71,9 @@ outline style (with an inlay / groove, or flat all around).
 - **A6 Font.** The reference's lettering is a bold geometric sans; TeX Gyre Heros Bold
   (GUST Font License, free to redistribute) is committed in `fonts/`, because the model
   registry image has no system fonts. It is a data file, not a package dependency.
-- **A7 One-sided.** The back is plain and lies on the bed.
+- **A7 Back.** The back lies on the bed and carries the engraved heart (R15). Heart as
+  an outline, not a sunken area, so only narrow grooves have to be bridged. Size and
+  position (centre of the back) are assumptions: `heart_w`, `heart_h`, `back_y`.
 - **A8 PLA**, 0.4 mm nozzle, 0.2 mm layers.
 - **A9 Smallest size.** The artwork scales with the medal; checked down to Ø 85 mm. Below
   that the rungs and year digits drop under 0.8 mm (0.4 mm nozzle).
@@ -87,6 +92,10 @@ outline style (with an inlay / groove, or flat all around).
   OCCT cannot offset its spline / many-arc outlines. `test_model.py` therefore runs the
   same rule (opening with a Ø 0.8 disc) on a 0.05 mm raster (`thin_spots`), with a test
   that it does find thin features.
+- The back engraving is on the first two layers: too much first-layer squish
+  (elephant foot) narrows the 0.8 mm grooves. Use the slicer's elephant-foot
+  compensation (about 0.15 mm); a textured bed hides the bridged ceilings less well
+  than a smooth one. Part of R14.
 - The leaf veins are shallow V-grooves: at 0.2 mm layers the V is two steps; at 0.12 mm
   it reads as a crease. Their thin ends (under about 0.4 mm wide) will not show.
   `vein_w`, `vein_depth`, `vein_peak`. Part of R14.

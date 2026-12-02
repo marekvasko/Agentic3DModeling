@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from build123d import Axis, Circle, Plane, Pos, Rectangle, Sketch
+from build123d import Axis, Circle, Plane, Pos, Rectangle, Sketch, mirror
 from matplotlib.path import Path as MplPath
 from scipy import ndimage
 
@@ -18,7 +18,7 @@ from tools.checks import (
     bbox2d,
 )
 from tools.registry import load_model
-from tools.sketch import _wire_xy, section_2d
+from tools.sketch import _wire_xy, iou, section_2d
 
 M = load_model("quiz_medal")
 P = M.Params()
@@ -432,8 +432,9 @@ def test_r10_printable(parts):
     assert_fits_bed(part)
     assert max(bbox(part)[:2]) <= 215
     assert part.bounding_box().min.Z == pytest.approx(0, abs=1e-6)
-    back = part.faces().sort_by(Axis.Z)[0]                     # flat back on the bed
-    assert back.area == pytest.approx(M.outline(P).area, rel=0.02)
+    # flat back on the bed: everything but the engraving (and the bed chamfer's width)
+    back = sum(f.area for f in part.faces().filter_by(Axis.Z).group_by(Axis.Z)[0])
+    assert back == pytest.approx(M.outline(P).area - M.back_art(P).area, rel=0.02)
 
 
 def test_r10_no_supports(parts):
@@ -442,8 +443,9 @@ def test_r10_no_supports(parts):
     for f in part.faces():
         nz = [f.normal_at(f.position_at(u, v)).Z for u in (0.25, 0.75) for v in (0.25, 0.75)]
         if min(nz) < -1e-6:
-            # the only faces that look down: the back and the 45 deg bed chamfer above it
-            assert f.bounding_box().max.Z <= P.bed_chamfer + 1e-6
+            # the only faces that look down: the back, the 45 deg bed chamfer above it
+            # and the ceilings of the engraving in the back (narrow bridges, R15)
+            assert f.bounding_box().max.Z <= max(P.bed_chamfer, P.back_depth) + 1e-6
             assert max(nz) <= -1 + 1e-6 or min(nz) >= steepest
 
 
@@ -484,6 +486,60 @@ def test_thin_spots_finds_thin_features():
     assert [(x, y) for x, y, _ in thin_spots(bars, 0.8)] == [(0.0, 0.0)]
     # and on the medal itself: the helix strands are thinner than 2 mm
     assert thin_spots(M.helix(P), 2.0)
+
+
+# --- R15 back --------------------------------------------------------------------------
+def test_r15_back_engraving(parts, fronts):
+    part, art = parts["medal"], fronts["back"]
+    assert (P.back_top, P.back_bottom) == ("NCBR", "CEITEC")
+    # heart outline, 4 + 6 letters, the plus
+    assert len(art.faces()) == 1 + len("NCBR") + 1 + len("CEITEC")
+    ring = max(art.faces(), key=lambda f: f.bounding_box().size.X)
+    assert bbox2d(ring) == pytest.approx((P.heart_w, P.heart_h), abs=0.05)
+    assert len(ring.inner_wires()) == 1                        # an outline, not a filled heart
+    assert ring.area == pytest.approx(ring.outer_wire().length * P.heart_line, rel=0.06)
+    # a heart: two lobes with a notch between them at the top, one point at the bottom
+    bb = ring.bounding_box()
+    assert not ring.is_inside((0, bb.max.Y - 2.0, 0))          # the notch
+    assert ring.is_inside((P.heart_w / 2 - P.heart_lobe_r, bb.max.Y - P.heart_line / 2, 0))
+    assert ring.is_inside((0, bb.min.Y + P.heart_line / 2, 0))
+    # inside it, top to bottom: NCBR, plus, CEITEC, each centred, nothing touching
+    inside = sorted((f for f in art.faces() if f.bounding_box().size.X < P.heart_w / 2),
+                    key=lambda f: -f.center().Y)
+    rows = [inside[:4], inside[4:5], inside[5:]]
+    for row in rows:
+        box = (Sketch() + row).bounding_box()
+        assert box.center().X == pytest.approx(0, abs=0.25)
+    assert min(f.center().Y for f in rows[0]) > rows[1][0].center().Y > max(
+        f.center().Y for f in rows[2])
+    plus = rows[1][0]
+    assert bbox2d(plus) == pytest.approx((P.plus_size, P.plus_size)) and len(plus.vertices()) == 12
+    text = Sketch() + inside
+    assert text.distance_to(ring) >= 1.0                       # clear of the heart's line
+    for a, b in itertools.pairwise(rows):
+        assert (Sketch() + a).distance_to(Sketch() + b) >= 0.8
+    # small, and well inside the back
+    assert P.heart_w <= P.diameter / 2
+    assert (art - Circle(P.field_r - 10)).area < 1e-6
+    # inset into the bed side, mirrored there so that it reads when the medal is turned
+    # over: the cut 0.1 mm above the bed is the outline minus the mirrored art
+    cut = section_2d(part, Plane.XY.offset(P.back_depth / 2))
+    removed = (Sketch() + Circle(P.field_r)) - cut
+    assert_iou_at_least(removed, mirror(art, Plane.YZ), 0.995)
+    assert iou(removed, art) < 0.9                             # not the unmirrored text
+    assert (Sketch() + Circle(P.field_r) - section_2d(part, Plane.XY.offset(
+        P.back_depth + 0.05))).area < 1e-6                     # and no deeper
+    assert 0.3 <= P.back_depth <= 0.6
+
+
+def test_r15_back_engraving_prints_on_the_bed(fronts):
+    # every groove is bridged by the layer above it: narrow, far below the 10 mm limit;
+    # and wide enough not to close up on the first layer
+    art = fronts["back"]
+    assert thin_spots(art, 0.7) == []
+    assert thin_spots(art, 2.0)                                # i.e. it is all lines
+    widest = max(min(bbox2d(f)) for f in art.faces() if not f.inner_wires())
+    assert widest <= 5.0                                       # a letter's box, not a span
 
 
 # --- R11 2D deliverables = the 3D parts --------------------------------------------------
