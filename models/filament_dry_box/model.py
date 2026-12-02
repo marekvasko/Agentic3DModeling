@@ -35,8 +35,10 @@ from build123d import (
     Box,
     Circle,
     Cylinder,
+    Locations,
     Part,
     Plane,
+    PolarLocations,
     Polygon,
     Pos,
     Rectangle,
@@ -529,11 +531,11 @@ def cartridge(p: Params) -> Part:
     body -= Pos(0, 0, t + h / 2) * Cylinder(r - t, h)
     m = p.cart_slot_margin
     tier_h = (h - p.lid_plug_h - 3 * m) / 2
-    slot = Pos(r - t / 2, 0, 0) * Box(3 * t, p.cart_slot_w, tier_h)
-    for k in range(p.cart_slots):
-        a = 360.0 * (k + 0.5) / p.cart_slots      # half a pitch off: lugs sit on solid bars
-        for z in (m + tier_h / 2, 2 * m + 1.5 * tier_h):
-            body -= Rot(0, 0, a) * Pos(0, 0, z) * slot
+    # vent slots: one slot -> a star of them round the axis -> the star on both tiers,
+    # cut in one go. Half a pitch off, so the lugs sit on solid bars.
+    slot = Box(3 * t, p.cart_slot_w, tier_h)
+    star = Part() + PolarLocations(r - t / 2, p.cart_slots, start_angle=180.0 / p.cart_slots) * slot
+    body -= Locations((0, 0, m + tier_h / 2), (0, 0, 2 * m + 1.5 * tier_h)) * star
     # lugs: flat on top, 45 deg cone below (prints without support); the cone is also the
     # face the lid's slot roof bears on
     ri, z1 = r - t, h - p.lug_top
