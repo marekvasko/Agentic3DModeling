@@ -1,4 +1,4 @@
-"""Relief drawings of the medal -> ``docs/preview.png`` (both rim styles), ``docs/detail.png``.
+"""Relief drawings of the medal -> ``docs/preview.png``, ``docs/detail.png``, ``docs/laurel.png``.
 
     uv run python -m models.quiz_medal.drawings
 
@@ -52,18 +52,21 @@ def main() -> None:
     p = M.Params()
     parts = M.build(p)
     DOCS.mkdir(exist_ok=True)
-    fig, axes = plt.subplots(1, 2, figsize=(13, 7.2), dpi=140)
-    for ax, (name, part) in zip(axes, parts.items()):
-        draw_face(ax, part, p, f"{name}   Ø{p.diameter:g} x {p.thickness:g} mm, "
-                               f"field {p.field_thickness:g} mm")
+    fig, ax = plt.subplots(figsize=(8, 8.6), dpi=140)
+    draw_face(ax, parts["medal"], p, f"medal   Ø{p.diameter:g} x {p.thickness:g} mm, "
+                                     f"field {p.field_thickness:g} mm")
     fig.tight_layout()
     fig.savefig(DOCS / "preview.png", bbox_inches="tight")
     plt.close(fig)
 
     fig, ax = plt.subplots(figsize=(9, 9), dpi=140)
-    draw_face(ax, parts["medal_grooved"], p, "monogram (grooved rim)",
+    draw_face(ax, parts["medal"], p, "monogram",
               zoom=(-27, 25, -12, 40))
     fig.savefig(DOCS / "detail.png", bbox_inches="tight")
+    plt.close(fig)
+    fig, ax = plt.subplots(figsize=(6, 9), dpi=140)
+    draw_face(ax, parts["medal"], p, "laurel", zoom=(-41, -20, -20, 30))
+    fig.savefig(DOCS / "laurel.png", bbox_inches="tight")
     plt.close(fig)
     print(DOCS / "preview.png", DOCS / "detail.png")
 

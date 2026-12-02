@@ -1,5 +1,5 @@
 """Quiz winner medal: coaster-sized disc with a raised JF + DNA-helix monogram, laurels,
-"QUIZ WINNER", a star and the year, in two rim styles (grooved / flat).
+"QUIZ WINNER", a star and the year, inside a plain flat rim.
 
 The medal is modelled as it lies when used as a coaster and as it is printed: back on
 Z = 0, face up, centre of the disc on the Z axis, +Y towards the ribbon loop. Everything
@@ -33,6 +33,7 @@ from build123d import (
     RectangleRounded,
     Rot,
     Sketch,
+    SlotOverall,
     Text,
     TextAlign,
     chamfer,
@@ -43,7 +44,6 @@ from build123d import (
 )
 
 FONT = Path(__file__).parent / "fonts" / "texgyreheros-bold.otf"
-RIM_STYLES = ("grooved", "flat")
 
 TRACE = Path(__file__).parent / "monogram_trace.json"
 
@@ -56,12 +56,7 @@ class Params:
     rim_height: float = 1.6         # mm, rim band above the field
     relief_height: float = 1.0      # mm, letters / laurels / star above the field
     helix_extra: float = 0.4        # mm, front strand of the helix above letters / back strand
-    # --- rim (outline style) ---
-    rim_style: str = "grooved"      # "grooved" (band, groove, bead) or "flat" (one band)
-    rim_band_w: float = 2.2         # mm, raised outer band of the grooved rim
-    rim_groove_w: float = 0.8       # mm, groove at field level between band and bead
-    rim_bead_w: float = 1.0         # mm, thin inner ring of the grooved rim
-    rim_bead_height: float = 1.0    # mm, bead above the field (lower than the band)
+    rim_w: float = 4.0              # mm, flat raised band all around; the field is inside it
     edge_chamfer: float = 0.6       # mm, top outer edge
     bed_chamfer: float = 0.4        # mm, bottom outer edge (hides elephant foot)
     # --- ribbon loop ---
@@ -72,7 +67,7 @@ class Params:
     loop_wall: float = 3.0          # mm, material around the slot
     loop_r: float = 2.5             # mm, outer corner radius of the lug
     loop_gap: float = 1.0           # mm, slot above the disc's edge
-    display_gap: float = 6.0        # mm, between the two variants in assembly()
+    cut_overshoot: float = 1.0      # mm, cutters stick out of the faces they cut by this
     # --- artwork: sizes in mm, positions from the medal centre, all drawn for a field of
     # radius art_field_r. On another diameter or rim width every length below is scaled by
     # field_r / art_field_r (see art_params), so it always fills the field the same way.
@@ -114,27 +109,27 @@ class Params:
     leaf_len: float = 8.8           # mm
     leaf_w: float = 3.0             # mm
     stem_w: float = 1.0             # mm
+    # leaf vein: a thin straight line groove along the middle of every leaf
+    vein_w: float = 0.5             # mm, width of the line
+    vein_depth: float = 0.4         # mm, below the leaf's top (2 layers)
+    vein_from: float = 0.14         # share of the leaf length where it starts
+    vein_to: float = 0.90           # ... where it ends
 
     def __post_init__(self) -> None:
-        if self.rim_style not in RIM_STYLES:
-            raise ValueError(f"rim_style must be one of {RIM_STYLES}, got {self.rim_style!r}")
         if not self.year or len(self.year) % 2:
             raise ValueError(f"year needs an even number of characters, got {self.year!r}")
         if self.laurel_leaves < 2:
             raise ValueError("laurel_leaves must be at least 2")
+        if self.vein_depth >= self.relief_height:
+            raise ValueError("vein_depth must be smaller than relief_height")
         if self.relief_height + self.helix_extra >= self.rim_height:
             raise ValueError("the relief (relief_height + helix_extra) must stay below the rim")
-        if self.edge_chamfer >= self.rim_band_w or self.bed_chamfer >= self.field_thickness:
+        if self.edge_chamfer >= self.rim_w or self.bed_chamfer >= self.field_thickness:
             raise ValueError("chamfers must be smaller than the rim band / the field thickness")
 
     @property
     def radius(self) -> float:
         return self.diameter / 2
-
-    @property
-    def rim_w(self) -> float:
-        """Total rim width: the same for both styles, so the artwork does not move."""
-        return self.rim_band_w + self.rim_groove_w + self.rim_bead_w
 
     @property
     def field_r(self) -> float:
@@ -161,7 +156,7 @@ ART_LENGTHS = (
     "helix_rung_pitch", "helix_rung_shift", "helix_rung_min", "helix_gap",
     "quiz_cap_h", "quiz_y",
     "winner_cap_h", "winner_y", "year_cap_h", "star_y", "star_r", "star_gap", "bar_len",
-    "bar_w", "laurel_r", "laurel_cx", "laurel_cy", "leaf_len", "leaf_w", "stem_w")
+    "bar_w", "laurel_r", "laurel_cx", "laurel_cy", "leaf_len", "leaf_w", "stem_w", "vein_w")
 
 
 def art_params(p: Params) -> Params:
@@ -186,24 +181,16 @@ def outline(p: Params) -> Sketch:
     disc = Sketch() + Circle(p.radius)
     if not p.loop:
         return disc
-    # the lug starts inside the outer band, so its lower corners vanish in the disc
+    # the lug starts inside the rim band, so its lower corners vanish in the disc
     lug_w = p.loop_slot_w + 2 * p.loop_wall
-    lug_h = p.loop_rise + p.rim_band_w
+    lug_h = p.loop_rise + p.rim_w
     lug = Pos(0, p.radius + p.loop_rise - lug_h / 2) * RectangleRounded(lug_w, lug_h, p.loop_r)
     return disc + lug - loop_slot(p)
 
 
 def rim_band(p: Params) -> Sketch:
-    """Raised outer band: narrow for the grooved rim, the whole rim width for the flat."""
-    w = p.rim_band_w if p.rim_style == "grooved" else p.rim_w
-    return outline(p) - Circle(p.radius - w)
-
-
-def rim_bead(p: Params) -> Sketch:
-    """Thin inner ring of the grooved rim (nothing for the flat rim)."""
-    if p.rim_style != "grooved":
-        return Sketch()
-    return Sketch() + Circle(p.field_r + p.rim_bead_w) - Circle(p.field_r)
+    """The flat raised rim, with the ribbon lug."""
+    return outline(p) - Circle(p.field_r)
 
 
 # ------------------------------------------------------------------------------ monogram
@@ -367,6 +354,18 @@ def laurels(p: Params) -> Sketch:
     return left + mirror(left, Plane.YZ)
 
 
+def vein(p: Params) -> Sketch:
+    """The line groove of one leaf, in the leaf's frame (foot at the origin, tip on +X)."""
+    x0, x1 = p.vein_from * p.leaf_len, p.vein_to * p.leaf_len
+    return Pos((x0 + x1) / 2, 0) * SlotOverall(x1 - x0, p.vein_w)
+
+
+def veins(p: Params) -> Sketch:
+    """The vein of every leaf of both laurels: same locations as the leaves."""
+    left = Pos(p.laurel_cx, p.laurel_cy) * (Sketch() + laurel_leaf_locations(p) * vein(p))
+    return left + mirror(left, Plane.YZ)
+
+
 # ---------------------------------------------------------------------------- everything
 def artwork_groups(p: Params) -> dict[str, Sketch]:
     """Every raised motif of the face, by name, scaled to this medal's field.
@@ -380,7 +379,7 @@ def artwork_groups(p: Params) -> dict[str, Sketch]:
 
 def front_elevation(p: Params) -> Sketch:
     """Everything that stands above the field: rim and artwork."""
-    return Sketch() + [f for sk in (rim_band(p), rim_bead(p), *artwork_groups(p).values())
+    return Sketch() + [f for sk in (rim_band(p), *artwork_groups(p).values())
                        for f in sk.faces()]
 
 
@@ -399,32 +398,20 @@ def medal(p: Params) -> Part:
                          for f in art[name].faces()]
     low = p.field_thickness + p.relief_height
     raised = [extrude(relief, low), extrude(art["helix_front"], low + p.helix_extra)]
-    if p.rim_style == "grooved":
-        raised.append(extrude(rim_bead(p), p.field_thickness + p.rim_bead_height))
     # every motif is extruded from Z = 0 through the plate, so it fuses without a seam
-    return body + raised
-
-
-def variant(p: Params, rim_style: str) -> Params:
-    return replace(p, rim_style=rim_style)
+    part = body + raised
+    # leaf veins: grooves cut into the top of the leaves
+    q = art_params(p)
+    groove = extrude(veins(q), p.vein_depth + p.cut_overshoot)
+    return part - Pos(0, 0, low - p.vein_depth) * groove
 
 
 def build(p: Params | None = None) -> dict[str, Part]:
-    """Both rim styles of the same medal (p.rim_style is overridden per part)."""
     p = p or Params()
-    return {f"medal_{style}": medal(variant(p, style)) for style in RIM_STYLES}
-
-
-def assembly(p: Params | None = None) -> dict[str, Part]:
-    """The two variants side by side, face up."""
-    p = p or Params()
-    parts = build(p)
-    shift = (p.diameter + p.display_gap) / 2
-    return {"medal_grooved": Pos(-shift, 0, 0) * parts["medal_grooved"],
-            "medal_flat": Pos(shift, 0, 0) * parts["medal_flat"]}
+    return {"medal": medal(p)}
 
 
 def sketches(p: Params | None = None) -> dict[str, Sketch]:
-    """Front elevations 1:1 (everything raised above the field), one per rim style."""
+    """Front elevation 1:1: everything raised above the field."""
     p = p or Params()
-    return {f"front_{style}": front_elevation(variant(p, style)) for style in RIM_STYLES}
+    return {"front": front_elevation(p)}

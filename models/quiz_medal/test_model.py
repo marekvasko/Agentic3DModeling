@@ -22,7 +22,6 @@ from tools.sketch import _wire_xy, section_2d
 
 M = load_model("quiz_medal")
 P = M.Params()
-STYLES = ("grooved", "flat")
 SMALLEST = 85.0   # mm, smallest diameter that keeps every feature >= 0.8 mm (A9)
 
 
@@ -86,9 +85,8 @@ def ring_area(r_outer, r_inner):
 
 
 # --- R1 size ---------------------------------------------------------------------------
-@pytest.mark.parametrize("style", STYLES)
-def test_r1_envelope(parts, style):
-    x, y, z = bbox(parts[f"medal_{style}"])
+def test_r1_envelope(parts):
+    x, y, z = bbox(parts["medal"])
     assert x == pytest.approx(90, abs=0.01)                    # coaster-sized disc
     assert y == pytest.approx(90 + P.loop_rise, abs=0.01)      # + ribbon lug
     assert z == pytest.approx(P.field_thickness + P.rim_height, abs=0.01)
@@ -118,7 +116,7 @@ def test_r1_every_artwork_length_scales():
     block = names[names.index("art_field_r") + 1:]
     unscaled = {n for n in block if getattr(q, n) == getattr(P, n)}
     # texts, counts, angles (deg) and ratios are the same at every size
-    assert unscaled == {"helix_rung_shift", "quiz_text", "winner_text", "year", "star_points", "star_inner", "laurel_from",
+    assert unscaled == {"vein_depth", "vein_from", "vein_to", "helix_rung_shift", "quiz_text", "winner_text", "year", "star_points", "star_inner", "laurel_from",
                         "laurel_to", "laurel_tip", "laurel_tail", "laurel_leaves",
                         "laurel_splay"}
 
@@ -142,44 +140,20 @@ def test_r2_field_thickness_is_configurable(t):
     assert_single_body(part)
 
 
-# --- R3 two rim styles -------------------------------------------------------------------
-def test_r3_grooved_rim(parts):
-    part = parts["medal_grooved"]
-    f = P.field_thickness
-    # just above the field: band, bead and the groove between them
-    low = section_2d(part, Plane.XY.offset(f + P.rim_bead_height / 2))
-    rim = low - Circle(P.field_r)
-    band, bead = M.rim_band(P), M.rim_bead(P)
-    assert rim.area == pytest.approx(band.area + bead.area, rel=1e-3)
-    groove = Sketch() + Circle(P.radius - P.rim_band_w) - Circle(P.field_r + P.rim_bead_w)
-    assert (low & groove).area < 1e-6                          # groove is open down to the field
-    assert groove.area == pytest.approx(
-        ring_area(P.radius - P.rim_band_w, P.radius - P.rim_band_w - P.rim_groove_w))
-    # above the bead only the band is left: the bead is lower than the band
-    # (this cut is inside the edge chamfer, so the band is a little narrower there)
-    high = section_2d(part, Plane.XY.offset(f + (P.rim_bead_height + P.rim_height) / 2))
-    rim = high - Circle(P.field_r)
-    assert len(rim.faces()) == 1 and (rim & Circle(P.radius - P.rim_band_w)).area < 1e-6
-    assert 0.85 * band.area < rim.area <= band.area
-    assert P.rim_bead_height < P.rim_height
-
-
+# --- R3 rim ------------------------------------------------------------------------------
 def test_r3_flat_rim(parts):
-    part = parts["medal_flat"]
-    p = M.variant(P, "flat")
+    # one version only (user): a plain flat band all around, no groove
+    assert set(parts) == {"medal"}
+    part = parts["medal"]
+    band = M.rim_band(P)
     for z in (P.field_thickness + 0.1, P.thickness - P.edge_chamfer - 0.1):
         rim = section_2d(part, Plane.XY.offset(z)) - Circle(P.field_r)
-        assert len(rim.faces()) == 1                           # one plain band, no groove
-        assert rim.area == pytest.approx(M.rim_band(p).area, rel=1e-3)
-    assert not M.rim_bead(p).faces()
-
-
-def test_r3_same_field_and_artwork_in_both(parts, fronts):
-    assert P.rim_w == pytest.approx(P.rim_band_w + P.rim_groove_w + P.rim_bead_w)
-    inner = [f - (Sketch() + Circle(P.radius * 2) - Circle(P.field_r)) for f in fronts.values()]
-    assert_iou_at_least(inner[0], inner[1], 0.9999)
-    with pytest.raises(ValueError):
-        M.Params(rim_style="knurled")
+        assert len(rim.faces()) == 1
+        assert rim.area == pytest.approx(band.area, rel=1e-3)
+    assert P.field_r == pytest.approx(P.radius - P.rim_w)
+    top = part.faces().sort_by(Axis.Z)[-1]                     # the band's flat top
+    assert top.center().Z == pytest.approx(P.thickness)
+    assert 0.8 * band.area < top.area < band.area              # less the edge chamfer
 
 
 # --- R4 monogram -------------------------------------------------------------------------
@@ -356,6 +330,36 @@ def test_r7_laurels(groups):
     assert len(feet) == 11                                     # no two on the same spot
 
 
+def test_r7_leaf_veins(parts):
+    # a thin straight line groove along the middle of every leaf (user)
+    part = parts["medal"]
+    low = P.field_thickness + P.relief_height
+    grooves = M.veins(P)
+    assert len(grooves.faces()) == 2 * 11
+    assert (grooves - M.laurels(P)).area < 1e-6                # inside the leaves
+    line = M.vein(P)
+    assert bbox2d(line) == pytest.approx(((P.vein_to - P.vein_from) * P.leaf_len, P.vein_w),
+                                         abs=1e-6)
+    assert line.bounding_box().center().Y == pytest.approx(0, abs=1e-9)   # on the midline
+    assert 0.4 <= P.vein_w <= 0.6 and P.vein_depth >= 0.4      # a line, two layers deep
+    assert low - P.vein_depth in up_levels(part)               # the grooves' floor
+    for loc in M.laurel_leaf_locations(P):
+        at = Pos(P.laurel_cx, P.laurel_cy) * loc * Pos((P.vein_from + P.vein_to) / 2 * P.leaf_len, 0)
+        for sign in (1, -1):                                   # left laurel and its mirror
+            x, y = sign * at.position.X, at.position.Y
+            assert not part.is_inside((x, y, low - 0.05))
+            assert part.is_inside((x, y, low - P.vein_depth - 0.05))
+    # the leaf beside the line is at full height: tip leaf, 0.8 mm off its midline
+    tip = Pos(P.laurel_cx, P.laurel_cy) * M.laurel_leaf_locations(P)[-1] * Pos(
+        P.leaf_len / 2, 0.8)
+    assert part.is_inside((tip.position.X, tip.position.Y, low - 0.05))
+
+
+def test_cut_overshoot_does_not_change_the_solid(parts):
+    other = M.medal(replace(P, cut_overshoot=2.5))
+    assert other.volume == pytest.approx(parts["medal"].volume, rel=1e-9)
+
+
 # --- R8 layout ---------------------------------------------------------------------------
 def test_r8_artwork_inside_the_field(groups):
     keep_out = Circle(P.field_r - P.art_margin)
@@ -394,9 +398,8 @@ def test_r9_loop(parts):
 
 
 # --- R10 printability --------------------------------------------------------------------
-@pytest.mark.parametrize("style", STYLES)
-def test_r10_printable(parts, style):
-    part = parts[f"medal_{style}"]
+def test_r10_printable(parts):
+    part = parts["medal"]
     assert_valid_solid(part)
     assert_single_body(part)
     assert_watertight(part)
@@ -407,9 +410,8 @@ def test_r10_printable(parts, style):
     assert back.area == pytest.approx(M.outline(P).area, rel=0.02)
 
 
-@pytest.mark.parametrize("style", STYLES)
-def test_r10_no_supports(parts, style):
-    part = parts[f"medal_{style}"]
+def test_r10_no_supports(parts):
+    part = parts["medal"]
     steepest = -math.sin(math.radians(45)) - 1e-6
     for f in part.faces():
         nz = [f.normal_at(f.position_at(u, v)).Z for u in (0.25, 0.75) for v in (0.25, 0.75)]
@@ -421,9 +423,9 @@ def test_r10_no_supports(parts, style):
 
 def test_r10_feature_sizes(fronts):
     assert P.field_thickness >= 2.0
-    assert min(P.relief_height, P.rim_bead_height, P.rim_height) >= 0.6
-    assert min(P.rim_band_w, P.rim_bead_w, P.stem_w, P.bar_w) >= 0.8
-    check_feature_widths(P, fronts["front_grooved"])
+    assert min(P.relief_height, P.rim_height) >= 0.6
+    assert min(P.rim_w, P.stem_w, P.bar_w) >= 0.8
+    check_feature_widths(P, fronts["front"])
 
 
 def check_feature_widths(p, front):
@@ -432,7 +434,6 @@ def check_feature_widths(p, front):
     Those tips may run under 0.8 mm for their last 3.5 mm (the printer blunts them)."""
     art = M.artwork_groups(p)
     mono = Sketch() + [f for n in ("letters", "helix_front", "helix_back") for f in art[n].faces()]
-    # the grooved front holds everything the flat one has, plus the thin bead
     assert thin_spots(front - Circle(p.field_r), 0.8) == []
     assert thin_spots(Sketch() + [f for n in ("wording", "star", "year_row", "laurels")
                                   for f in art[n].faces()], 0.8) == []
@@ -460,8 +461,7 @@ def test_thin_spots_finds_thin_features():
 
 
 # --- R11 2D deliverables = the 3D parts --------------------------------------------------
-@pytest.mark.parametrize("style", STYLES)
-def test_r11_front_elevation_is_the_relief(parts, fronts, style):
-    cut = section_2d(parts[f"medal_{style}"], Plane.XY.offset(P.field_thickness + 0.3))
-    assert_iou_at_least(cut, fronts[f"front_{style}"], 0.999)
-    assert bbox2d(fronts[f"front_{style}"]) == pytest.approx((90, 90 + P.loop_rise), abs=0.01)
+def test_r11_front_elevation_is_the_relief(parts, fronts):
+    cut = section_2d(parts["medal"], Plane.XY.offset(P.field_thickness + 0.3))
+    assert_iou_at_least(cut, fronts["front"], 0.999)
+    assert bbox2d(fronts["front"]) == pytest.approx((90, 90 + P.loop_rise), abs=0.01)
