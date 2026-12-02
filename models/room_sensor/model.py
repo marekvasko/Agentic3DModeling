@@ -17,16 +17,16 @@ Printed parts
     ``cover``    front: display window, radar window (thin wall), vents, snap lips.
                  Prints front face down.
 
-Case frame = print frame of ``base``: X = width, Y = up the wall (USB at +Y, sensor bay
-at -Y... i.e. at Y = 0), Z = out of the wall (Z = 0 is the tape face). ``assembly()``
-turns it into the repo convention (Z up, front towards the viewer at -Y).
+Case frame = print frame of ``base``: X = width, centred on the cavity; Y = up the wall,
+from Y = 0 at the outer bottom face (sensor bay end) to the USB end at the top; Z = out
+of the wall (Z = 0 is the tape face). ``assembly()`` turns it into the repo convention
+(Z up, front towards the viewer at -Y).
 
 Every position is derived from ``Params`` and the component dataclasses: the module
 pins land on perfboard holes chosen by ``*_col`` / ``*_row``.
 """
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
@@ -35,15 +35,21 @@ from build123d import (
     Axis,
     Box,
     Circle,
+    GridLocations,
+    Location,
+    LocationList,
+    Locations,
     Part,
+    Plane,
     Pos,
     Rectangle,
     RectangleRounded,
+    RegularPolygon,
     Rot,
     Sketch,
     chamfer,
     extrude,
-    loft,
+    mirror,
 )
 
 from tools.registry import load_model
@@ -146,7 +152,8 @@ class Params:
     tongue_extra: float = 0.3    # pin-slot tongue thicker than the partition by this
     bead_z: float = 1.0          # bead centre below the tray rim
     window_margin: float = 0.5   # window larger than the active area, per side
-    window_flare: float = 45.0   # window widens towards the front at this angle (deg)
+    window_flare: float = 45.0   # window widens towards the front at this angle (deg),
+                                 # starting at the cover's inside face
     ring_t: float = 1.0          # light-block ring round the window, wall thickness
     ring_gap: float = 0.4        # ring to LCD glass
     radar_wall: float = 1.0      # cover thickness in front of the radar (<= lambda/8)
@@ -162,6 +169,11 @@ class Params:
 
     # --- USB opening
     usb_play: float = 0.4        # opening larger than the USB-C shell, per side
+
+    # --- modelling (neither changes the solid)
+    cut_overshoot: float = 1.0   # mm, cutters stick out of the faces they cut by this
+    fuse_overlap: float = 0.01   # mm, added features sink into the body they join by this
+                                 # (keep it well below the thinnest wall they sink into)
 
 
 @dataclass(frozen=True)
@@ -330,16 +342,30 @@ def _outer(p: Params, L: Layout, z0: float, z1: float) -> Part:
     return Pos(0, 0, z0) * extrude(sk, z1 - z0)
 
 
-def _diamond_y(x: float, z: float, y0: float, y1: float, b: float) -> Part:
-    """Prism along Y with a square-on-its-corner section (half-diagonal ``b``)."""
-    s = b * 2 ** 0.5
-    return Pos(x, (y0 + y1) / 2, z) * Rot(0, 45, 0) * Box(s, y1 - y0, s)
+def _ridge(length: float, b: float) -> Part:
+    """Prism along Y, centred on the origin, with a square-on-its-corner section
+    (half-diagonal ``b``): the snap bead / its groove."""
+    return extrude(Plane.XZ * RegularPolygon(b, 4), length / 2, both=True)
+
+
+def vent_row(p: Params, L: Layout) -> LocationList:
+    """Vent slot centres across the sensor bay: a row along X, centred on the cavity
+    (to be placed with ``Pos(L.xc, y, z) * vent_row(p, L)``). Empty when the margins
+    leave no room for a slot."""
+    span = (L.x_hi - L.x_lo) - 2 * p.vent_margin
+    n = int(span // p.vent_pitch) + 1
+    return GridLocations(p.vent_pitch, 0, n, 1) if n > 0 else Locations()
 
 
 def _vent_xs(p: Params, L: Layout) -> list[float]:
-    span = (L.x_hi - L.x_lo) - 2 * p.vent_margin
-    n = int(span // p.vent_pitch) + 1
-    return [(i - (n - 1) / 2) * p.vent_pitch for i in range(n)]
+    """X of the end-wall vent slots (for the tests)."""
+    return [L.xc + loc.position.X for loc in vent_row(p, L)]
+
+
+def front_vent_xs(p: Params, L: Layout) -> list[float]:
+    """X of the cover's vent slots: the row of the end wall without the slots that
+    would land on the BME280 retaining finger."""
+    return [x for x in _vent_xs(p, L) if abs(x - p.bme_x) >= p.stop_w / 2 + p.vent_w]
 
 
 def window(p: Params, L: Layout) -> tuple[float, float, float, float]:
@@ -419,30 +445,40 @@ def connector_strip(p: Params, L: Layout) -> tuple[float, float]:
     return L.display.y1, L.xiao.y0
 
 
+def bme_rail_span(p: Params) -> tuple[float, float]:
+    """One BME280 rail including its lip, as distances from the PCB centre line
+    (inner edge of the lip, outer face of the web). The other rail is its mirror image."""
+    bm = p.parts.bme
+    return bm.w / 2 - p.bme_lip_w, bm.w / 2 + p.bme_fit + p.bme_rail_t
+
+
 def bme_rail_x(p: Params) -> list[tuple[float, float]]:
     """X ranges of the two BME280 rails including their lips."""
-    bm = p.parts.bme
-    out = []
-    for s in (-1, 1):
-        xe = p.bme_x + s * (bm.w / 2 + p.bme_fit)
-        out.append(tuple(sorted((xe + s * p.bme_rail_t, xe - s * (p.bme_fit + p.bme_lip_w)))))
-    return sorted(out)
+    inner, outer = bme_rail_span(p)
+    return [(p.bme_x - outer, p.bme_x - inner), (p.bme_x + inner, p.bme_x + outer)]
 
 
-def back_vent_xs(p: Params, L: Layout) -> list[float]:
-    """Back-wall vent slot centres under the bay: as many as fit between the rails and
-    the walls, so that slots end up right under the sensor can too."""
+def back_vents(p: Params, L: Layout) -> list[Location]:
+    """Back-wall vent slot centres under the bay (X only): one centred row in each gap
+    between the walls and the rails, as many slots as fit, so that slots end up right
+    under the sensor can too."""
     edges = [L.x_lo + p.vent_margin - p.back_vent_clear]
     for a, b in bme_rail_x(p):
         edges += [a, b]
     edges.append(L.x_hi - p.vent_margin + p.back_vent_clear)
     pitch = p.vent_w + p.back_vent_bar
-    out: list[float] = []
-    for a, b in zip(edges[::2], edges[1::2]):
+    out: list[Location] = []
+    for a, b in zip(edges[::2], edges[1::2]):      # the gaps: each has its own count
         a, b = a + p.back_vent_clear, b - p.back_vent_clear
         n = int((b - a - p.vent_w) // pitch) + 1 if b - a >= p.vent_w else 0
-        out += [(a + b) / 2 + (i - (n - 1) / 2) * pitch for i in range(n)]
+        if n:
+            out += Pos((a + b) / 2) * GridLocations(pitch, 0, n, 1)
     return out
+
+
+def back_vent_xs(p: Params, L: Layout) -> list[float]:
+    """X of the back-wall vent slots (see ``back_vents``)."""
+    return [loc.position.X for loc in back_vents(p, L)]
 
 
 def back_vent_y(p: Params, L: Layout) -> tuple[float, float]:
@@ -473,6 +509,12 @@ def usb_opening(p: Params, L: Layout) -> tuple[float, float, float, float]:
             L.z_mod + xi.t - p.usb_play, L.z_fi)
 
 
+def board_pins(p: Params, L: Layout) -> list[tuple[float, float]]:
+    """Every perfboard hole that gets a pin soldered in: the three modules' headers and
+    the battery header."""
+    return [xy for m in (L.xiao, L.radar, L.display) for xy in m.pins()] + jst_holes(p, L)
+
+
 def lips(p: Params, L: Layout) -> list[tuple[float, float, float, float, int]]:
     """Snap lips of the cover: (x0, x1, y0, y1, outward sign)."""
     y0, y1 = L.ym0 + p.lip_end_inset, L.ym1 - p.lip_end_inset
@@ -492,62 +534,95 @@ def rest_wall(p: Params, L: Layout) -> tuple[float, float, float, float]:
     return (d.x + p.rest_from_centre, d.x1 - p.rest_edge_inset, d.y0, L.by0 - p.fit)
 
 
+# -------------------------------------------------------------- feature shapes
+def _bme_rails(p: Params, L: Layout) -> Part:
+    """The two rails the BME280 PCB slides into from the front, sensor facing the
+    end-wall vents. Built about the origin = PCB centre line (X), partition face (Y),
+    back wall inside (Z): one L-section rail and its mirror image."""
+    bm = p.parts.bme
+    lap = p.fuse_overlap
+    inner, outer = bme_rail_span(p)
+    depth = bm.header.spacer_h + bm.t + p.bme_fit + p.bme_lip_t   # partition to lip face (Y)
+    z_end = L.bme_z + bm.l / 2 - p.back_t                         # front edge of the PCB
+    z_lip = L.bme_pin_zc - bm.header.spacer_w / 2 - p.lip_pin_clear - p.back_t  # clear of joints
+    web = Pos(outer, lap, -lap) * Box(
+        p.bme_rail_t, depth + lap, z_end + lap, align=(Align.MAX, Align.MAX, Align.MIN))
+    lip = Pos(outer, -depth, -lap) * Box(
+        outer - inner, p.bme_lip_t, z_lip + lap, align=(Align.MAX, Align.MIN, Align.MIN))
+    rail = web + lip
+    return Pos(p.bme_x, L.y_bay1, p.back_t) * (rail + mirror(rail, Plane.YZ))
+
+
+def _snap_lip(p: Params, length: float, side: int) -> Part:
+    """One snap lip of the cover with its bead, at the origin: outer face on X = 0 with
+    the bead pointing outwards (+X for ``side`` = 1, mirrored for -1), centred along Y,
+    root on Z = 0 (the cover's inside face), hanging down."""
+    lap = p.fuse_overlap
+    lip = Pos(0, 0, lap) * Box(p.lip_t, length, p.lip_h + lap,
+                               align=(Align.MAX, Align.CENTER, Align.MAX))
+    outer_half = Box(p.bead, length, 2 * p.bead, align=(Align.MIN, Align.CENTER, Align.CENTER))
+    out = lip + Pos(0, 0, -p.bead_z) * (_ridge(length, p.bead) & outer_half)
+    return out if side > 0 else mirror(out, Plane.YZ)
+
+
 # ----------------------------------------------------------------------- the parts
+# One-off features are boxes between layout coordinates (``_box``); everything that
+# repeats is one shape at the origin on a location pattern. Each part is put together
+# with one boolean per kind of operand: shell - cutters + added features (or the other
+# way round), so the order inside a list does not matter.
 def base(p: Params | None = None) -> Part:
     p = p or Params()
     L = layout(p)
     bm = p.parts.bme
-    part = _outer(p, L, 0, L.z_fi)
-    part -= _box(L.x_lo, L.x_hi, L.ym0, L.ym1, L.z_pocket, L.z_fi + 1)        # main cavity
-    part -= _box(L.px0, L.px1, L.py0, L.ym1, p.back_t, L.z_pocket + 1)        # battery
-    ly0, ly1 = lead_space(p, L)        # + lead space; a block behind the battery's end
-    if ly1 - ly0 >= p.carrier_t:
-        part += _box(-p.stop_block_w / 2, p.stop_block_w / 2, ly0, ly1 + 0.01, p.back_t - 0.01,
-                     L.z_pocket)
+    ov, lap = p.cut_overshoot, p.fuse_overlap
+    # ---- cut out of the shell
+    cutters = [
+        _box(L.x_lo, L.x_hi, L.ym0, L.ym1, L.z_pocket, L.z_fi + ov),       # main cavity
+        _box(L.px0, L.px1, L.py0, L.ym1, p.back_t, L.z_pocket + ov),       # battery + leads
+        _box(L.x_lo, L.x_hi, L.y_bay0, L.y_bay1, p.back_t, L.z_fi + ov),   # sensor bay
+    ]
     # flat wall for the antenna: the right-hand carrier ledge is cut back to two end posts
     ay0, ay1, _, _ = antenna_zone(p, L)
-    part -= _box(L.px1 - 0.01, L.x_hi, ay0, ay1, p.back_t, L.z_pocket + 1)
-    part -= _box(L.x_lo, L.x_hi, L.y_bay0, L.y_bay1, p.back_t, L.z_fi + 1)    # sensor bay
+    cutters.append(_box(L.px1 - ov, L.x_hi, ay0, ay1, p.back_t, L.z_pocket + ov))
     # USB-C slot, open to the rim so the board drops in from the front
     ux0, ux1, uz0, uz1 = usb_opening(p, L)
-    part -= _box(ux0, ux1, L.ym1 - 0.1, L.height + 0.1, uz0, uz1 + 1)
-    # snap grooves
-    for x0, x1, y0, y1, s in lips(p, L):
-        xw = L.x_lo if s < 0 else L.x_hi
-        part -= _diamond_y(xw, L.z_fi - p.bead_z, y0 - p.groove_over, y1 + p.groove_over,
-                           p.bead + p.groove_play)
+    cutters.append(_box(ux0, ux1, L.ym1 - ov, L.height + ov, uz0, uz1 + ov))
+    # snap grooves. A comprehension, not a pattern: the two grooves differ in length
+    # when the radar zone cuts one lip short.
+    cutters += [
+        Pos(L.x_lo if s < 0 else L.x_hi, (y0 + y1) / 2, L.z_fi - p.bead_z)
+        * _ridge(y1 - y0 + 2 * p.groove_over, p.bead + p.groove_play)
+        for _, _, y0, y1, s in lips(p, L)]
     # sensor bay vents (bridged slots): both side walls and the end wall the sensor faces
     vz0, vz1 = side_vent_z(p, L)
-    part -= _box(L.ox0 - 0.1, L.ox1 + 0.1, L.y_bay0, L.y_bay0 + p.side_vent_h, vz0, vz1)
+    cutters.append(_box(L.ox0 - ov, L.ox1 + ov, L.y_bay0, L.y_bay0 + p.side_vent_h, vz0, vz1))
     ez0, ez1 = end_vent_z(p, L)
-    for x in _vent_xs(p, L):
-        part -= _box(x - p.vent_w / 2, x + p.vent_w / 2, -0.1, p.wall + 0.1, ez0, ez1)
+    end_slot = Box(p.vent_w, p.wall + 2 * ov, ez1 - ez0)
+    cutters += Pos(L.xc, p.wall / 2, (ez0 + ez1) / 2) * vent_row(p, L) * end_slot
     # partition: slot for the BME280 header pins (open to the rim)
     sx0, sx1, sz0 = pin_slot(p, L)
-    part -= _box(sx0, sx1, L.y_bay1 - 0.1, L.ym0 + 0.1, sz0, L.z_fi + 1)
+    cutters.append(_box(sx0, sx1, L.y_bay1 - ov, L.ym0 + ov, sz0, L.z_fi + ov))
     # back-wall vents under the bay (first layers on the bed: plain holes)
     by0, by1 = back_vent_y(p, L)
-    for x in back_vent_xs(p, L):
-        part -= _box(x - p.vent_w / 2, x + p.vent_w / 2, by0, by1, -0.1, p.back_t + 0.1)
+    back_slot = Box(p.vent_w, by1 - by0, p.back_t + 2 * ov)
+    cutters += Pos(0, (by0 + by1) / 2, p.back_t / 2) * Locations(*back_vents(p, L)) * back_slot
+    # pry notch under the cover, bottom wall
+    cutters.append(
+        _box(-p.pry_w / 2, p.pry_w / 2, -ov, p.wall / 2, L.z_fi - p.pry_h, L.z_fi + ov))
+    # ---- added inside the cavities (after the cuts: the rails stand in the side vents' path)
     # BME280 rails: the PCB slides in from the front, sensor facing the end-wall vents
-    y_face = L.bme_y - bm.t                     # sensor-side face of the PCB
-    z_end = L.bme_z + bm.l / 2                  # front edge of the PCB
-    z_lip = L.bme_pin_zc - bm.header.spacer_w / 2 - p.lip_pin_clear   # clear of joints
-    for s in (-1, 1):
-        xe = p.bme_x + s * (bm.w / 2 + p.bme_fit)
-        web = sorted((xe, xe + s * p.bme_rail_t))
-        lip = sorted((xe + s * p.bme_rail_t, xe - s * (p.bme_fit + p.bme_lip_w)))
-        part += _box(web[0], web[1], y_face - p.bme_fit - p.bme_lip_t, L.y_bay1 + 0.01,
-                     p.back_t - 0.01, z_end)
-        part += _box(lip[0], lip[1], y_face - p.bme_fit - p.bme_lip_t, y_face - p.bme_fit,
-                     p.back_t - 0.01, z_lip)
+    added = [_bme_rails(p, L)]
     # rib on the partition behind the PCB's rear half: stops it tilting off the lips
     z_rear = L.bme_z - bm.l / 2
-    part += _box(p.bme_x - p.back_rib_w / 2, p.bme_x + p.back_rib_w / 2, L.bme_y + p.bme_fit,
-                 L.y_bay1 + 0.01, p.back_t - 0.01, z_rear + p.back_rib_l)
-    # pry notch under the cover, bottom wall
-    part -= _box(-p.pry_w / 2, p.pry_w / 2, -0.1, p.wall / 2, L.z_fi - p.pry_h, L.z_fi + 1)
-    return part
+    added.append(_box(p.bme_x - p.back_rib_w / 2, p.bme_x + p.back_rib_w / 2,
+                      L.bme_y + p.bme_fit, L.y_bay1 + lap, p.back_t - lap,
+                      z_rear + p.back_rib_l))
+    # lead space above the battery: a block behind the battery's end
+    ly0, ly1 = lead_space(p, L)
+    if ly1 - ly0 >= p.carrier_t:
+        added.append(_box(-p.stop_block_w / 2, p.stop_block_w / 2, ly0, ly1 + lap,
+                          p.back_t - lap, L.z_pocket))
+    return _outer(p, L, 0, L.z_fi) - cutters + added
 
 
 def carrier(p: Params | None = None) -> Part:
@@ -556,30 +631,33 @@ def carrier(p: Params | None = None) -> Part:
     L = layout(p)
     pb = p.parts.board
     s = p.slide
-    part = _box(L.x_lo + s, L.x_hi - s, L.ym0 + s, L.ym1 - s, L.z_pocket, L.z_car)
+    ov, lap = p.cut_overshoot, p.fuse_overlap
+    plate = _box(L.x_lo + s, L.x_hi - s, L.ym0 + s, L.ym1 - s, L.z_pocket, L.z_car)
     bx0, bx1 = L.board_x - pb.w / 2, L.board_x + pb.w / 2
-    # seat rails under the board's long margins
-    part += _box(L.x_lo + s, bx0 + p.rail_w, L.by0, L.by1, L.z_car - 0.01, L.z_b0)
-    part += _box(bx1 - p.rail_w, L.x_hi - s, L.by0, L.by1, L.z_car - 0.01, L.z_b0)
-    # fence on the right of the board (the tray wall is the fence on the left)
-    part += _box(bx1 + p.fit, L.x_hi - s, L.by0, L.by1, L.z_car - 0.01, L.z_b1)
-    # fence on the right of the board (the tray wall is the fence on the left)
-    part += _box(bx1 + p.fit, L.x_hi - s, L.by0, L.by1, L.z_car - 0.01, L.z_b1)
-    # display rest = lower end stop of the board
     rx0, rx1, ry0, ry1 = rest_wall(p, L)
-    part += _box(rx0, rx1, ry0, ry1, L.z_car - 0.01, L.z_mod - p.slide)
+    added = [
+        # seat rails under the board's long margins (not twins: the board is off centre)
+        _box(L.x_lo + s, bx0 + p.rail_w, L.by0, L.by1, L.z_car - lap, L.z_b0),
+        _box(bx1 - p.rail_w, L.x_hi - s, L.by0, L.by1, L.z_car - lap, L.z_b0),
+        # fence on the right of the board (the tray wall is the fence on the left)
+        _box(bx1 + p.fit, L.x_hi - s, L.by0, L.by1, L.z_car - lap, L.z_b1),
+        # display rest = lower end stop of the board
+        _box(rx0, rx1, ry0, ry1, L.z_car - lap, L.z_mod - p.slide),
+    ]
     # antenna on the right-hand wall: the carrier edge steps back from the film, and the
     # rail / fence open up for the solder blob and the first run of the coax
     a = p.parts.antenna
     ay0, ay1, _, _ = antenna_zone(p, L)
-    part -= _box(L.x_hi - a.t - p.antenna_carrier_clear, L.x_hi + 1, ay0 - s, ay1 + s,
-                 L.z_pocket - 1, L.z_mod)
     nx0, ny0, ny1, nz0 = feed_notch(p, L)
-    part -= _box(nx0, L.x_hi + 1, ny0, ny1, nz0, L.z_mod)
-    # battery lead notch, top right (open to the edge: the leads slip in sideways)
     lx0, lx1, ly0, ly1 = lead_notch(p, L)
-    part -= _box(lx0, lx1 + 1, ly0, ly1 + 1, L.z_pocket - 1, L.z_mod)
-    return part
+    cutters = [
+        _box(L.x_hi - a.t - p.antenna_carrier_clear, L.x_hi + ov, ay0 - s, ay1 + s,
+             L.z_pocket - ov, L.z_mod),
+        _box(nx0, L.x_hi + ov, ny0, ny1, nz0, L.z_mod),
+        # battery lead notch, top right (open to the edge: the leads slip in sideways)
+        _box(lx0, lx1 + ov, ly0, ly1 + ov, L.z_pocket - ov, L.z_mod),
+    ]
+    return plate + added - cutters
 
 
 def cover(p: Params | None = None) -> Part:
@@ -587,55 +665,56 @@ def cover(p: Params | None = None) -> Part:
     p = p or Params()
     L = layout(p)
     bm, di = p.parts.bme, L.display.c
+    ov, lap = p.cut_overshoot, p.fuse_overlap
+    # front plate; its outline is chamfered before anything is cut into it
     plate = _outer(p, L, L.z_fi, L.depth)
-    part = chamfer(plate.edges().group_by(Axis.Z)[-1], p.front_chamfer)
-    # snap lips with beads
-    zb = L.z_fi - p.bead_z
-    for x0, x1, y0, y1, s in lips(p, L):
-        part += _box(x0, x1, y0, y1, L.z_fi - p.lip_h, L.z_fi + 0.01)
-        xf = x0 if s < 0 else x1
-        part += _diamond_y(xf, zb, y0, y1, p.bead) & _box(
-            min(xf, xf + s * p.bead), max(xf, xf + s * p.bead), y0, y1, zb - p.bead,
-            zb + p.bead)
-    # board hold-down rib on the board's free left margin, beside the XIAO
-    x0 = L.x_lo + p.slide
-    part += _box(x0, x0 + p.hold_w, L.display.y1 + p.hold_clear, L.ym1 - p.lip_end_inset,
-                 L.z_b1 + p.hold_gap, L.z_fi + 0.01)
-    for tx0, tx1, ty0, ty1 in locating_tabs(p, L):
-        part += _box(tx0, tx1, ty0, ty1, L.z_fi - p.lip_h, L.z_fi + 0.01)
-    # light-block ring down to the LCD glass (also keeps the display from lifting)
-    wx0, wx1, wy0, wy1 = window(p, L)
-    z_glass = L.z_mod + di.top_h
-    part += _box(wx0 - p.ring_t, wx1 + p.ring_t, wy0 - p.ring_t, wy1 + p.ring_t,
-                 z_glass + p.ring_gap, L.z_fi + 0.01)
-    part -= _box(wx0, wx1, wy0, wy1, L.z_mod, L.depth + 1)
-    grow = (p.front_t + 0.02) * math.tan(math.radians(p.window_flare))
-    wc = Pos((wx0 + wx1) / 2, (wy0 + wy1) / 2)
-    part -= loft([
-        Pos(0, 0, L.z_fi - 0.01) * wc * Rectangle(wx1 - wx0, wy1 - wy0),
-        Pos(0, 0, L.depth + 0.01) * wc * Rectangle(wx1 - wx0 + 2 * grow, wy1 - wy0 + 2 * grow),
-    ])
+    plate = chamfer(plate.edges().group_by(Axis.Z)[-1], p.front_chamfer)
+    # ---- cut into the bare plate. These cutters overshoot towards the inside, where the
+    # features below are added, so they come first: an overshoot can then never eat one.
     # thin wall in front of the radar
     r = L.radar
-    part -= _box(r.x0 - p.radar_margin, min(r.x1 + p.radar_margin, L.x_hi - p.slide),
-                 r.y0 - p.radar_margin, min(r.y1 + p.radar_margin, L.ym1 - p.slide),
-                 L.z_fi - 0.01, L.depth - p.radar_wall)
+    plate_cutters = [
+        _box(r.x0 - p.radar_margin, min(r.x1 + p.radar_margin, L.x_hi - p.slide),
+             r.y0 - p.radar_margin, min(r.y1 + p.radar_margin, L.ym1 - p.slide),
+             L.z_fi - ov, L.depth - p.radar_wall)]
+    # vents in front of the sensor bay
+    front_slot = Box(p.vent_w, p.bay_h - 2 * p.front_vent_inset, p.front_t + 2 * ov)
+    plate_cutters += Pos(0, (L.y_bay0 + L.y_bay1) / 2, (L.z_fi + L.depth) / 2) * Locations(
+        *((x, 0) for x in front_vent_xs(p, L))) * front_slot
+    plate -= plate_cutters
+    # ---- added behind the plate
+    # snap lips with beads. A comprehension, not a pattern: the two lips differ in length
+    # when the radar zone cuts one short.
+    added = [Pos(x0 if s < 0 else x1, (y0 + y1) / 2, L.z_fi) * _snap_lip(p, y1 - y0, s)
+             for x0, x1, y0, y1, s in lips(p, L)]
+    # board hold-down rib on the board's free left margin, beside the XIAO
+    x0 = L.x_lo + p.slide
+    added.append(_box(x0, x0 + p.hold_w, L.display.y1 + p.hold_clear, L.ym1 - p.lip_end_inset,
+                      L.z_b1 + p.hold_gap, L.z_fi + lap))
+    # locating tabs: two one-off boxes of different size
+    added += [_box(tx0, tx1, ty0, ty1, L.z_fi - p.lip_h, L.z_fi + lap)
+              for tx0, tx1, ty0, ty1 in locating_tabs(p, L)]
+    # light-block ring down to the LCD glass (also keeps the display from lifting);
+    # the window below is cut through it
+    wx0, wx1, wy0, wy1 = window(p, L)
+    z_glass = L.z_mod + di.top_h
+    added.append(_box(wx0 - p.ring_t, wx1 + p.ring_t, wy0 - p.ring_t, wy1 + p.ring_t,
+                      z_glass + p.ring_gap, L.z_fi + lap))
     # BME280 retaining finger: stops the breakout sliding forward
     y_mid = L.bme_y - bm.t / 2
-    part += _box(p.bme_x - p.stop_w / 2, p.bme_x + p.stop_w / 2, y_mid - p.stop_t / 2, y_mid + p.stop_t / 2,
-                 L.bme_z + bm.l / 2 + p.fit, L.z_fi + 0.01)
+    added.append(_box(p.bme_x - p.stop_w / 2, p.bme_x + p.stop_w / 2, y_mid - p.stop_t / 2,
+                      y_mid + p.stop_t / 2, L.bme_z + bm.l / 2 + p.fit, L.z_fi + lap))
     # tongue closing the pin slot above the pins (keeps warm air out of the bay)
     sx0, sx1, _ = pin_slot(p, L)
     z_pins = L.bme_pin_zc + bm.header.pin_w / 2 + p.pin_slot_play
-    part += _box(sx0 + p.slide, sx1 - p.slide, L.y_bay1 + 2 * p.slide, L.ym0 + p.tongue_extra,
-                 z_pins, L.z_fi + 0.01)
-    # vents in front of the sensor bay
-    for x in _vent_xs(p, L):
-        if abs(x - p.bme_x) < p.stop_w / 2 + p.vent_w:
-            continue
-        part -= _box(x - p.vent_w / 2, x + p.vent_w / 2, L.y_bay0 + p.front_vent_inset, L.y_bay1 - p.front_vent_inset,
-                     L.z_fi - 0.01, L.depth + 1)
-    return part
+    added.append(_box(sx0 + p.slide, sx1 - p.slide, L.y_bay1 + 2 * p.slide,
+                      L.ym0 + p.tongue_extra, z_pins, L.z_fi + lap))
+    # ---- cut through plate and added features: the display window (it must go through
+    # the ring; its only overshoot points out of the front), flared towards the front -
+    # the outline extruded with a negative taper
+    flare = Pos((wx0 + wx1) / 2, (wy0 + wy1) / 2, L.z_fi) * extrude(
+        Rectangle(wx1 - wx0, wy1 - wy0), p.front_t + ov, taper=-p.window_flare)
+    return plate + added - [_box(wx0, wx1, wy0, wy1, L.z_mod, L.depth + ov), flare]
 
 
 # ----------------------------------------------------------- reference components
@@ -677,7 +756,14 @@ def build(p: Params | None = None) -> dict[str, Part]:
 
 
 def _to_wall(part: Part) -> Part:
-    """Case frame -> repo assembly frame (Z up, front at -Y)."""
+    """Case frame -> repo assembly frame (Z up, front at -Y).
+
+    Deviation from AGENTS.md section 3a rule 8, accepted by the user (issue #25): all
+    parts are modelled as assembled, in one common frame - but that frame is the case
+    frame (Z out of the wall, see the module docstring), in which the Z stack and the
+    print orientation of ``base`` are natural, not the repo's Z-up assembly frame. So
+    ``assembly()`` applies this one rigid turn to everything instead of returning the
+    parts untouched; ``build()`` only lays ``carrier`` and ``cover`` on the bed."""
     return Rot(90, 0, 0) * part
 
 
@@ -695,10 +781,6 @@ def sketches(p: Params | None = None) -> dict[str, Sketch]:
     p = p or Params()
     L = layout(p)
     pb = p.parts.board
-    sk = Sketch() + Pos(L.board_x, (L.by0 + L.by1) / 2) * Rectangle(pb.w, L.by1 - L.by0)
-    for m in (L.xiao, L.radar, L.display):
-        for x, y in m.pins():
-            sk -= Pos(x, y) * Circle(pb.hole_d / 2)
-    for x, y in jst_holes(p, L):
-        sk -= Pos(x, y) * Circle(pb.hole_d / 2)
-    return {"board_layout": sk}
+    outline = Pos(L.board_x, (L.by0 + L.by1) / 2) * Rectangle(pb.w, L.by1 - L.by0)
+    holes = Locations(*board_pins(p, L)) * Circle(pb.hole_d / 2)
+    return {"board_layout": Sketch() + outline - holes}
