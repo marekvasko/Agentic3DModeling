@@ -150,10 +150,8 @@ class Params:
     tongue_extra: float = 0.3    # pin-slot tongue thicker than the partition by this
     bead_z: float = 1.0          # bead centre below the tray rim
     window_margin: float = 0.5   # window larger than the active area, per side
-    window_flare: float = 45.0   # window widens towards the front at this angle (deg)
-    window_flare_start: float = 0.01     # ... starting this far behind the cover's inside
-                                 # face (a dimension: the window is 2 x this x tan(flare)
-                                 # wider at the inside face than the straight opening)
+    window_flare: float = 45.0   # window widens towards the front at this angle (deg),
+                                 # starting at the cover's inside face
     ring_t: float = 1.0          # light-block ring round the window, wall thickness
     ring_gap: float = 0.4        # ring to LCD glass
     radar_wall: float = 1.0      # cover thickness in front of the radar (<= lambda/8)
@@ -696,9 +694,8 @@ def cover(p: Params | None = None) -> Part:
                       L.ym0 + p.tongue_extra, z_pins, L.z_fi + lap))
     # ---- cut through plate and added features
     # display window, flared towards the front: the outline extruded with a negative taper
-    flare = Pos((wx0 + wx1) / 2, (wy0 + wy1) / 2, L.z_fi - p.window_flare_start) * extrude(
-        Rectangle(wx1 - wx0, wy1 - wy0), p.window_flare_start + p.front_t + ov,
-        taper=-p.window_flare)
+    flare = Pos((wx0 + wx1) / 2, (wy0 + wy1) / 2, L.z_fi) * extrude(
+        Rectangle(wx1 - wx0, wy1 - wy0), p.front_t + ov, taper=-p.window_flare)
     cutters = [_box(wx0, wx1, wy0, wy1, L.z_mod, L.depth + ov), flare]
     # thin wall in front of the radar
     r = L.radar
