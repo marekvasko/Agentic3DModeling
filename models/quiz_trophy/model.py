@@ -75,14 +75,14 @@ class Params:
     # front plaque: a flat cut into the cone; from the bottom up it carries the awardee
     # line, the title line and the logo. Heights (v) are measured up the face from its
     # bottom edge.
-    plaque_depth: float = 9.0       # mm, cut into the cone (horizontally) at the bottom edge,
+    plaque_depth: float = 8.0       # mm, cut into the cone (horizontally) at the bottom edge,
     #                                 which is on the foot band
     plaque_tilt: float = 24.0       # deg, plaque face leaning back from vertical (= the
     #                                 cone: the cut is equally deep all the way up)
     plaque_margin: float = 3.0      # mm, lettering / logo <-> plaque edge, at the least
     line_gap: float = 2.0           # mm, logo <-> the title line under it, at the least
     awarded_to: str = "ORGANIZERS"  # lower, bigger line: who the trophy goes to
-    awarded_cap_h: float = 5.2      # mm, capital height (shrinks if the line is too long)
+    awarded_cap_h: float = 5.0      # mm, capital height (shrinks if the line is too long)
     min_cap_h: float = 4.0          # mm, a line may shrink to this, no further (strokes
     #                                 stay >= 0.8 mm); a longer name is refused
     awarded_v: float = 4.0          # mm, baseline
@@ -94,29 +94,29 @@ class Params:
     logo_v: float = 34.0            # mm, centre of the logo's bounding box
     logo_extra: float = 0.4         # mm, the front strand above the rest (as on the medal)
     # --- helix --------------------------------------------------------------------------
-    strand_d: float = 6.0           # mm, round section of each strand
-    strand_proud: float = 1.8       # mm, strand centre outside the base's / cup's surface
-    strand_base_gap: float = 6.0    # mm, strands end (in a ball) this far above the foot
+    strand_d: float = 10.0          # mm, round section of each strand
+    strand_proud: float = 3.5       # mm, strand centre outside the base's / cup's surface
+    strand_base_gap: float = 8.0    # mm, strands end (in a ball) this far above the foot
     strand_top_gap: float = 7.0     # mm, strands end (in a ball) this far below the rim
-    ball_d: float = 8.0             # mm, the ball each strand ends in (the logo's dots)
-    helix_r0: float = 8.0           # mm, strand centre radius at the waist (the thinnest)
-    helix_r1: float = 15.0          # mm, at the top of the stem (it widens linearly)
-    stem_low_h: float = 40.0        # mm, base top to the waist (the strands curve in from
+    ball_d: float = 12.0            # mm, the ball each strand ends in (the logo's dots)
+    helix_r0: float = 12.0          # mm, strand centre radius at the waist (the thinnest)
+    helix_r1: float = 17.0          # mm, at the top of the stem (it widens linearly)
+    stem_low_h: float = 48.0        # mm, base top to the waist (the strands curve in from
     #                                 the base's top edge, slope continuous)
-    stem_h: float = 60.0            # mm, waist to the cup's foot
+    stem_h: float = 50.0            # mm, waist to the cup's foot
     helix_angle: float = 50.0       # deg, strands' slope from horizontal on the stem; the
     #                                 horizontal twist rate is kept on base and cup unless
     #                                 their surface leans so far that the strand would
     #                                 climb flatter than 90 - max_overhang + climb_margin
-    helix_phase: float = 16.0       # deg, strand A's angle at the plaque's top edge (0 =
+    helix_phase: float = 9.0        # deg, strand A's angle at the plaque's top edge (0 =
     #                                 +X: both strands at the sides, clear of the plaque)
     plaque_clearance: float = 3.0   # mm, strand / ball <-> plaque edge, at the least
     climb_margin: float = 1.0       # deg, strands climb this much steeper than the limit
     fold_margin: float = 0.004      # 1/mm, the path's curvature towards the axis must stay
     #                                 above this everywhere (inward_curvature(); a sweep
     #                                 with 0.0031 in the cup's neck already began to fold)
-    rung_d: float = 3.0             # mm, rod of a rung
-    rung_flare_d: float = 5.2       # mm, a rung's end, at the strand's centre line
+    rung_d: float = 4.5             # mm, rod of a rung
+    rung_flare_d: float = 8.0       # mm, a rung's end, at the strand's centre line
     rung_taper: float = 2.5         # mm, flare length outside the strand's surface
     rung_min_rod: float = 1.5       # mm, straight rod left between the two flares, at least
     rung_pitch: float = 7.0         # mm, height between rungs (one at the waist)
@@ -124,13 +124,13 @@ class Params:
     # --- cup: a neck that continues the stem's cone and opens to bowl_slope, then a bowl
     # that rounds up to the rim (two cubic pieces, slope continuous)
     cup_h: float = 75.0             # mm, cup foot to the rim
-    cup_neck_h: float = 18.0        # mm, height of the neck
+    cup_neck_h: float = 22.0        # mm, height of the neck
     cup_neck_r: float = 19.0        # mm, outside radius at the top of the neck
     cup_bowl_slope: float = 0.45    # dr/dz where neck and bowl meet (its steepest)
     cup_rim_r: float = 40.0         # mm, outside radius at the rim
     cup_rim_slope: float = 0.1      # dr/dz of the outside at the rim
     cup_wall: float = 2.8           # mm, wall, measured horizontally
-    cup_floor: float = 20.0         # mm, cavity floor above the cup's foot (above the neck)
+    cup_floor: float = 24.0         # mm, cavity floor above the cup's foot (above the neck)
     belly_max_angle: float = 45.0   # deg from vertical, cone under the cup (to a rung)
     # --- printing ---------------------------------------------------------------------
     max_overhang: float = 45.0      # deg from vertical, printable without support
@@ -293,6 +293,28 @@ def _hermite_slope(piece: Piece, z: float) -> float:
     t = (z - z0) / h
     return ((6 * t**2 - 6 * t) * r0 / h + (3 * t**2 - 4 * t + 1) * s0
             + (-6 * t**2 + 6 * t) * r1 / h + (3 * t**2 - 2 * t) * s1)
+
+
+def _quintic(piece: Piece, z: float) -> float:
+    """Like _hermite, but also with no curvature at either end (r'' = 0): it runs on
+    from a straight cone into another straight cone with its curvature continuous too."""
+    z0, z1, r0, r1, s0, s1 = piece
+    h = z1 - z0
+    t = (z - z0) / h
+    return ((1 - 10 * t**3 + 15 * t**4 - 6 * t**5) * r0
+            + (t - 6 * t**3 + 8 * t**4 - 3 * t**5) * h * s0
+            + (10 * t**3 - 15 * t**4 + 6 * t**5) * r1
+            + (-4 * t**3 + 7 * t**4 - 3 * t**5) * h * s1)
+
+
+def _quintic_slope(piece: Piece, z: float) -> float:
+    z0, z1, r0, r1, s0, s1 = piece
+    h = z1 - z0
+    t = (z - z0) / h
+    return ((-30 * t**2 + 60 * t**3 - 30 * t**4) * r0 / h
+            + (1 - 18 * t**2 + 32 * t**3 - 15 * t**4) * s0
+            + (30 * t**2 - 60 * t**3 + 30 * t**4) * r1 / h
+            + (-12 * t**2 + 28 * t**3 - 15 * t**4) * s1)
 
 
 def _bezier(piece: Piece, z0: float, z1: float, dr: float = 0.0) -> Bezier:
@@ -504,7 +526,10 @@ def cup_profile(p: Params) -> list:
 def lower_stem(p: Params) -> Piece:
     """The strands' radius from where the base's cone turns into its top fillet (still
     strand_proud outside the cone, with the cone's slope; the fillet falls away under
-    them) in to the waist (helix_r0, with the stem's slope)."""
+    them) in to the waist (helix_r0, with the stem's slope). A quintic (_quintic): both
+    ends join straight cones, so it also starts and ends without curvature. With a
+    cubic, the curvature jumped at the waist, the spline through the samples rang there
+    and the Frenet sweep of a thick strand folded a thin flap."""
     zs, rs = p.fillet_start
     return (zs, p.stem_z0, rs + p.strand_proud, p.helix_r0, p.cone_slope, p.stem_slope)
 
@@ -515,7 +540,7 @@ def helix_r_at(p: Params, z: float) -> float:
     if z <= p.fillet_start[0]:
         return base_r_at(p, z) + p.strand_proud
     if z <= p.stem_z0:
-        return _hermite(lower_stem(p), z)
+        return _quintic(lower_stem(p), z)
     if z <= p.cup_z0:
         return p.helix_r0 + (z - p.stem_z0) * p.stem_slope
     return cup_r_at(p, z) + p.strand_proud
@@ -525,7 +550,7 @@ def helix_slope_at(p: Params, z: float) -> float:
     if z <= p.fillet_start[0]:
         return p.cone_slope
     if z <= p.stem_z0:
-        return _hermite_slope(lower_stem(p), z)
+        return _quintic_slope(lower_stem(p), z)
     if z <= p.cup_z0:
         return p.stem_slope
     return cup_slope_at(p, z)
@@ -610,21 +635,34 @@ def inward_curvature(p: Params) -> float:
 def plaque_gap(p: Params) -> float:
     """Smallest distance (mm) between a strand (or its bottom ball) and the plaque's side
     edges, over the plaque's height: horizontal, from the strand's outline to the edge
-    point at the same height."""
+    point at the same height. A strand climbing at angle e is, in a horizontal slice, an
+    ellipse strand_r / sin(e) long: that is the size used. The bottom balls are measured
+    in 3D to the plaque's side edges over its whole height."""
     pl = plaque_plane(p)
+    samples = helix_samples(p)
     worst = math.inf
-    for z, r, t in helix_samples(p):
+    for (za, ra, ta), (z, r, t) in itertools.pairwise(samples):
         if not p.plaque_z0 <= z <= plaque_top_z(p) + p.ball_d:
             continue
+        run = math.hypot(r - ra, (r + ra) / 2 * (t - ta))      # horizontal run of the step
+        size = p.strand_r * math.hypot(run, z - za) / (z - za)  # strand_r / sin(e)
         v = min((z - p.plaque_z0) / math.cos(math.radians(p.plaque_tilt)), plaque_h(p))
         edge_y = pl.from_local_coords((0, v)).Y
         half = plaque_half_width(p, v)
-        size = p.ball_d / 2 if z <= strand_bottom(p) + p.ball_d / 2 else p.strand_r
         for a in (t, t + math.pi):                                    # strand A, strand B
             c = (r * math.cos(a), r * math.sin(a))
             worst = min(worst, min(math.dist(c, (x, edge_y)) for x in (-half, half)) - size)
             if c[1] < edge_y and abs(c[0]) < half:                    # in front of the plaque
                 worst = -math.inf
+    # the bottom balls reach lower than their centre, where the plaque is wider: their
+    # distance to the plaque's side edges in 3D, over the plaque's whole height
+    z0, r0, t0 = samples[0]
+    vs = [i * plaque_h(p) / 60 for i in range(61)]
+    edges = [pl.from_local_coords((sign * plaque_half_width(p, v), v))
+             for v in vs for sign in (-1, 1)]
+    for a in (t0, t0 + math.pi):
+        c = Vector(r0 * math.cos(a), r0 * math.sin(a), z0)
+        worst = min(worst, min((c - e).length for e in edges) - p.ball_d / 2)
     return worst
 
 
@@ -651,13 +689,16 @@ def strands(p: Params) -> tuple[Part, ...]:
 
 def rung_heights(p: Params) -> list[float]:
     """Heights of the rungs: every rung_pitch, one at the waist, wherever the strands are
-    close enough to bridge (span <= rung_max_span), above the base's top and up to one
-    rung pitch below the cup's foot."""
+    close enough to bridge (span <= rung_max_span, at both ends of the stem), above the
+    base's top and at least one rung pitch below the cup's foot."""
     reach = p.rung_max_span / 2 + p.strand_r          # widest helix radius a rung may span
     lowest = next(z for z in (p.base_top_z + i * 0.1 for i in range(int(p.stem_low_h * 10) + 1))
                   if helix_r_at(p, z) <= reach)
+    top = p.cup_z0 - p.rung_pitch
+    if helix_r_at(p, top) > reach:                    # the stem widens past it under the cup
+        top = p.stem_z0 + (reach - p.helix_r0) / p.stem_slope
     below = int((p.stem_z0 - lowest) // p.rung_pitch)
-    above = int((p.cup_z0 - p.rung_pitch - p.stem_z0) // p.rung_pitch)
+    above = int((top - p.stem_z0) // p.rung_pitch)
     return [p.stem_z0 + i * p.rung_pitch for i in range(-below, above + 1)]
 
 
