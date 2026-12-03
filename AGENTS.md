@@ -20,6 +20,7 @@ requirements, visually verified by render, reviewed via PR, and exported by CI t
 | Tests | `pytest` |
 | Env / deps | `uv` (`uv sync`, `uv run ...`) |
 | Lint | `ruff` |
+| Slice check (optional, local) | OrcaSlicer in Docker: `slicer/` + `tools/slice_check.py` (`docs/slicer.md`) |
 
 Agents MUST NOT add dependencies for a model. A new dependency is only ever for the
 shared tooling (`tools/`, `registry_server/`), needs the user's explicit approval first,
@@ -92,6 +93,12 @@ The user supplies references: descriptions, dimensions, wish-lists, photos, sket
    (contact sheet `renders/<name>/<name>.png`). Check silhouette, proportions,
    missing/floating features, wrong orientation, boolean failures. If it looks wrong,
    it is wrong, even if tests pass — then add a test that would have caught it.
+   **Slice-check it** where Docker is available (optional, not run by CI):
+   `uv run python -m tools.build <name> && uv run python -m tools.slice_check <name>`.
+   Fix what it fails (floating cantilever/regions, off the bed) or record why it is
+   acceptable; for support it warns about, find the feature at the reported Z range and
+   make it self-supporting or declare it in `models/<name>/slice.json`. Put the summary
+   lines (time, filament, support) in the PR. How to read it: `docs/slicer.md`.
 7. **Pull request.** `gh pr create --draft` linking the issue (`Closes #N`). Fill in the
    PR template; attach the contact-sheet render (commit a copy to
    `models/<name>/docs/preview.png` and reference it in the PR body).
@@ -178,6 +185,7 @@ uv run pytest models/<name> -x            # one model
 uv run python -m tools.render <name>      # renders -> renders/<name>/
 uv run python -m tools.build [<name>...]  # STL+STEP+sketches(DXF/SVG/PNG)+manifest -> exports/<name>/
 uv run python -m tools.sketch show <f.dxf|f.svg>  # import a reference drawing, render PNG
+uv run python -m tools.slice_check <name>  # slice exports/<name>/ in the OrcaSlicer Docker image (docs/slicer.md)
 python -m tools.sync [<name>...]          # tell the registry to snapshot HEAD (REGISTRY_URL, REGISTRY_TOKEN)
 python -m tools.sync --history            # import every version from the git history into the registry
 uv run ruff check .
@@ -214,10 +222,14 @@ Exports are slicer-agnostic. Integration options, in increasing automation:
 
 1. **Manual** — download from the registry, open STL (or STEP for exact geometry,
    supported by PrusaSlicer ≥2.6 / OrcaSlicer / Bambu Studio), slice, print.
-2. **Slicer CLI** — headless slicing with a committed profile, e.g.
-   `prusa-slicer --export-gcode --load profiles/<printer>.ini -o out.gcode part.stl`
-   or `orca-slicer --slice 0 --load-settings ... part.stl`. Could run as an optional CI
-   job producing `.gcode`/`.3mf` (profiles would live in `profiles/`).
+2. **Slicer CLI** — `tools/slice_check.py` slices every exported part with OrcaSlicer
+   in a Docker image (`slicer/`, nothing installed on the host) and the committed
+   Ender 3 S1 profiles (`slicer/profiles/`). It reports Orca's printability warnings
+   (floating cantilevers / regions, off the bed), support / overhang / bridge volume
+   with the Z ranges where they occur, print time and filament. Run it after
+   `tools.build` and fix or explain what it reports; a part
+   meant to print on supports says so in `models/<name>/slice.json`. Local and optional
+   (§4 step 6); CI does not run it. Details: `docs/slicer.md`.
 3. **Network upload** — send sliced G-code to the printer:
    - OctoPrint: `POST /api/files/local` (header `X-Api-Key`), `print=true` to start.
    - Klipper/Moonraker (Mainsail/Fluidd): `POST /server/files/upload`, then

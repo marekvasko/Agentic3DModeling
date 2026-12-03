@@ -1,0 +1,8 @@
+{
+  "type": "process",
+  "name": "0.20mm check, no supports (repo)",
+  "inherits": "0.20mm Standard @Creality Ender3S1",
+  "enable_support": "0",
+  "support_threshold_angle": "45",
+  "compatible_printers": []
+}
