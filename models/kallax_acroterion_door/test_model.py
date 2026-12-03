@@ -1,6 +1,7 @@
 """Requirement-traced tests for kallax_acroterion_door (IDs refer to REQUIREMENTS.md)."""
 import itertools
 import json
+import math
 from dataclasses import replace
 
 import pytest
@@ -154,7 +155,11 @@ def test_r11_heights_in_order():
 def test_r11_overshoot_does_not_change_the_solid():
     v0 = M.front_body(P).volume
     v1 = M.front_body(replace(P, cut_overshoot=2.5)).volume
-    assert v1 == pytest.approx(v0, rel=1e-6)
+    # 1e-5, not 1e-6: the swept groove surfaces are B-spline approximations, and a
+    # taller cutter section is approximated a hair differently along the curved hole
+    # lines (~0.7 mm3 of 524000). An overshoot that really changed the solid would
+    # show at the percent level.
+    assert v1 == pytest.approx(v0, rel=1e-5)
 
 
 # --- R12: split and pins -----------------------------------------------------------------------
@@ -225,8 +230,23 @@ def test_r15_params_are_the_measured_layout():
     assert P.fan_centre == pytest.approx(tuple(LAYOUT["fan_centre"]), abs=0.01)
     assert len(P.crown_holes) == 6 == len(LAYOUT["holes"])
     for h, m in zip(P.crown_holes, LAYOUT["holes"], strict=True):
-        assert (h.angle, h.r_tip, h.r_top, h.twist, h.w, h.r_w) == pytest.approx(
-            (m["angle"], m["r_min"], m["r_max"], m["twist"], m["w"], m["r_w"]), abs=0.01)
+        assert (h.angle, h.r_tip, h.r_top, h.w, h.r_w) == pytest.approx(
+            (m["angle"], m["r_min"], m["r_max"], m["w"], m["r_w"]), abs=0.01)
+        assert P.line_step == m["line"]["step"]
+        assert h.line_r0 == pytest.approx(m["line"]["r0"], abs=0.01)
+        assert h.line == pytest.approx(tuple(m["line"]["angles"]), abs=0.01)
+
+
+def test_r15_hole_lines_follow_the_measured_curve():
+    """The model's hole line passes through every measured angle, and bends the way
+    the bands do (the angle rises, then turns back towards the apex, for the upper
+    holes)."""
+    for h in P.crown_holes:
+        for i, a in enumerate(h.line):
+            t, _ = M._line_angle(P, h, h.line_r0 + i * P.line_step)
+            assert math.degrees(t) == pytest.approx(a, abs=1e-6)
+    for h in P.crown_holes[:3]:
+        assert max(h.line) - h.line[-1] > 1.0 and max(h.line) - h.line[0] > 1.0
     e = LAYOUT["rim_ellipse"]
     assert P.rim_ellipse == pytest.approx((e["a"], e["b"], e["yc"]), abs=0.01)
 

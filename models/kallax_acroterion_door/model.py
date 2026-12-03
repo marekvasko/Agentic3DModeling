@@ -75,17 +75,19 @@ class CrownHole:
     """One crown hole (left half), measured in the photo by
     ``references/crown_layout.py`` (outline mm, angles about the fan centre from +X).
 
-    Its *hole line* runs out from the fan centre and turns towards the apex: at radius r
-    it lies at ``angle + twist * (r - (r_tip + r_top) / 2)``. Along the line, below
-    the hole, is the ridge between two ribs; the ridge ends in a point at ``r_tip``,
-    where the hole begins. The hole is widest (``w``) at ``r_w``, and the rim covers it
-    at ``r_top``."""
-    angle: float    # deg, the hole's mean angle
+    The hole and the ridge below it lie on a *hole line* that bends with the bands
+    (out of the calyx at a shallow angle, up, then in towards the apex). The line is
+    measured as its angle at radii ``line_r0``, ``line_r0 + line_step``, ... up to
+    the hole top; between them it is a smooth curve. Along the line, below the hole,
+    is the ridge between two ribs; it ends in a point at ``r_tip``, where the hole
+    begins. The hole is widest (``w``) at ``r_w``, and the rim covers it at ``r_top``."""
+    angle: float    # deg, the hole's mean angle (the line passes it at mid radius)
     r_tip: float    # mm, ridge tip = lowest point of the hole
     r_top: float    # mm, the rim covers the hole here
-    twist: float    # deg per mm of radius (negative: turns towards the apex)
     w: float        # mm, widest
     r_w: float      # mm, radius of the widest point
+    line_r0: float  # mm, radius of the line's first measured angle
+    line: tuple[float, ...]   # deg, the line's angles at line_r0 + i * line_step
 
 
 @dataclass(frozen=True)
@@ -119,12 +121,21 @@ class Params:
         (0.0, 160.0), (-100.0, 160.0))
     fan_centre: tuple[float, float] = (-26.86, 51.11)  # left half; ribs radiate from it
     crown_holes: tuple[CrownHole, ...] = (               # from the axis outwards
-        CrownHole(86.27, 68.62, 85.62, -0.09, 6.12, 71.88),
-        CrownHole(99.11, 60.25, 80.38, -0.34, 5.39, 69.0),
-        CrownHole(114.68, 50.75, 66.75, -0.35, 4.02, 56.62),
-        CrownHole(132.11, 39.75, 54.75, -0.63, 5.28, 43.25),
-        CrownHole(156.09, 32.62, 44.5, -0.68, 4.72, 39.38),
-        CrownHole(175.38, 34.0, 41.62, -0.99, 4.97, 37.88))
+        CrownHole(86.27, 68.62, 85.62, 6.12, 71.88, 40.62,
+                  (78.78, 79.8, 80.74, 82.14, 84.0, 85.43, 86.18, 86.34, 85.88, 84.68)),
+        CrownHole(99.11, 60.25, 80.38, 5.39, 69.0, 30.38,
+                  (94.99, 97.24, 98.81, 99.8, 100.43, 100.88, 100.82, 100.13, 99.1, 97.63,
+                   95.7)),
+        CrownHole(114.68, 50.75, 66.75, 4.02, 56.62, 21.75,
+                  (112.42, 114.19, 115.55, 116.5, 116.93, 116.75, 116.12, 115.18, 113.76,
+                   111.87)),
+        CrownHole(132.11, 39.75, 54.75, 5.28, 43.25, 19.75,
+                  (137.13, 137.53, 137.72, 137.29, 135.89, 133.55, 130.63, 128.05)),
+        CrownHole(156.09, 32.62, 44.5, 4.72, 39.38, 19.5,
+                  (164.55, 161.89, 159.99, 157.95, 155.64, 153.03)),
+        CrownHole(175.38, 34.0, 41.62, 4.97, 37.88, 16.62,
+                  (196.66, 187.58, 183.15, 179.94, 176.4, 171.62)))
+    line_step: float = 5.0         # mm of radius between a hole line's measured angles
     # the lancet (between the innermost ribs, at the axis) is see-through in the photo
     # and already an opening of the traced outline; it is kept from the trace
     rim_ellipse: tuple[float, float, float] = (70.49, 101.39, 43.98)  # a, b, centre y:
@@ -144,7 +155,9 @@ class Params:
     ridge_off: float = 1.5         # mm, the two grooves of a ridge lie this far either side
     # of its hole line; the ridge crest between them is lower than the ribs
     groove_r0: float = 15.0        # mm from the fan centre, where the grooves start
-    spiral_step: float = 10.0      # mm, point spacing of the hole-line splines
+    groove_past_top: float = 10.0  # mm, grooves run this far past their hole's top (the hole
+    # tops lie within ~3 mm of the rim ellipse, which ends the grooves)
+    spiral_step: float = 5.0       # mm, point spacing of the hole-line splines (= line_step)
     sheet_t: float = 3.0           # mm, opal acrylic glued to the back
     # --- split into bed-sized pieces ---
     bed: tuple[float, float, float] = BED
@@ -232,21 +245,40 @@ def crown_zone(p: Params) -> Sketch:
     return (Sketch() + [left, mirror(left, Plane.YZ)]) & Rectangle(p.inner_w, p.inner_h)
 
 
+def _line_angle(p: Params, h: CrownHole, r: float) -> tuple[float, float]:
+    """Angle (rad) of h's hole line at radius r and its slope (rad per mm): a
+    Catmull-Rom curve through the measured angles; past either end it runs straight on
+    with the end slope (the grooves start inside the calyx and end past the rim)."""
+    a, s_ = [math.radians(t) for t in h.line], p.line_step
+    n, u = len(a), (r - h.line_r0) / s_
+    if u <= 0 or u >= n - 1:
+        k = 0 if u <= 0 else n - 1
+        slope = (a[1] - a[0] if u <= 0 else a[-1] - a[-2]) / s_
+        return a[k] + slope * (r - h.line_r0 - k * s_), slope
+    i = int(u)
+    t = u - i
+    p0 = a[i - 1] if i > 0 else 2 * a[0] - a[1]
+    p3 = a[i + 2] if i + 2 < n else 2 * a[-1] - a[-2]
+    p1, p2 = a[i], a[i + 1]
+    c1, c2, c3 = -p0 + p2, 2 * p0 - 5 * p1 + 4 * p2 - p3, -p0 + 3 * p1 - 3 * p2 + p3
+    return (p1 + 0.5 * (c1 * t + c2 * t * t + c3 * t**3),
+            0.5 * (c1 + 2 * c2 * t + 3 * c3 * t * t) / s_)
+
+
 def hole_point(p: Params, h: CrownHole, r: float, side: float = 0.0) -> tuple[float, float]:
     """The point of h's hole line at radius r, moved `side` mm across it (positive
     towards larger angles). Outline coordinates, left half."""
-    tw = math.radians(h.twist)
-    t = math.radians(h.angle) + tw * (r - (h.r_tip + h.r_top) / 2)
+    t, dt = _line_angle(p, h, r)
     c, s = math.cos(t), math.sin(t)
-    dx, dy = c - r * tw * s, s + r * tw * c          # d/dr of the line
+    dx, dy = c - r * dt * s, s + r * dt * c          # d/dr of the line
     n = math.hypot(dx, dy)
     cx, cy = p.fan_centre
     return (cx + r * c - side * dy / n, cy + r * s + side * dx / n)
 
 
 def _hole_line(p: Params, h: CrownHole, r0: float, r1: float, side: float = 0.0) -> Spline:
-    """h's hole line from r0 to r1 (offset `side`). It is a spiral, which build123d has
-    no primitive for: the spline runs through points spaced spiral_step apart."""
+    """h's hole line from r0 to r1 (offset `side`). It is a measured curve, which
+    build123d has no primitive for: the spline runs through points spiral_step apart."""
     n = max(2, math.ceil((r1 - r0) / p.spiral_step)) + 1
     return Spline(*[hole_point(p, h, r0 + (r1 - r0) * i / (n - 1), side) for i in range(n)])
 
@@ -314,12 +346,11 @@ def crown_holes(p: Params) -> Sketch:
 @lru_cache(maxsize=4)
 def groove_lines(p: Params) -> tuple[Spline, ...]:
     """Centre lines of the grooves (door coordinates): two along each hole line,
-    ridge_off either side of it, from groove_r0 out past the rim (the rim ends them).
+    ridge_off either side of it, from groove_r0 to groove_past_top beyond the hole's top
+    (the rim ellipse ends them).
     The ribs are what stands between the groove pairs, the ridges what stands inside
     a pair."""
-    a, b, _yc = p.rim_ellipse
-    r_out = math.hypot(a, b)                      # past the rim everywhere
-    left = [_hole_line(p, h, p.groove_r0, r_out, s * p.ridge_off)
+    left = [_hole_line(p, h, p.groove_r0, h.r_top + p.groove_past_top, s * p.ridge_off)
             for h in p.crown_holes for s in (1, -1)]
     return tuple(_to_door(p, e, side) for side in (-1, 1) for e in left)
 

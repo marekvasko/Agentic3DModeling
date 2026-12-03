@@ -55,7 +55,9 @@ clean-up: `uv run python models/kallax_acroterion_door/references/trace_outline.
 The crown is not traced band by band. It is laid out by the user's rule (7 ribs and
 6 ridges per half, a hole above each ridge), with the numbers measured in the photo by
 `references/crown_layout.py`: the fan centre the bands radiate from and, per hole, its
-angle, tip, widest point, top and twist. The table is
+angle, tip, widest point and top, and the curve it lies on. That curve follows the
+bands' bend in the photo (out of the calyx at a shallow angle, up, then in towards the
+apex) and is kept as its angle at radii 5 mm apart. The table is
 [docs/crown_layout.md](docs/crown_layout.md) and the figure is `docs/crown_layout.png`. To
 fine-tune the crown, change the measurement (or the `Params` and say why) and keep the
 table as the record of the proportions.

@@ -21,16 +21,31 @@ counter-clockwise (left half; the right half is the mirror image).
 
 Holes, from the axis outwards. The ridge below a hole runs along the same line and
 ends in a point at the tip; the hole is widest at r(w); the rim covers it at the top.
-Its line turns towards the apex by *twist* degrees per mm of radius.
 
-| | angle (deg) | tip r | widest w | at r(w) | top r | twist (deg/mm) | halves measured |
-|---|---|---|---|---|---|---|---|
-| hole 1 | 86.3 | 68.6 | 6.1 | 71.9 | 85.6 | -0.09 | 2 |
-| hole 2 | 99.1 | 60.2 | 5.4 | 69.0 | 80.4 | -0.34 | 2 |
-| hole 3 | 114.7 | 50.8 | 4.0 | 56.6 | 66.8 | -0.35 | 2 |
-| hole 4 | 132.1 | 39.8 | 5.3 | 43.2 | 54.8 | -0.63 | 1 |
-| hole 5 | 156.1 | 32.6 | 4.7 | 39.4 | 44.5 | -0.68 | 2 |
-| hole 6 | 175.4 | 34.0 | 5.0 | 37.9 | 41.6 | -0.99 | 2 |
+| | angle (deg) | tip r | widest w | at r(w) | top r | halves measured |
+|---|---|---|---|---|---|---|
+| hole 1 | 86.3 | 68.6 | 6.1 | 71.9 | 85.6 | 2 |
+| hole 2 | 99.1 | 60.2 | 5.4 | 69.0 | 80.4 | 2 |
+| hole 3 | 114.7 | 50.8 | 4.0 | 56.6 | 66.8 | 2 |
+| hole 4 | 132.1 | 39.8 | 5.3 | 43.2 | 54.8 | 1 |
+| hole 5 | 156.1 | 32.6 | 4.7 | 39.4 | 44.5 | 2 |
+| hole 6 | 175.4 | 34.0 | 5.0 | 37.9 | 41.6 | 2 |
+
+**Hole lines.** The bands bend: they leave the calyx at a shallow angle, rise, and
+turn in towards the apex. Each hole and the ridge below it lie on a line that follows
+the bands (the direction field of all traced band segments, both halves averaged),
+from the hole's centre down to the calyx and up to its top. Each line is kept as its
+angle (deg, about the fan centre) at radii 5 mm apart, from r0 up to the
+hole top; the model draws a smooth curve through them.
+
+| | r0 | angles at r0, r0 + 5, ... (deg) |
+|---|---|---|
+| hole 1 | 40.6 | 78.8 79.8 80.7 82.1 84.0 85.4 86.2 86.3 85.9 84.7 |
+| hole 2 | 30.4 | 95.0 97.2 98.8 99.8 100.4 100.9 100.8 100.1 99.1 97.6 95.7 |
+| hole 3 | 21.8 | 112.4 114.2 115.5 116.5 116.9 116.8 116.1 115.2 113.8 111.9 |
+| hole 4 | 19.8 | 137.1 137.5 137.7 137.3 135.9 133.6 130.6 128.1 |
+| hole 5 | 19.5 | 164.6 161.9 160.0 157.9 155.6 153.0 |
+| hole 6 | 16.6 | 196.7 187.6 183.2 179.9 176.4 171.6 |
 
 The 7 ribs per half lie between: the lancet and hole 1, hole *i* and hole *i*+1
 (5 ribs), and beyond hole 6.
