@@ -59,33 +59,34 @@ THETA_STEPS = 8   # integration steps per path step (for the strand's turn angle
 @dataclass(frozen=True)
 class Params:
     # --- base: foot band, straight cone cut off flat ------------------------------------
-    base_r: float = 66.0            # mm, radius of the foot band (Ø 132)
+    base_r: float = 56.0            # mm, radius of the foot band (Ø 112)
     base_foot_h: float = 8.0        # mm, height of the foot band
     bed_chamfer: float = 0.6        # mm, bottom outer edge (hides elephant foot)
-    base_cone_r: float = 60.0       # mm, radius where the cone starts (a ledge in from the
+    base_cone_r: float = 50.0       # mm, radius where the cone starts (a ledge in from the
     #                                 foot band)
-    base_cone_angle: float = 33.0   # deg, cone surface from vertical (the strands climb it:
+    base_cone_angle: float = 24.0   # deg, cone surface from vertical (the strands climb it:
     #                                 tan(angle) < tan(max_overhang - climb_margin))
     base_top_z: float = 59.0        # mm, the base's flat top; the plaque runs up to it
     # front plaque: a flat cut into the cone; from the bottom up it carries the awardee
     # line, the title line and the logo. Heights (v) are measured up the face from its
     # bottom edge.
     plaque_z0: float = 12.0         # mm, height of the plaque's bottom edge above the bed
-    plaque_depth: float = 10.0      # mm, cut into the cone (horizontally) at the bottom edge
-    plaque_tilt: float = 33.0       # deg, plaque face leaning back from vertical (= the
+    plaque_depth: float = 9.0       # mm, cut into the cone (horizontally) at the bottom edge
+    plaque_tilt: float = 24.0       # deg, plaque face leaning back from vertical (= the
     #                                 cone: the cut is equally deep all the way up)
     plaque_margin: float = 3.0      # mm, lettering / logo <-> plaque edge, at the least
+    line_gap: float = 2.0           # mm, logo <-> the title line under it, at the least
     awarded_to: str = "ORGANIZERS"  # lower, bigger line: who the trophy goes to
-    awarded_cap_h: float = 6.0      # mm, capital height (shrinks if the line is too long)
+    awarded_cap_h: float = 5.2      # mm, capital height (shrinks if the line is too long)
     min_cap_h: float = 4.0          # mm, a line may shrink to this, no further (strokes
     #                                 stay >= 0.8 mm); a longer name is refused
     awarded_v: float = 4.0          # mm, baseline
     title: str = "QUIZ 2026"        # the line above it, smaller
-    title_cap_h: float = 5.0        # mm
-    title_v: float = 15.0           # mm, baseline
+    title_cap_h: float = 4.5        # mm
+    title_v: float = 12.0           # mm, baseline
     text_relief: float = 1.0        # mm, lettering and logo stand proud of the plaque
-    logo_h: float = 28.0            # mm, monogram height (top of the J to the foot of the F)
-    logo_v: float = 37.0            # mm, centre of the logo's bounding box
+    logo_h: float = 26.0            # mm, monogram height (top of the J to the foot of the F)
+    logo_v: float = 34.0            # mm, centre of the logo's bounding box
     logo_extra: float = 0.4         # mm, the front strand above the rest (as on the medal)
     # --- helix --------------------------------------------------------------------------
     strand_d: float = 6.0           # mm, round section of each strand
@@ -102,7 +103,7 @@ class Params:
     #                                 horizontal twist rate is kept on base and cup unless
     #                                 their surface leans so far that the strand would
     #                                 climb flatter than 90 - max_overhang + climb_margin
-    helix_phase: float = 6.0        # deg, strand A's angle at the plaque's top edge (0 =
+    helix_phase: float = 16.0       # deg, strand A's angle at the plaque's top edge (0 =
     #                                 +X: both strands at the sides, clear of the plaque)
     plaque_clearance: float = 3.0   # mm, strand / ball <-> plaque edge, at the least
     climb_margin: float = 1.0       # deg, strands climb this much steeper than the limit
@@ -225,8 +226,9 @@ def _check_layout(p: Params) -> None:
                          "(cup_neck_h, cup_neck_r, cup_bowl_slope; stem_low_h, helix_r0) "
                          "or lower helix_angle")
     if logo_room(p) < 0:
-        raise ValueError("the logo does not fit the plaque: make logo_h smaller, or the "
-                         "plaque wider (plaque_depth) / longer (base_top_z)")
+        raise ValueError("the logo does not fit the plaque: make logo_h smaller, move it "
+                         "(logo_v), or make the plaque wider (plaque_depth) / longer "
+                         "(base_top_z)")
     if plaque_gap(p) < p.plaque_clearance:
         raise ValueError("a strand runs over the plaque: change helix_phase, or make the "
                          "plaque narrower (plaque_depth)")
@@ -372,12 +374,13 @@ def logo(p: Params) -> MappingProxyType:
 
 
 def logo_room(p: Params) -> float:
-    """Smallest room (mm) between the logo's bounding box and the plaque's edges, less
-    plaque_margin: negative = it does not fit."""
+    """Smallest room (mm) left around the logo's bounding box: to the plaque's edges less
+    plaque_margin, to the title line under it less line_gap. Negative = it does not fit."""
     bb = logo(p)["all"].bounding_box()
     lo, hi = p.logo_v + bb.min.Y, p.logo_v + bb.max.Y
     side = min(plaque_half_width(p, v) - max(-bb.min.X, bb.max.X) for v in (lo, hi))
-    return min(side, plaque_h(p) - hi, lo) - p.plaque_margin
+    under = lo - (p.title_v + p.title_cap_h) - p.line_gap if p.title else math.inf
+    return min(min(side, plaque_h(p) - hi, lo) - p.plaque_margin, under)
 
 
 def plaque_art(p: Params) -> dict[str, Sketch]:

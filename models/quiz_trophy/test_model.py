@@ -214,7 +214,7 @@ def test_r3_everything_inside_the_plaque_with_margin():
 def test_r3_long_name_shrinks_to_fit():
     """A longer name shrinks to the plaque's width, stays >= min_cap_h and >= 0.8 mm
     everywhere; one that would need smaller capitals is refused."""
-    q = replace(P, awarded_to="ANNA NOVAKOVA")
+    q = replace(P, awarded_to="PETR DVORAK")
     line = Sketch() + [f for f in M.plaque_text(q).faces() if f.bounding_box().max.Y < q.title_v]
     w = line.bounding_box()
     assert max(abs(w.min.X), abs(w.max.X)) <= M.plaque_half_width(q, q.awarded_v) - q.plaque_margin + 1e-6

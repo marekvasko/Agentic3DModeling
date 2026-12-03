@@ -17,17 +17,18 @@ go into the base the same way it goes into the cup."
 **Change 2 (user):** "the thinnest part of the helix is really thin, make it a bit
 thicker, keeping the overall look; for the base, don't run the cone up to the top,
 instead have a flat surface around the level of the plaque's top."
+**Change 3 (user):** "make the base narrower."
 
 ## Design summary (defaults)
 | Item | Value |
 |---|---|
-| Envelope | Ø 132 × 235 mm, **one piece**, printed standing on its base |
-| Base | a **revolve**: foot band Ø 132 × 8 mm, a ledge in to a **straight cone** (Ø 120 at the bottom, 33° from vertical), cut off by a **flat top** at 59 mm (Ø 54), the level of the plaque's top edge |
-| Plaque | a flat cut into the cone's front, leaning back with the cone (33°), 10 mm deep, from 12 mm above the bed up to the base's flat top (56 mm up the face), which it cuts straight across. Bottom up: **"ORGANIZERS"** (who it goes to, `awarded_to`, capitals 6 mm), **"QUIZ 2026"** (`title`, 5 mm), the **JF + DNA logo** (28 mm, the medal's monogram); all 1.0 mm proud, the logo's front strand and its dot 0.4 mm higher, as on the medal. A line too long for the plaque shrinks, down to 4 mm capitals (`min_cap_h`); a longer one is refused |
-| Helix | two round strands (Ø 6), each **one circle swept along one path** (`strand_path()`, Frenet frame); the second is the first turned 180°. The path starts in a Ø 8 ball low on the base cone, runs **up the cone 1.8 mm proud of it**, leaves it at the top edge and curves in (40 mm, slope continuous) to the **waist, Ø 16 at 99 mm**, **widens along the stem** (8 → 15 mm radius over 60 mm) and runs **up the cup 1.8 mm proud of it** to a Ø 8 ball 7 mm under the rim. The strand turns at the stem's rate (r·dθ/dz = cot 50°) except where base or cup lean so far that it would climb flatter than 46°; there it turns just slowly enough to keep 46°. ≈ 0.5 turns from the base to the waist, 0.72 on the stem, 0.36 on the cup. At the plaque's top edge strand A is at +6° (the sides), so both strands and their balls stay ≥ 7 mm clear of the plaque |
+| Envelope | Ø 112 × 235 mm, **one piece**, printed standing on its base |
+| Base | a **revolve**: foot band Ø 112 × 8 mm, a ledge in to a **straight cone** (Ø 100 at the bottom, 24° from vertical), cut off by a **flat top** at 59 mm (Ø 55), the level of the plaque's top edge |
+| Plaque | a flat cut into the cone's front, leaning back with the cone (24°), 9 mm deep, from 12 mm above the bed up to the base's flat top (51 mm up the face), which it cuts straight across. Bottom up: **"ORGANIZERS"** (who it goes to, `awarded_to`, capitals 5.2 mm), **"QUIZ 2026"** (`title`, 4.5 mm), the **JF + DNA logo** (26 mm, the medal's monogram, ≥ 2 mm above the title); all 1.0 mm proud, the logo's front strand and its dot 0.4 mm higher, as on the medal. A line too long for the plaque shrinks, down to 4 mm capitals (`min_cap_h`); a longer one is refused. That fits about 12 capitals ("PETR DVORAK" fits, "JANA NOVAKOVA" does not) |
+| Helix | two round strands (Ø 6), each **one circle swept along one path** (`strand_path()`, Frenet frame); the second is the first turned 180°. The path starts in a Ø 8 ball low on the base cone, runs **up the cone 1.8 mm proud of it**, leaves it at the top edge and curves in (40 mm, slope continuous) to the **waist, Ø 16 at 99 mm**, **widens along the stem** (8 → 15 mm radius over 60 mm) and runs **up the cup 1.8 mm proud of it** to a Ø 8 ball 7 mm under the rim. The strand turns at the stem's rate (r·dθ/dz = cot 50°) except where base or cup lean so far that it would climb flatter than 46°; there it turns just slowly enough to keep 46°. ≈ 0.5 turns from the base to the waist, 0.72 on the stem, 0.36 on the cup. At the plaque's top edge strand A is at +16° (the sides), so both strands and their balls stay ≥ 4 mm clear of the plaque |
 | Rungs | 10, horizontal through the axis every 7 mm (one at the waist), wherever the strands are ≤ 22 mm apart, as in DNA: a revolved Ø 3 rod whose ends **flare smoothly** (S-curve, tangent at both ends) to Ø 5.2 at the strand's centre line; the flare ends 2.5 mm outside the strand's surface on every rung, leaving ≥ 1.5 mm of straight rod on the shortest. Free spans 10–21 mm |
 | Cup | a **revolve**: an 18 mm neck that continues the stem's cone (same radius and slope) and opens out, then a rounded (convex) bowl up to the rim (Ø 80, slightly flared); slope continuous, at most 25° from vertical. Wall 2.8 mm (≥ 2.0 mm normal to the surface), round rim, floor 20 mm above its foot, holds ≈ 150 ml. Under it a cone (36°) from its foot down to its tip on a rung |
-| Print | PLA, 0.2 mm layers, standing on the base, no supports except under the rungs (bridges, R5). 477 cm³ (the base is solid: with 15 % infill ≈ 190 g) |
+| Print | PLA, 0.2 mm layers, standing on the base, no supports except under the rungs (bridges, R5). 378 cm³ (the base is solid: with 15 % infill ≈ 160 g) |
 
 ![preview](docs/preview.png)
 ![plaque](docs/plaque.png)
@@ -56,9 +57,12 @@ instead have a flat surface around the level of the plaque's top."
 - **A3 Wording** "QUIZ 2026" / "ORGANIZERS" (`title`, `awarded_to`) until the names are
   known.
 - **A4 Logo on the plaque**, above the names.
-- **A5 Size**: 235 mm high, base Ø 132 mm, cup Ø 80 mm, waist Ø 16 (strand centres; the
-  user asked for a thicker waist than the Ø 12 before). The base cone (33°) is as steep as
-  the strands need to keep twisting on it and still fit the plaque; the strands' curve
+- **A5 Size**: 235 mm high, base Ø 112 mm (user: narrower than the Ø 132 before), cup
+  Ø 80 mm, waist Ø 16 (strand centres; the user asked for a thicker waist than the Ø 12
+  before). The narrowest base that still holds the 26 mm logo and the names on its
+  plaque, keeps the strands ≥ 4 mm clear of it and passes the fold guard: a narrower cone
+  wraps the plaque further round, into the strands' way, and shortens the names that
+  fit; the strands' curve
   from the base's edge in to the waist (`stem_low_h`, 40 mm) is as short as the fold
   guard allows (35 mm is refused).
 - **A6 Rungs as bridges**, between the strands wherever they are ≤ 22 mm apart (not
@@ -87,7 +91,7 @@ instead have a flat surface around the level of the plaque's top."
 
 ## Open questions
 1. Who is it awarded to (names)? Is "QUIZ 2026" the right title line?
-2. Size OK (235 mm high, base Ø 132)? Waist thick enough (Ø 16)?
+2. Size OK (235 mm high, base Ø 112)? Waist thick enough (Ø 16)? Names up to ≈ 12 capitals enough (else: two lines for the names)?
 3. Rungs as bridges (up to 21 mm) OK, or a central spindle?
 4. ~~Two parts or one piece?~~ One piece, now that the helix runs into the base.
-5. The base's shape (33° cone, flat top at the plaque's top) OK?
+5. The base's shape (Ø 112, 24° cone, flat top at the plaque's top) OK?
