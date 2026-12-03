@@ -265,21 +265,27 @@ def boss_r(p: Params) -> float:
     return p.insert_hole_d / 2 + p.insert_wall
 
 
-def port_window(p: Params, L: Layout) -> tuple[float, float, float, float]:
-    """(y0, y1, z0, z1) of the -X wall opening for the Pi's USB / Ethernet ports."""
+PORTS = ("ethernet", "usb_lower", "usb_upper")
+
+
+def port_windows(p: Params, L: Layout) -> list[tuple[float, float, float, float]]:
+    """(y0, y1, z0, z1) of the -X wall opening for each of the Pi's USB / Ethernet ports.
+
+    The ports stick 3 mm into the wall (their faces are flush with it), so each slot runs
+    to the lid: the ports pass through it when the Pi is put in, and the USB stacks reach
+    to 0.5 mm below the lid anyway."""
     pi = p.parts.pi5
-    bs = [pi.block(n) for n in ("ethernet", "usb_lower", "usb_upper")]
-    return (L.pi_y - p.port_margin, L.D,
-            L.pi_z + min(b.y0 for b in bs) - p.port_margin,
-            L.pi_z + max(b.y1 for b in bs) + p.port_margin)
+    y0 = L.pi_y + pi.t - p.port_margin
+    return [(y0, L.D, L.pi_z + b.y0 - p.port_margin, L.pi_z + b.y1 + p.port_margin)
+            for b in (pi.block(n) for n in PORTS)]
 
 
 def dart_usb_window(p: Params, L: Layout) -> tuple[float, float, float, float]:
-    """(y0, y1, z0, z1) of the -X wall opening for the dart's USB plug; joins the port
-    window, so it needs no bridge when printed front face down."""
+    """(y0, y1, z0, z1) of the closed -X wall window for the dart's USB plug (plugged in
+    after assembly; its top is bridged when printed)."""
     d = p.parts.dart
     y = p.front_t - d.usb_z
-    return (y - d.plug_t / 2 - p.plug_clear, port_window(p, L)[0],
+    return (y - d.plug_t / 2 - p.plug_clear, y + d.plug_t / 2 + p.plug_clear,
             L.lens_z - d.plug_w / 2 - p.plug_clear, L.lens_z + d.plug_w / 2 + p.plug_clear)
 
 
@@ -451,7 +457,6 @@ def body(p: Params | None = None) -> Part:
     insert = Pos(tx, ty, -os) * _teardrop(
         p, p.insert_hole_d / 2, p.insert_len + p.insert_extra + os, cap=p.tripod_cap)
     xw0, xw1 = L.x0 - p.wall - os, L.x0 + os
-    py0, py1, pz0, pz1 = port_window(p, L)
     dy0, dy1, dz0, dz1 = dart_usb_window(p, L)
     ux0, ux1, uy0, uy1 = usbc_window(p, L)
     bay_slot = _pointed_slot(p, p.bay_vent_y1 - p.bay_vent_y0, p.wall + 2 * os)
@@ -466,8 +471,9 @@ def body(p: Params | None = None) -> Part:
         * Locations(*[(0, 0, z) for z in side_vent_zs(p, L)]) * side_slot
     cutters = [
         pocket, collar, window, insert, grub_ins, grub_clear,
-        _box(xw0, xw1, py0, py1 + os, pz0, pz1),
-        _box(xw0, xw1, dy0, dy1 + os, dz0, dz1),
+        # a loop, not a pattern: the port slots differ in size
+        *[_box(xw0, xw1, y0, y1 + os, z0, z1) for y0, y1, z0, z1 in port_windows(p, L)],
+        _box(xw0, xw1, dy0, dy1, dz0, dz1),
         _box(ux0, ux1, uy0, uy1 + os, -os, L.z0 + os),
         _card_cutter(p, L),
         *(Locations(*[(x, 0, z) for x, _, z in ai_holes(p, L)]) * ai_pilot),

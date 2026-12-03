@@ -31,9 +31,9 @@ Guidelines* poster: 1/4"-20 × 12.7, hole 8.1, wall ≥ 3.3, blind hole ≥ L + 
 | R3 | Unobstructed views: nothing of the case is inside the AI Camera's widest field of view (66.3° + 3° tolerance + 1°), as a pyramid from the lens aperture; neither are the dart's lens and the power bank; the AI lens is recessed 1 mm; nothing is in front of the dart's lens | `test_r3_*` |
 | R4 | Pi cooling: ≥ 4 mm intake gap over the cooler; the lid grille covers the blower and has ≥ the fan's area open; exhaust slots in the +X wall beside the cooler fins; camera bay vented top and bottom | `test_r4_*`; airflow / temperature under load: **print-only** (run `stress` + `vcgencmd measure_temp`) |
 | R5 | Tripod: CNC Kitchen 1/4"-20 insert in a blind Ø 8.1 hole ≥ 13.7 deep from the bottom face, wall ≥ 3.3 all round, axis vertical, between the cameras | `test_r5_*` |
-| R6 | Reachable: USB / Ethernet ports and the dart's USB plug through the left (−X) wall, USB-C power (plug envelope) through the floor, the microSD card through a card-sized slot in the otherwise closed right wall (the Pi goes in without the card, the card is pushed in afterwards and ends recessed); the AI Camera ribbon has a clear path (slabs: down from the camera, under the Pi's edge, up its back past the micro-HDMI sockets) | `test_r6_*` |
+| R6 | Reachable: USB / Ethernet ports through per-port slots and the dart's USB plug through a closed window in the left (−X) wall, USB-C power (plug envelope) through the floor, the microSD card through a card-sized slot in the otherwise closed right wall (the Pi goes in without the card, the card is pushed in afterwards and ends recessed); the AI Camera ribbon has a clear path (slabs: down from the camera, under the Pi's edge, up its back past the micro-HDMI sockets) | `test_r6_*` |
 | R7 | Power bank: two zip-tie tunnels (≥ 5 × 2 mm) on the top face, 40 mm apart; the bank rests on them, clear of the top vents | `test_r7_*` |
-| R8 | Printability: each part one valid watertight solid, fits the bed, flat face on the bed; walls ≥ 1.2 (incl. standoff walls), insert wall ≥ 3.3, slot bridges ≤ 10 mm; front elevation has no feature < 1.2 mm | `test_r8_*`; supports / overhangs: slice check (`slice.json`) |
+| R8 | Printability: each part one valid watertight solid, fits the bed, flat face on the bed; walls ≥ 1.2 (incl. standoff walls), insert wall ≥ 3.3, slot bridges ≤ 10 mm except the dart USB window (see A9); front elevation has no feature < 1.2 mm | `test_r8_*`; supports / overhangs: slice check (`slice.json`: up to 600 mm³ support is what Orca *would* add under the A9 bridge; print with supports off) |
 | R9 | Screws: the M2.5 × 30 screw engages ≥ 5 mm in the front standoff without the pilot breaking through; AI Camera pilots do not pierce the front face; the M3 × 18 grub screw holds ≥ 3 mm in its insert and stays below the top face when it touches the dart | `test_r9_*` |
 | R10 | Modelling hygiene: overshoot / overlap do not change the solids; the layout follows the bought parts' dimensions | `test_r10_*` |
 | R11 | 2D deliverables: `front_elevation` (both optical axes = hole centres) and `bottom_tripod` (tripod axis) | `test_r11_*` |
@@ -63,6 +63,12 @@ Guidelines* poster: 1/4"-20 × 12.7, hole 8.1, wall ≥ 3.3, blind hole ≥ L + 
   microSD position. See `electronic_components`.
 - **A7 Power bank:** an example 100 × 68 × 22 bank lies on top, strapped through two
   tunnels 40 mm apart. The back is the fan intake and must stay free.
+- **A9 Closed side windows (user, 2026-12-03):** the dart's USB plug goes in after
+  assembly through a closed window sized to its overmold. Its top is a **23 mm bridge**
+  when printed front face down, which is more than the §6 10 mm default; the user
+  accepted bridging. The Pi's port slots still run to the lid: the ports stick 3 mm into
+  the wall and must pass when the Pi goes in, and the USB stacks end 0.5 mm below the
+  lid anyway. The microSD card goes in through its own slot after assembly.
 - **A8 Insert:** the long 1/4"-20 × 12.7 insert. The short 6.4 version fits the same hole.
 
 ## Open questions

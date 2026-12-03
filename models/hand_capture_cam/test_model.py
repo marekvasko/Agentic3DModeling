@@ -222,6 +222,16 @@ def test_r6_usb_ethernet_and_dart_usb_open_on_the_left(printed, comps):
     # the mated USB 3 Micro-B plug of the dart passes the wall (comps include the plug)
     assert _ivol(body, comps["dart"]) < EPS
     assert comps["dart"].bounding_box().min.X < L.x0 - P.wall        # plug sticks out
+    # ... through a closed window (plugged in after assembly): wall behind it and
+    # between the port slots
+    xw = L.x0 - P.wall / 2
+    dy1 = M.dart_usb_window(P, L)[1]
+    slots = M.port_windows(P, L)
+    assert dy1 < slots[0][0] - 1.2                                    # >= 1.2 bar
+    assert _ivol(body, _probe(xw, (dy1 + slots[0][0]) / 2, L.lens_z, 0.3)) > 0
+    for (_, _, _, z1), (_, _, z0, _) in itertools.pairwise(slots):
+        assert z0 - z1 >= 1.2
+        assert _ivol(body, _probe(xw, L.D - 2.0, (z0 + z1) / 2, 0.3)) > 0
 
 
 def test_r6_usb_c_power_from_below(printed):

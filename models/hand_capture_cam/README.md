@@ -29,12 +29,13 @@ wall, so its image may need a 180° rotation in software, depending on how Basle
 "up".
 
 ## Printed parts (`uv run python -m tools.build hand_capture_cam`)
-PETG, 0.4 nozzle, 0.2 mm layers, 3 perimeters, 20 % infill, **no supports** (slice check:
-0 mm³ support on both parts).
+PETG, 0.4 nozzle, 0.2 mm layers, 3 perimeters, 20 % infill, **supports off**. The
+only overhang is the 23 mm bridged top of the dart's USB window in the left wall; let it
+bridge (good part cooling).
 
 | Part | Orientation | Time / filament (Orca, Ender 3 S1) | Notes |
 |---|---|---|---|
-| `body` | front face down | ≈ 4 h 58 min, 50 g | camera holes and standoffs are perpendicular to the bed. Side openings run out to the back rim. Holes lying sideways are teardrops; vent slots have pointed tops |
+| `body` | front face down | ≈ 5 h, 50 g | camera holes and standoffs are perpendicular to the bed. Holes lying sideways are teardrops; vent slots and the microSD slot have pointed tops |
 | `lid` | outer face down | ≈ 1 h 41 min, 18 g | intake grille over the cooler |
 
 ## Non-printed parts (BOM)
@@ -76,8 +77,8 @@ PETG, 0.4 nozzle, 0.2 mm layers, 3 perimeters, 20 % infill, **no supports** (sli
    the right wall into its socket. It ends recessed in the wall, so it can't snag or be
    pulled out by accident; take it out with tweezers. Put the Pi in *without* the card.
 
-The left wall is open behind the camera bay for the Pi's ports and the dart's USB plug,
-as on most Pi cases. The USB-C plug's nearest edge is about 36 mm from the tripod axis,
+The left wall has a slot per Pi port, running to the lid (the ports sit flush with the
+wall), and a closed window for the dart's USB plug. The USB-C plug's nearest edge is about 36 mm from the tripod axis,
 which clears a typical 38–50 mm quick-release plate.
 8. **Mount.** Screw it onto the tripod. Optionally strap a power bank on top with two
    zip ties through the tunnels. Keep the back (fan intake) uncovered.
