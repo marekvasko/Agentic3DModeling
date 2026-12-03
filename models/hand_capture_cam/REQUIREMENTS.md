@@ -38,6 +38,7 @@ Guidelines* poster: 1/4"-20 × 12.7, hole 8.1, wall ≥ 3.3, blind hole ≥ L + 
 | R10 | Modelling hygiene: overshoot / overlap do not change the solids; the layout follows the bought parts' dimensions | `test_r10_*` |
 | R11 | 2D deliverables: `front_elevation` (both optical axes = hole centres) and `bottom_tripod` (tripod axis) | `test_r11_*` |
 | R13 | Fields of view shown in the assembly: a cone per camera from its lens to the target surface `view_dist` (AI Camera from the datasheet; dart from the IMX548 sensor and the 8 mm lens); footprints exported as a sketch; the AI Camera covers the dart's whole view at `view_dist` and the distance from which it does is computed; the case blocks neither | `test_r13_*` |
+| R14 | The lid also snaps on: 4 arms (12 × 1.6 × 7 mm) on its top and bottom edges with a diamond tab (0.7 mm, 45° flanks) clicking into diamond grooves inside the top and bottom walls; the tabs engage ≥ 0.4 mm; the arms flex without touching a bought part, at ≤ 4 % strain; the screws stay | `test_r14_*` |
 | R12 | Compact: no wider / taller than the Pi plus walls and the cable gaps | `test_r12_envelope` |
 
 ## Assumptions (defaults until answered; each is a `Params` field)
@@ -79,6 +80,10 @@ Guidelines* poster: 1/4"-20 × 12.7, hole 8.1, wall ≥ 3.3, blind hole ≥ L + 
   lid anyway. The microSD card goes in through its own slot after assembly.
 - **A10 Target surface:** the hand / handle is about `view_dist` = 500 mm in front of the
   case (sets where the view cones end and the footprint drawing).
+- **A11 Snap fit (user, 2026-12-03):** the lid clips on with diamond tabs into diamond
+  grooves and keeps its 4 screws. The arms sit at X 0 and 25, top and bottom, clear of
+  the lid's screw posts, the Pi's USB stack and its GPIO header. They are 12 mm wide and
+  bend ~2.2 % (PETG yields at ~4 %).
 - **A8 Insert:** the long 1/4"-20 × 12.7 insert. The short 6.4 version fits the same hole.
 
 ## Open questions

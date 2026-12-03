@@ -59,7 +59,7 @@ support, which is what Orca would add under those bridges if supports were turne
 | Part | Orientation | Time / filament (Orca, Ender 3 S1) | Notes |
 |---|---|---|---|
 | `body` | front face down | ≈ 5 h 30 min, 52 g | camera holes and all standoffs (with the dart mount's insert holes) are perpendicular to the bed; the 1/4"-20 hole and rounded slots lying sideways are bridged |
-| `lid` | outer face down | ≈ 1 h 41 min, 18 g | intake grille over the cooler |
+| `lid` | outer face down | ≈ 1 h 47 min, 19 g | intake grille over the cooler; 4 snap arms |
 | `dart_mount` | back face down, posts up | ≈ 23 min, 3.5 g | plate behind the dart: its back screws go through it, it screws onto the front-wall standoffs |
 
 ## Non-printed parts (BOM)
@@ -97,8 +97,10 @@ support, which is what Orca would add under those bridges if supports were turne
    edge and up its back. Plug it into the CAM/DISP connector nearer the micro-HDMI ports.
    Fold any excess ribbon flat. Lay the Pi on the 4 front standoffs: cooler towards the
    back, USB / Ethernet to the left, USB-C down.
-5. **Lid.** Put the lid on (its lip goes inside). Drive the 4 M2.5 × 30 screws through
-   the lid and the Pi into the front standoffs. They clamp the Pi.
+5. **Lid.** Push the lid on until it clicks: 4 arms on its top and bottom edges have a
+   diamond tab that snaps into a diamond groove inside the top and bottom walls (45°
+   flanks, so it can also be pried off). Then drive the 4 M2.5 × 30 screws through the
+   lid and the Pi into the front standoffs; they clamp the Pi.
 6. **Cables.** Run the dart's USB along the left side to a blue USB 3 port. Plug USB-C
    power in from below (a closed hole in the floor; plug it in after assembly).
 7. **microSD.** Push the card (contacts towards the Pi's board) through the card slot in

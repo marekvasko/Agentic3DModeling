@@ -4,7 +4,7 @@ import itertools
 import math
 
 import pytest
-from build123d import Axis, Box, Pos, Rectangle, Rot, extrude
+from build123d import Axis, Box, Plane, Pos, Rectangle, Rot, extrude, mirror
 
 from tools.checks import (
     BED,
@@ -473,3 +473,44 @@ def test_r13_footprint_sketch():
         (min(f[0] for f in fps), max(f[1] for f in fps)), abs=1e-3)
     assert (bb.min.Y, bb.max.Y) == pytest.approx(
         (min(f[2] for f in fps), max(f[3] for f in fps)), abs=1e-3)
+
+
+# ------------------------------------------------------------------- R14 snap-fit lid
+def _snap_points():
+    y = M.snap_tab_y(P, L)
+    return [(loc.position.X, y, side) for loc in M.snap_locs(P) for side in (1, -1)]
+
+
+def test_r14_four_arms_tabs_engage_their_grooves(printed):
+    lid, body = printed["lid"], printed["body"]
+    pts = _snap_points()
+    assert len(pts) == 4
+    c = P.lip_clear
+    for x, y, side in pts:
+        wall = L.z1 if side > 0 else L.z0
+        tip = wall + side * (P.snap_depth - c - 0.15)       # tab tip, inside the wall line
+        assert _ivol(lid, _probe(x, y, tip, 0.2)) > 0         # the tab reaches there ...
+        assert _ivol(body, _probe(x, y, tip, 0.2)) == 0       # ... into the groove
+        assert _ivol(body, _probe(x, y, wall + side * 1.5, 0.2)) > 0   # wall behind it
+    assert P.snap_depth - c >= 0.4                            # engagement
+
+
+def test_r14_arms_have_room_to_flex_and_do_not_overstrain(comps):
+    """Pushed in by the tab height (+ clearance, conservative) the arms hit no bought
+    part; the bending strain 1.5 t d / L^2 stays under PETG's ~4 %."""
+    d = P.snap_depth + P.lip_clear
+    arm = M.snap_arm(P, L)
+    c = P.lip_clear
+    flexed = (Pos(0, L.D, L.z1 - c - d) * M.snap_locs(P) * arm
+              + Pos(0, L.D, L.z0 + c + d) * M.snap_locs(P) * mirror(arm, Plane.XY))
+    for k, v in comps.items():
+        for a in flexed:
+            assert _ivol(a, v) < EPS, k
+    bend = P.snap_depth - P.lip_clear                       # tab over the wall's edge
+    assert 1.5 * P.snap_t * bend / P.snap_len ** 2 <= 0.04
+    assert P.snap_w >= 10 and P.snap_t >= 1.2
+
+
+def test_r14_screws_still_hold_the_lid(printed):
+    for x, _, z in M.pi_holes(P, L):
+        assert _ivol(printed["lid"], _probe(x, L.D + P.lid_t / 2, z, 0.3)) == 0

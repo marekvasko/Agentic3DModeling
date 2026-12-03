@@ -47,6 +47,7 @@ from build123d import (
     Location,
     Locations,
     Part,
+    Plane,
     Pos,
     Rectangle,
     RectangleRounded,
@@ -57,6 +58,7 @@ from build123d import (
     extrude,
     fillet,
     loft,
+    mirror,
 )
 
 from tools.registry import load_model
@@ -171,6 +173,20 @@ class Params:
     lip_t: float = 1.2
     lip_h: float = 2.0
     lip_clear: float = 0.25
+
+    # --- snap fit: arms on the lid's top and bottom edges with a diamond tab, clicking
+    #     into diamond grooves inside the top and bottom walls (the screws stay too)
+    snap_cx: float = 12.5        # centre of the 2 arms per edge (X) ...
+    snap_pitch: float = 25.0     # ... and their pitch: clear of the lid's screw posts,
+                                 # the Pi's USB stack and GPIO header
+    snap_w: float = 12.0         # arm width (X)
+    snap_len: float = 7.0        # arm length into the case (Y)
+    snap_t: float = 1.6          # arm thickness: bends snap_depth - lip_clear (~2.2 %)
+    snap_depth: float = 0.7      # diamond tab height above the arm (45 deg flanks)
+    snap_from_tip: float = 1.8   # tab centre from the arm's tip
+    snap_slot: float = 1.0       # gap in the lid's lip beside each arm (it flexes freely)
+    groove_clear: float = 0.2    # groove deeper than the tab ...
+    groove_side: float = 0.5     # ... and longer, per side
 
     # --- modelling aids (must not change the solids)
     cut_overshoot: float = 1.0
@@ -373,6 +389,22 @@ def grille_xz(p: Params, L: Layout) -> tuple[float, float]:
     return (cx, fz + p.parts.cooler.fan / 2 - p.lid_vent_l / 2)
 
 
+def snap_locs(p: Params) -> GridLocations:
+    """The 2 arms of one edge (X), centred on snap_cx."""
+    return Pos(p.snap_cx, 0) * GridLocations(p.snap_pitch, 0, 2, 1)
+
+
+def snap_tab_y(p: Params, L: Layout) -> float:
+    """Y of the tabs and the grooves."""
+    return L.D - p.snap_len + p.snap_from_tip
+
+
+def _diamond(length: float, half_diag: float) -> Part:
+    """Prism along X with a square section turned 45 deg (half-diagonal ``half_diag``)."""
+    side = half_diag * math.sqrt(2)
+    return Rot(45, 0, 0) * Box(length, side, side)
+
+
 def strap_locs(p: Params, L: Layout) -> list[Location]:
     return Pos(p.strap_cx, L.D / 2, L.H) * GridLocations(p.strap_pitch, 0, 2, 1)
 
@@ -496,8 +528,27 @@ def body(p: Params | None = None) -> Part:
         *(Locations(*[(x, 0, z) for x, _, z in ai_holes(p, L)]) * ai_pilot),
         *(Locations(*[(x, 0, z) for x, _, z in pi_holes(p, L)]) * pi_pilot),
         *top_vents, *bottom_vents, *side_vents,
+        *snap_grooves(p, L),
     ]
     return part - cutters
+
+
+def snap_grooves(p: Params, L: Layout) -> list[Part]:
+    """Diamond grooves in the inner faces of the top and bottom walls."""
+    groove = _diamond(p.snap_w + 2 * p.groove_side, p.snap_depth + p.groove_clear)
+    y = snap_tab_y(p, L)
+    return (Pos(0, y, L.z1) * snap_locs(p) * groove
+            + Pos(0, y, L.z0) * snap_locs(p) * groove)
+
+
+def snap_arm(p: Params, L: Layout) -> Part:
+    """One arm with its tab, for the top edge, at the origin: outer face at Z = 0 (it
+    lies lip_clear inside the wall), root at Y = 0 (the lid's inner face), tip at
+    -snap_len."""
+    arm = Box(p.snap_w, p.snap_len + p.fuse_overlap, p.snap_t,
+              align=(Align.CENTER, Align.MAX, Align.MAX))
+    tab = Pos(0, -p.snap_len + p.snap_from_tip, 0) * _diamond(p.snap_w, p.snap_depth)
+    return Pos(0, p.fuse_overlap, 0) * arm + tab
 
 
 @lru_cache(maxsize=8)
@@ -564,7 +615,14 @@ def lid(p: Params | None = None) -> Part:
     post_len = L.D - (L.pi_y + pi.t)
     posts = Pos(0, L.pi_y + pi.t, 0) * Locations(*[(x, 0, z) for x, _, z in pi_holes(p, L)]) \
         * (Rot(-90, 0, 0) * Cylinder(p.lid_standoff_d / 2, post_len + fo, align=UP))
-    part = plate + [*lips, *posts]
+    arm = snap_arm(p, L)
+    arms = (Pos(0, L.D, L.z1 - c) * snap_locs(p) * arm
+            + Pos(0, L.D, L.z0 + c) * snap_locs(p) * mirror(arm, Plane.XY))
+    gap = Box(p.snap_w + 2 * p.snap_slot, p.lip_h + 2 * os, p.lip_t + 2 * os)
+    lip_slots = (Pos(0, L.D - p.lip_h / 2, L.z1 - c - p.lip_t / 2) * snap_locs(p) * gap
+                 + Pos(0, L.D - p.lip_h / 2, L.z0 + c + p.lip_t / 2) * snap_locs(p) * gap)
+    lips = [lip - lip_slots for lip in lips]           # three different bars: one each
+    part = plate + [*lips, *posts, *arms]
     hole = Pos(0, 0, os) * Cylinder(p.screw_clear_d / 2, p.lid_t + post_len + 2 * os,
                                     align=(Align.CENTER, Align.CENTER, Align.MAX))
     holes = Pos(0, L.D + p.lid_t, 0) * Locations(*[(x, 0, z) for x, _, z in pi_holes(p, L)]) \
