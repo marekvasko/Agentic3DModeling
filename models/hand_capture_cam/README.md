@@ -34,7 +34,7 @@ PETG, 0.4 nozzle, 0.2 mm layers, 3 perimeters, 20 % infill, **no supports** (sli
 
 | Part | Orientation | Time / filament (Orca, Ender 3 S1) | Notes |
 |---|---|---|---|
-| `body` | front face down | ≈ 4 h 52 min, 49 g | camera holes and standoffs are perpendicular to the bed. Side openings run out to the back rim. Holes lying sideways are teardrops; vent slots have pointed tops |
+| `body` | front face down | ≈ 4 h 58 min, 50 g | camera holes and standoffs are perpendicular to the bed. Side openings run out to the back rim. Holes lying sideways are teardrops; vent slots have pointed tops |
 | `lid` | outer face down | ≈ 1 h 41 min, 18 g | intake grille over the cooler |
 
 ## Non-printed parts (BOM)
@@ -71,12 +71,13 @@ PETG, 0.4 nozzle, 0.2 mm layers, 3 perimeters, 20 % infill, **no supports** (sli
 5. **Lid.** Put the lid on (its lip goes inside). Drive the 4 M2.5 × 30 screws through
    the lid and the Pi into the front standoffs. They clamp the Pi.
 6. **Cables.** Run the dart's USB along the left side to a blue USB 3 port. Plug USB-C
-   power in from below. The microSD card and the Pi's power button (for a clean shutdown)
-   are reachable through the slot in the right wall. Use tweezers for the card: it ends
-   1 mm inside the wall.
+   power in from below.
+7. **microSD.** Push the card (contacts towards the Pi's board) through the card slot in
+   the right wall into its socket. It ends recessed in the wall, so it can't snag or be
+   pulled out by accident; take it out with tweezers. Put the Pi in *without* the card.
 
 The left wall is open behind the camera bay for the Pi's ports and the dart's USB plug,
 as on most Pi cases. The USB-C plug's nearest edge is about 36 mm from the tripod axis,
 which clears a typical 38–50 mm quick-release plate.
-7. **Mount.** Screw it onto the tripod. Optionally strap a power bank on top with two
+8. **Mount.** Screw it onto the tripod. Optionally strap a power bank on top with two
    zip ties through the tunnels. Keep the back (fan intake) uncovered.

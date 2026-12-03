@@ -233,14 +233,30 @@ def test_r6_usb_c_power_from_below(printed):
     assert _ivol(printed["body"], plug) < EPS   # ... without touching the case
 
 
-def test_r6_microsd_card_and_power_button_reachable(printed):
-    b = CP.pi5.block("micro_sd")
-    x, y, z = M.pi_pt(L, b.x0, b.cy, b.z0 + b.h / 2)
-    assert x > L.x1                                       # the card reaches into the wall
-    assert _ivol(printed["body"], _probe(L.x1 + P.wall / 2, y, z)) == 0
-    btn = CP.pi5.block("power_button")                    # safe shutdown: button reachable
-    _, y, z = M.pi_pt(L, btn.x0, btn.cy, btn.z0 + btn.h / 2)
-    assert _ivol(printed["body"], _probe(L.x1 + P.wall / 2, y, z)) == 0
+def test_r6_microsd_slot_card_goes_in_after_assembly(printed):
+    """The card slides in through a card-sized slot in the closed +X wall and ends
+    recessed; the wall is closed round the slot and the slot does not reach the rim."""
+    body, c = printed["body"], CP.pi5.block("sd_card")
+    _, y0, z0 = M.pi_pt(L, 0, c.y0, c.z0)
+    _, y1, z1 = M.pi_pt(L, 0, c.y1, c.z1)
+    tip_x = M.pi_pt(L, c.x0, 0)[0]
+    assert L.x1 < tip_x < L.x1 + P.wall                     # card end inside the wall
+    path = M._box(L.x1 - 3.0, L.x1 + P.wall + 5.0, y0, y1, z0, z1)  # card pushed in
+    assert _ivol(body, path) < EPS
+    sy0, sy1, sz0, sz1 = M.card_slot(P, L)
+    xw = L.x1 + P.wall / 2
+    for y, z in (((sy0 + sy1) / 2, sz0 - 1.0), ((sy0 + sy1) / 2, sz1 + 1.0),
+                 (sy1 + M.slot_roof(P, L) + 1.0, (sz0 + sz1) / 2),
+                 (L.D - 1.0, (sz0 + sz1) / 2)):
+        assert _ivol(body, _probe(xw, y, z, 0.3)) > 0         # wall closed round the slot
+
+
+def test_r6_pi_without_card_slides_in(printed):
+    """Lowering the Pi (card removed) into the open back along -Y hits nothing."""
+    bare = M.pi_loc(P, L) * load_model("electronic_components").module(
+        dataclasses.replace(CP.pi5, sd_out=0.0), header=False)
+    for dy in (2.0, 6.0, 12.0, 18.0):
+        assert _ivol(printed["body"], Pos(0, dy, 0) * bare) < EPS, dy
 
 
 def test_r6_ai_camera_ribbon_path_under_the_pi(printed, comps):

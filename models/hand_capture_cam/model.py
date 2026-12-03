@@ -40,6 +40,7 @@ from build123d import (
     Location,
     Locations,
     Part,
+    Plane,
     Polygon,
     Pos,
     Rectangle,
@@ -126,8 +127,7 @@ class Params:
     usbc_plug_w: float = 12.5    # USB-C plug overmold (typical)
     usbc_plug_t: float = 7.0
     usbc_plug_len: float = 25.0  # ... length below the receptacle mouth (reference)
-    sd_margin: float = 2.0       # microSD / power-button opening beyond the parts (Z)
-    sd_clear: float = 1.0        # ... in front of the card (Y)
+    card_clear: float = 0.5      # microSD slot in the +X wall: play round the card
 
     # --- vents
     vent_w: float = 2.0          # slot width (bridged when printed: keep small)
@@ -292,23 +292,21 @@ def usbc_window(p: Params, L: Layout) -> tuple[float, float, float, float]:
             y - p.usbc_plug_t / 2 - p.plug_clear, L.D)
 
 
-def sd_window(p: Params, L: Layout) -> tuple[float, float, float, float]:
-    """(y0, y1, z0, z1) of the +X wall opening at the microSD card and the power button.
-    It runs out to the back rim: the card (sticking out of the board) slides in with the
-    Pi, and the opening needs no bridge when printed."""
-    pi = p.parts.pi5
-    bs = [pi.block("micro_sd"), pi.block("power_button")]
-    return (L.pi_y + pi.block("micro_sd").z0 - p.sd_clear, L.D,
-            L.pi_z + min(b.y0 for b in bs) - p.sd_margin,
-            L.pi_z + max(b.y1 for b in bs) + p.sd_margin)
+def card_slot(p: Params, L: Layout) -> tuple[float, float, float, float]:
+    """(y0, y1, z0, z1) of the microSD slot through the +X wall, in line with the socket.
+    The Pi goes in without the card; the card is pushed in through the slot afterwards and
+    ends recessed in the wall (sd_out - sd_gap inside the inner face)."""
+    c = p.parts.pi5.block("sd_card")
+    return (L.pi_y + c.z0 - p.card_clear, L.pi_y + c.z1 + p.card_clear,
+            L.pi_z + c.y0 - p.card_clear, L.pi_z + c.y1 + p.card_clear)
 
 
 def side_vent_zs(p: Params, L: Layout) -> list[float]:
-    """Z of the +X wall exhaust slots: beside the cooler, above and below the SD window."""
+    """Z of the +X wall exhaust slots: beside the cooler, clear of the microSD slot."""
     cool = p.parts.cooler
     cz = L.pi_z + cool.centre(p.parts.pi5)[1]
     lo, hi = cz - cool.l / 2 + p.vent_w / 2, cz + cool.l / 2 - p.vent_w / 2
-    _, _, s0, s1 = sd_window(p, L)
+    _, _, s0, s1 = card_slot(p, L)
     n = math.floor((hi - lo) / p.vent_pitch) + 1
     mid = lo + (n - 1) * p.vent_pitch / 2      # a row of n at the pitch (its Y = our Z)
     zs = [mid + loc.position.Y for loc in GridLocations(0, p.vent_pitch, 1, n)]
@@ -359,6 +357,22 @@ def _pointed_slot(p: Params, length: float, t: float) -> Part:
     pts = [(-w / 2, -length / 2), (w / 2, -length / 2), (w / 2, length / 2 - tip),
            (0, length / 2), (-w / 2, length / 2 - tip)]
     return Pos(0, 0, -t / 2) * extrude(Polygon(*pts, align=None), t)
+
+
+def _card_cutter(p: Params, L: Layout) -> Part:
+    """microSD slot through the +X wall, its +Y side pointed at ``roof_angle`` (a flat
+    12 mm top would need support when printed front face down)."""
+    y0, y1, z0, z1 = card_slot(p, L)
+    zc = (z0 + z1) / 2
+    pts = [(y0, z0), (y1, z0), (y1 + slot_roof(p, L), zc), (y1, z1), (y0, z1)]
+    plane = Plane.YZ.offset(L.x1 - p.cut_overshoot)
+    return extrude(plane * Polygon(*pts, align=None), p.wall + 2 * p.cut_overshoot)
+
+
+def slot_roof(p: Params, L: Layout) -> float:
+    """Height (Y) of the microSD slot's pointed top."""
+    _, _, z0, z1 = card_slot(p, L)
+    return (z1 - z0) / 2 * math.tan(math.radians(p.roof_angle))
 
 
 def _teardrop(p: Params, r: float, depth: float, cap: float | None = None) -> Part:
@@ -440,7 +454,6 @@ def body(p: Params | None = None) -> Part:
     py0, py1, pz0, pz1 = port_window(p, L)
     dy0, dy1, dz0, dz1 = dart_usb_window(p, L)
     ux0, ux1, uy0, uy1 = usbc_window(p, L)
-    sy0, sy1, sz0, sz1 = sd_window(p, L)
     bay_slot = _pointed_slot(p, p.bay_vent_y1 - p.bay_vent_y0, p.wall + 2 * os)
     bay_y = (p.bay_vent_y0 + p.bay_vent_y1) / 2
     top_vents = Pos(p.top_vent_x, bay_y, L.H - p.wall / 2) \
@@ -456,7 +469,7 @@ def body(p: Params | None = None) -> Part:
         _box(xw0, xw1, py0, py1 + os, pz0, pz1),
         _box(xw0, xw1, dy0, dy1 + os, dz0, dz1),
         _box(ux0, ux1, uy0, uy1 + os, -os, L.z0 + os),
-        _box(L.x1 - os, L.x1 + p.wall + os, sy0, sy1 + os, sz0, sz1),
+        _card_cutter(p, L),
         *(Locations(*[(x, 0, z) for x, _, z in ai_holes(p, L)]) * ai_pilot),
         *(Locations(*[(x, 0, z) for x, _, z in pi_holes(p, L)]) * pi_pilot),
         *top_vents, *bottom_vents, *side_vents,

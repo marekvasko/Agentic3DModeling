@@ -482,7 +482,10 @@ class RaspberryPi5:
     sd_x1: float = 14.0        # socket inner end from the -X edge (estimate)
     sd_y: float = 28.0         # card centre from the -Y edge (estimate)
     sd_w: float = 12.0         # socket width (estimate)
+    card_w: float = 11.0       # microSD card (SD Association spec 11 x 15 x 1.0) ...
+    card_t: float = 1.0        # ... centred in the socket's height (estimate)
     under_h: float = 1.5       # tallest underside part = socket height (estimate)
+    fuse_in: float = 0.5       # modelling aid: the card block reaches into the socket
 
     def _x(self, x: float) -> float:
         return x - self.w / 2
@@ -528,9 +531,12 @@ class RaspberryPi5:
                  self._y(self.poe_y1), t, self.poe_h),
             span("power_button", -self.w / 2 - self.button_out, self._x(self.button_x1),
                  self._y(self.button_y0), self._y(self.button_y1), t, self.button_h),
-            span("micro_sd", -self.w / 2 - self.sd_out, self._x(self.sd_x1),
+            span("micro_sd", -self.w / 2, self._x(self.sd_x1),
                  self._y(self.sd_y) - self.sd_w / 2, self._y(self.sd_y) + self.sd_w / 2,
                  -self.under_h, self.under_h),
+            span("sd_card", -self.w / 2 - self.sd_out, -self.w / 2 + self.fuse_in,
+                 self._y(self.sd_y) - self.card_w / 2, self._y(self.sd_y) + self.card_w / 2,
+                 -(self.under_h + self.card_t) / 2, self.card_t),
         ]
         # a loop, not a pattern: the HDMI / CAM pairs are at irregular pitches from the
         # drawing; these are data records, nothing is combined here
