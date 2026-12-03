@@ -243,7 +243,7 @@ def test_r6_usb_c_power_from_below(printed):
     assert _ivol(printed["body"], plug) < EPS   # ... without touching the case
     # a closed hole (plug goes in after assembly): floor behind it up to the rim
     x0, x1, _, y1 = M.usbc_window(P, L)
-    assert y1 + M.usbc_roof(P, L) <= L.D - 1.2
+    assert y1 <= L.D - 1.2
     assert _ivol(printed["body"], _probe((x0 + x1) / 2, L.D - 0.6, P.wall / 2, 0.3)) > 0
 
 
@@ -260,7 +260,7 @@ def test_r6_microsd_slot_card_goes_in_after_assembly(printed):
     sy0, sy1, sz0, sz1 = M.card_slot(P, L)
     xw = L.x1 + P.wall / 2
     for y, z in (((sy0 + sy1) / 2, sz0 - 1.0), ((sy0 + sy1) / 2, sz1 + 1.0),
-                 (sy1 + M.slot_roof(P, L) + 1.0, (sz0 + sz1) / 2),
+                 (sy1 + 1.0, (sz0 + sz1) / 2),
                  (L.D - 1.0, (sz0 + sz1) / 2)):
         assert _ivol(body, _probe(xw, y, z, 0.3)) > 0         # wall closed round the slot
 

@@ -48,13 +48,16 @@ the edge of the AI Camera's. The AI Camera focuses from 200 mm.
 ![footprints](docs/view_footprints.png)
 
 ## Printed parts (`uv run python -m tools.build hand_capture_cam`)
-PETG, 0.4 nozzle, 0.2 mm layers, 3 perimeters, 20 % infill, **supports off**. The
-only overhang is the 23 mm bridged top of the dart's USB window in the left wall; let it
-bridge (good part cooling).
+PETG, 0.4 nozzle, 0.2 mm layers, 3 perimeters, 20 % infill, **supports off**. All openings
+are rounded slots (`SlotOverall`); where one lies sideways on the bed its top bridges.
+That covers the 2 mm vents, the microSD slot, the USB-C hole and the dart's USB window
+(up to 23 mm). Use good part cooling. The
+slice check with supports off is clean in strict mode. Only its auto-support pass lists
+support, which is what Orca would add under those bridges if supports were turned on.
 
 | Part | Orientation | Time / filament (Orca, Ender 3 S1) | Notes |
 |---|---|---|---|
-| `body` | front face down | ≈ 5 h, 50 g | camera holes and standoffs are perpendicular to the bed. Holes lying sideways are teardrops; vent slots and the microSD slot have pointed tops |
+| `body` | front face down | ≈ 5 h 30 min, 53 g | camera holes and standoffs are perpendicular to the bed. the two insert holes, which print lying sideways, are teardrops; rounded slots, bridged where they lie sideways |
 | `lid` | outer face down | ≈ 1 h 41 min, 18 g | intake grille over the cooler |
 
 ## Non-printed parts (BOM)

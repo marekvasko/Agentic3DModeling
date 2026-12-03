@@ -40,13 +40,13 @@ from build123d import (
     Location,
     Locations,
     Part,
-    Plane,
     Polygon,
     Pos,
     Rectangle,
     RectangleRounded,
     Rot,
     Sketch,
+    SlotOverall,
     chamfer,
     extrude,
     fillet,
@@ -72,7 +72,7 @@ class Params:
     corner_r: float = 4.0        # outer radius of the four edges along Y
     edge_chamfer: float = 0.5    # front / back outline: on the bed face ...
     edge_chamfer_up: float = 0.8 # ... and up the walls (32 deg from vertical: no support)
-    roof_angle: float = 55.0     # pointed tops of holes / slots printed sideways (deg from
+    roof_angle: float = 55.0     # pointed tops of the insert holes printed sideways (deg from
                                  # horizontal); 45 is the slicer's support threshold
     tripod_cap: float = 1.15     # tripod hole's teardrop cut flat at this x its radius
     grub_cap: float = 1.3        # ... and the M3 insert's (keeps 1 mm to the column back)
@@ -291,31 +291,20 @@ def dart_usb_window(p: Params, L: Layout) -> tuple[float, float, float, float]:
     after assembly; its top is bridged when printed)."""
     d = p.parts.dart
     y = p.front_t - d.usb_z
-    return (y - d.plug_t / 2 - p.plug_clear, y + d.plug_t / 2 + p.plug_clear,
-            L.lens_z - d.plug_w / 2 - p.plug_clear, L.lens_z + d.plug_w / 2 + p.plug_clear)
+    w, t = d.plug_w + 2 * p.plug_clear, d.plug_t + 2 * p.plug_clear
+    half = _around(w, t) / 2                   # rounded ends clear the plug's corners
+    return (y - t / 2, y + t / 2, L.lens_z - half, L.lens_z + half)
 
 
 def usbc_window(p: Params, L: Layout) -> tuple[float, float, float, float]:
     """(x0, x1, y0, y1) of the floor hole for the USB-C plug (plugged in after assembly;
-    the receptacle stays above the floor, so the Pi goes in past it). The cutter adds a
-    pointed +Y end (``usbc_roof``) so it prints without support."""
+    the receptacle stays above the floor, so the Pi goes in past it). Its top is bridged
+    when printed."""
     pi = p.parts.pi5
     b = pi.block("usb_c")
     x, y, _ = pi_pt(L, b.cx, 0, b.z0 + b.h / 2)
-    hw, ht = p.usbc_plug_w / 2 + p.plug_clear, p.usbc_plug_t / 2 + p.plug_clear
-    return (x - hw, x + hw, y - ht, y + ht)
-
-
-def usbc_roof(p: Params, L: Layout) -> float:
-    x0, x1, _, _ = usbc_window(p, L)
-    return (x1 - x0) / 2 * math.tan(math.radians(p.roof_angle))
-
-
-def _usbc_cutter(p: Params, L: Layout) -> Part:
-    x0, x1, y0, y1 = usbc_window(p, L)
-    pts = [(x0, y0), (x1, y0), (x1, y1), ((x0 + x1) / 2, y1 + usbc_roof(p, L)), (x0, y1)]
-    return Pos(0, 0, -p.cut_overshoot) * extrude(Polygon(*pts, align=None),
-                                                 p.wall + 2 * p.cut_overshoot)
+    w, t = p.usbc_plug_w + 2 * p.plug_clear, p.usbc_plug_t + 2 * p.plug_clear
+    return (x - _around(w, t) / 2, x + _around(w, t) / 2, y - t / 2, y + t / 2)
 
 
 def card_slot(p: Params, L: Layout) -> tuple[float, float, float, float]:
@@ -323,8 +312,9 @@ def card_slot(p: Params, L: Layout) -> tuple[float, float, float, float]:
     The Pi goes in without the card; the card is pushed in through the slot afterwards and
     ends recessed in the wall (sd_out - sd_gap inside the inner face)."""
     c = p.parts.pi5.block("sd_card")
+    w, t = c.sy + 2 * p.card_clear, c.h + 2 * p.card_clear
     return (L.pi_y + c.z0 - p.card_clear, L.pi_y + c.z1 + p.card_clear,
-            L.pi_z + c.y0 - p.card_clear, L.pi_z + c.y1 + p.card_clear)
+            L.pi_z + c.cy - _around(w, t) / 2, L.pi_z + c.cy + _around(w, t) / 2)
 
 
 def side_vent_zs(p: Params, L: Layout) -> list[float]:
@@ -375,30 +365,32 @@ def _rounded_slab(p: Params, L: Layout, y0: float, t: float) -> Part:
     return fillet(slab.edges().filter_by(Axis.Y), p.corner_r)
 
 
-def _pointed_slot(p: Params, length: float, t: float) -> Part:
-    """Vent slot ``vent_w`` x ``length`` in XY, its +Y end pointed at ``roof_angle`` (it
-    prints sideways with +Y up), extruded ``t`` along Z, centred."""
-    w = p.vent_w
-    tip = w / 2 * math.tan(math.radians(p.roof_angle))
-    pts = [(-w / 2, -length / 2), (w / 2, -length / 2), (w / 2, length / 2 - tip),
-           (0, length / 2), (-w / 2, length / 2 - tip)]
-    return Pos(0, 0, -t / 2) * extrude(Polygon(*pts, align=None), t)
+
+def _around(w: float, t: float) -> float:
+    """Overall length of a rounded slot t wide that contains a w x t rectangle."""
+    return w + t
 
 
-def _card_cutter(p: Params, L: Layout) -> Part:
-    """microSD slot through the +X wall, its +Y side pointed at ``roof_angle`` (a flat
-    12 mm top would need support when printed front face down)."""
-    y0, y1, z0, z1 = card_slot(p, L)
-    zc = (z0 + z1) / 2
-    pts = [(y0, z0), (y1, z0), (y1 + slot_roof(p, L), zc), (y1, z1), (y0, z1)]
-    plane = Plane.YZ.offset(L.x1 - p.cut_overshoot)
-    return extrude(plane * Polygon(*pts, align=None), p.wall + 2 * p.cut_overshoot)
+# rounded slot built as SlotOverall (length along X, width along Y, through Z), turned
+# so its length / width / through directions become these case axes
+_SLOT_ROT = {("x", "y", "z"): Rot(0, 0, 0), ("y", "x", "z"): Rot(0, 0, 90),
+             ("z", "y", "x"): Rot(0, 90, 0), ("y", "z", "x"): Rot(0, 90, 90),
+             ("z", "x", "y"): Rot(90, 0, 90)}
 
 
-def slot_roof(p: Params, L: Layout) -> float:
-    """Height (Y) of the microSD slot's pointed top."""
-    _, _, z0, z1 = card_slot(p, L)
-    return (z1 - z0) / 2 * math.tan(math.radians(p.roof_angle))
+def _slot(length: float, width: float, t: float, axes: tuple[str, str, str]) -> Part:
+    """Rounded slot (stadium) centred at the origin: ``length`` along axes[0], ``width``
+    along axes[1], through ``t`` along axes[2]."""
+    return _SLOT_ROT[axes] * (Pos(0, 0, -t / 2) * extrude(SlotOverall(length, width), t))
+
+
+def _slot_in(x0, x1, y0, y1, z0, z1, through: str) -> Part:
+    """Rounded slot filling a box between layout coordinates (one-off openings), its
+    length along the longer of the two in-wall directions."""
+    size = {"x": x1 - x0, "y": y1 - y0, "z": z1 - z0}
+    a, b = sorted((k for k in size if k != through), key=lambda k: -size[k])
+    return Pos((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2) * _slot(
+        size[a], size[b], size[through], (a, b, through))
 
 
 def _teardrop(p: Params, r: float, depth: float, cap: float | None = None) -> Part:
@@ -478,23 +470,24 @@ def body(p: Params | None = None) -> Part:
         p, p.insert_hole_d / 2, p.insert_len + p.insert_extra + os, cap=p.tripod_cap)
     xw0, xw1 = L.x0 - p.wall - os, L.x0 + os
     dy0, dy1, dz0, dz1 = dart_usb_window(p, L)
-    bay_slot = _pointed_slot(p, p.bay_vent_y1 - p.bay_vent_y0, p.wall + 2 * os)
+    # plain slots: their 2 mm tops bridge when printed (supports off)
+    bay_slot = _slot(p.bay_vent_y1 - p.bay_vent_y0, p.vent_w, p.wall + 2 * os, ("y", "x", "z"))
     bay_y = (p.bay_vent_y0 + p.bay_vent_y1) / 2
     top_vents = Pos(p.top_vent_x, bay_y, L.H - p.wall / 2) \
         * GridLocations(p.vent_pitch, 0, p.top_vent_n, 1) * bay_slot
     bottom_vents = Pos(p.bottom_vent_x, bay_y, p.wall / 2) \
         * GridLocations(p.vent_pitch, 0, p.bottom_vent_n, 1) * bay_slot
-    side_slot = Rot(0, 90, 0) * _pointed_slot(p, p.side_vent_y1 - p.side_vent_y0,
-                                              p.wall + 2 * os)
+    side_slot = _slot(p.side_vent_y1 - p.side_vent_y0, p.vent_w, p.wall + 2 * os,
+                      ("y", "z", "x"))
     side_vents = Pos(L.x1 + p.wall / 2, (p.side_vent_y0 + p.side_vent_y1) / 2, 0) \
         * Locations(*[(0, 0, z) for z in side_vent_zs(p, L)]) * side_slot
     cutters = [
         pocket, collar, window, insert, grub_ins, grub_clear,
         # a loop, not a pattern: the port slots differ in size
         *[_box(xw0, xw1, y0, y1 + os, z0, z1) for y0, y1, z0, z1 in port_windows(p, L)],
-        _box(xw0, xw1, dy0, dy1, dz0, dz1),
-        _usbc_cutter(p, L),
-        _card_cutter(p, L),
+        _slot_in(xw0, L.x0, dy0, dy1, dz0, dz1, "x"),     # flush inside: the sleeve is there
+        _slot_in(*usbc_window(p, L), -os, L.z0 + os, "z"),
+        _slot_in(L.x1 - os, L.x1 + p.wall + os, *card_slot(p, L), "x"),
         *(Locations(*[(x, 0, z) for x, _, z in ai_holes(p, L)]) * ai_pilot),
         *(Locations(*[(x, 0, z) for x, _, z in pi_holes(p, L)]) * pi_pilot),
         *top_vents, *bottom_vents, *side_vents,
@@ -539,7 +532,7 @@ def lid(p: Params | None = None) -> Part:
     holes = Pos(0, L.D + p.lid_t, 0) * Locations(*[(x, 0, z) for x, _, z in pi_holes(p, L)]) \
         * (Rot(-90, 0, 0) * hole)
     cx, cz = grille_xz(p, L)
-    slot = Box(p.lid_vent_w, p.lid_t + 2 * os, p.lid_vent_l)
+    slot = _slot(p.lid_vent_l, p.lid_vent_w, p.lid_t + 2 * os, ("z", "x", "y"))
     grille = Pos(cx, L.D + p.lid_t / 2, cz) * GridLocations(p.lid_vent_pitch, 0, p.lid_vent_n, 1)
     return part - [*holes, *(grille * slot)]
 
