@@ -358,8 +358,8 @@ def test_r8_walls_and_features_thick_enough():
     for w in (P.wall, P.front_t, P.lid_t, P.mount_t, P.strap_side, P.strap_roof, P.lip_t,
               P.mount_insert_wall):
         assert w >= 1.2
-    for d, hole in ((P.lid_standoff_d, P.screw_clear_d), (P.pi_standoff_d, P.pi_pilot_d),
-                    (P.ai_standoff_d, P.ai_pilot_d)):
+    for d, hole in ((P.lid_standoff_d, P.screw_clear_d), (P.pi_standoff_d, P.pi_insert_d),
+                    (P.ai_insert_d + 2 * P.ai_insert_wall, P.ai_insert_d)):
         assert (d - hole) / 2 >= 1.2                       # standoff / boss walls
     assert P.insert_wall >= 3.3
     assert P.vent_w <= 10 and P.lid_vent_w <= 10            # bridges when printed
@@ -370,19 +370,55 @@ def test_r8_front_elevation_min_feature_width():
 
 
 # --------------------------------------------------------------- R9 screws and inserts
-def test_r9_pi_screw_engages_and_does_not_break_through():
-    reach = M.screw_reach(P, L)
-    assert reach >= P.min_engage
-    assert M.pilot_depth(P, L) < L.pi_y - P.front_t            # pilot ends in the standoff
-    assert P.pi_pilot_d < 2.5 < P.screw_clear_d
-
-
-def test_r9_ai_pilots_stay_inside(printed):
+def test_r9_pi_and_lid_screws_go_into_m25_inserts(printed):
+    """M2.5 x 4 inserts (poster: hole 4.0, blind >= 5) at the tops of the front
+    standoffs; the M2.5 x 25 from the lid engages >= 3 mm and does not bottom out."""
     body = printed["body"]
-    for x, _, z in M.ai_holes(P, L):
-        assert _ivol(body, _probe(x, 0.3, z, 0.3)) > 0         # front face not pierced
-    assert P.ai_pilot_extra < P.front_t
+    assert (P.pi_insert_d, P.pi_insert_l) == (4.0, 4.0)
+    assert P.pi_insert_depth >= P.pi_insert_l + 1.0
+    reach = M.screw_reach(P, L)
+    assert P.min_engage <= reach <= P.pi_insert_depth - 0.3
+    for x, y, z in M.pi_holes(P, L):
+        assert _ivol(body, _probe(x, y - P.pi_insert_depth + 0.3, z, 0.3)) == 0   # hole
+        assert _ivol(body, _probe(x, y - P.pi_insert_depth - 0.5, z, 0.3)) > 0    # blind
+        r = P.pi_insert_d / 2 + 0.3                                  # wall all round
+        for dx, dz in ((r, 0), (-r, 0), (0, r), (0, -r)):
+            assert _ivol(body, _probe(x + dx, y - 2.0, z + dz, 0.2)) > 0
+    assert (P.pi_standoff_d - P.pi_insert_d) / 2 >= 1.2
 
+
+def test_r9_ai_camera_screws_go_into_m2_inserts(printed):
+    """M2 x 3 inserts (poster: hole 3.2, wall >= 1.3, blind >= 4) at the tops of the AI
+    Camera standoffs; M2 x 5 reaches 4 past the PCB, short of the hole's bottom; the
+    holes stay inside (front face not pierced)."""
+    body, ai = printed["body"], CP.ai_camera
+    assert P.ai_insert_depth >= P.ai_insert_l + 1.0
+    assert P.ai_screw_len - ai.t < P.ai_insert_depth
+    top = L.ai_back_y - ai.t
+    for x, _, z in M.ai_holes(P, L):
+        assert _ivol(body, _probe(x, top - P.ai_insert_depth + 0.3, z, 0.3)) == 0
+        assert _ivol(body, _probe(x, top - P.ai_insert_depth - 0.3, z, 0.3)) > 0
+        assert _ivol(body, _probe(x, 0.3, z, 0.3)) > 0                 # front face intact
+        r = P.ai_insert_d / 2 + 0.3
+        for dx, dz in ((r, 0), (-r, 0), (0, r), (0, -r)):
+            assert _ivol(body, _probe(x + dx, top - 2.0, z + dz, 0.2)) > 0
+
+
+def test_r9_insert_standoffs_clear_of_everything_else(printed, comps):
+    """The bigger standoffs touch no bought part (R1) and keep >= 1.2 mm from the other
+    holes and features round them."""
+    a = CP.ai_camera
+    ai_r = P.ai_insert_d / 2 + P.ai_insert_wall
+    lx = a.lens_xy()[0]
+    for h in a.holes():                              # sensor housing beside the standoffs
+        gap = abs(h.cx - lx) - ai_r - a.housing_w / 2
+        assert gap >= 1.0
+    for k in ("pi5", "ai_camera", "cooler", "dart"):
+        assert _ivol(printed["body"], comps[k]) < EPS, k
+    tx = M.tripod_axis(P)[0]                         # Pi insert vs tripod insert hole
+    for x, y, z in M.pi_holes(P, L):
+        if z < P.insert_len + P.insert_extra + P.insert_hole_d:
+            assert abs(x - tx) - P.pi_insert_d / 2 - P.insert_hole_d / 2 >= 1.2
 
 
 # ----------------------------------------------------------------- R10 idioms / hygiene

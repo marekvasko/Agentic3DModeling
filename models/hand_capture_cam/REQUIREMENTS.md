@@ -34,7 +34,7 @@ Guidelines* poster: 1/4"-20 × 12.7, hole 8.1, wall ≥ 3.3, blind hole ≥ L + 
 | R6 | Reachable: USB / Ethernet ports through per-port slots and the dart's USB plug through a closed window in the left (−X) wall, USB-C power through a closed plug-sized hole in the floor (plug envelope tested), the microSD card through a card-sized slot in the otherwise closed right wall (the Pi goes in without the card, the card is pushed in afterwards and ends recessed); the AI Camera ribbon has a clear path (slabs: down from the camera, under the Pi's edge, up its back past the micro-HDMI sockets) | `test_r6_*` |
 | R7 | Power bank: two zip-tie tunnels (≥ 5 × 2 mm) on the top face, 40 mm apart; the bank rests on them, clear of the top vents | `test_r7_*` |
 | R8 | Printability: each part one valid watertight solid, fits the bed, flat face on the bed; walls ≥ 1.2 (incl. standoff walls), insert wall ≥ 3.3, all openings are rounded slots, bridged where they lie sideways (≤ 10 mm except the microSD slot, the USB-C hole and the dart USB window, up to 23 mm: see A9); front elevation has no feature < 1.2 mm | `test_r8_*`; supports / overhangs: slice check (supports-off pass clean in strict mode; `slice.json` allows the ≈ 2.2 cm³ Orca *would* add under the bridges with supports on) |
-| R9 | Screws: the M2.5 × 30 screw engages ≥ 5 mm in the front standoff without the pilot breaking through; AI Camera pilots do not pierce the front face; the dart mount's M2.5 inserts sit in blind holes ≥ L + 1 with ≥ 1.6 wall | `test_r9_*` |
+| R9 | Screws into heat-set inserts sized to the CNC Kitchen sheet: Pi + lid M2.5 × 25 into M2.5 × 4 inserts in the front standoffs (hole 4.0, blind 5, engages 4.4, does not bottom out); AI Camera M2 × 5 into M2 × 3 inserts (hole 3.2, blind 4.5, wall 1.3, front face intact); dart mount M2.5 into M2.5 × 4 (hole 4.0, blind 5, wall 1.6); the bigger standoffs clear the sensor housing (1.2), the Pi's modelled parts and the tripod hole | `test_r9_*`, `test_r1_*` |
 | R10 | Modelling hygiene: overshoot / overlap do not change the solids; the layout follows the bought parts' dimensions | `test_r10_*` |
 | R11 | 2D deliverables: `front_elevation` (both optical axes = hole centres) and `bottom_tripod` (tripod axis) | `test_r11_*` |
 | R13 | Fields of view shown in the assembly: a cone per camera from its lens to the target surface `view_dist` (AI Camera from the datasheet; dart from the IMX548 sensor and the 8 mm lens); footprints exported as a sketch; the AI Camera covers the dart's whole view at `view_dist` and the distance from which it does is computed; the case blocks neither | `test_r13_*` |
@@ -84,6 +84,11 @@ Guidelines* poster: 1/4"-20 × 12.7, hole 8.1, wall ≥ 3.3, blind hole ≥ L + 
   grooves and keeps its 4 screws. The arms sit at X 0 and 25, top and bottom, clear of
   the lid's screw posts, the Pi's USB stack and its GPIO header. They are 12 mm wide and
   bend ~2.2 % (PETG yields at ~4 %).
+- **A12 Inserts (user, 2026-12-03):** every screw into the case goes into a CNC Kitchen
+  heat-set insert (M2.5 × 4 and M2 × 3), so nothing is self-tapped. The Pi standoffs
+  are Ø 6.4 (insert wall 1.2 instead of the sheet's 1.6). The Pi's bare pads are Ø 6.0,
+  so the standoffs reach 0.2 mm past them on the Pi's underside, where only the microSD
+  socket is modelled; check the first fit.
 - **A8 Insert:** the long 1/4"-20 × 12.7 insert. The short 6.4 version fits the same hole.
 
 ## Open questions

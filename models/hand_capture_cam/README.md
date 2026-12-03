@@ -70,24 +70,27 @@ support, which is what Orca would add under those bridges if supports were turne
   spacer ring**
 - USB 3.0 Micro-B → USB-A cable, as short as possible (0.15–0.3 m), ideally with an
   angled Micro-B plug
-- 4 × M2.5 × 30 screws (Pi + lid; self-tapping into the printed standoffs)
-- 4 × M2 × 6 self-tapping screws (AI Camera)
+- Heat-set inserts (CNC Kitchen): **8 × M2.5 × 4** (4 for the Pi + lid, 4 for the dart
+  mount) and **4 × M2 × 3** (AI Camera)
+- 4 × M2.5 × 25 screws (lid → Pi → inserts in the front standoffs; 4.4 mm into the insert)
+- 4 × M2 × 5 screws (AI Camera → inserts)
 - 4 longer screws for the dart's back PCB: the same thread as the dart's own 4 back
   screws (probably M2; check), **about 5 mm longer** than them (the mount adds 4.8 mm:
   plate 2.5 + post 2.3)
-- 4 × M2.5 × 6 screws + 4 × CNC Kitchen M2.5 × 4 heat-set inserts (dart mount → case)
+- 4 × M2.5 × 6 screws (dart mount → its inserts)
 - 1 × CNC Kitchen 1/4"-20 × 12.7 heat-set insert (the 6.4 short one also fits)
 - 2 zip ties ≤ 5 mm wide (power bank)
 - Power: USB-C from below. 5 V / 5 A recommended. On a 3 A supply the Pi limits USB to
   600 mA, which is still enough for the dart (≈ 2 W).
 
 ## Assembly
-1. **Inserts.** Press the 1/4"-20 insert into the boss from the bottom face, and the 4
-   M2.5 inserts into the tops of the 4 standoffs round the dart's place (from the open
-   back).
+1. **Inserts.** Press the 1/4"-20 insert into the boss from the bottom face. From the
+   open back, press M2.5 × 4 inserts into the tops of the 4 standoffs round the dart's
+   place and of the 4 tall Pi standoffs, and M2 × 3 inserts into the 4 short AI Camera
+   standoffs.
 2. **AI Camera.** Set its focus for your working distance first (rotate the lens).
-   Screw it onto the 4 standoffs with the lens in the small front hole and the ribbon
-   connector at the bottom. Plug in the 15-pin end of the ribbon.
+   Screw it onto its 4 standoffs (M2 × 5 into the inserts) with the lens in the small
+   front hole and the ribbon connector at the bottom. Plug in the 15-pin end of the ribbon.
 3. **dart.** Take out the dart's 4 back screws, put the mount on its back (posts on the
    corner pads, the I/O socket in the window) and screw it on with the 4 longer screws.
    Slide the dart + mount in from the open back until the housing sits in the front
@@ -99,8 +102,8 @@ support, which is what Orca would add under those bridges if supports were turne
    back, USB / Ethernet to the left, USB-C down.
 5. **Lid.** Push the lid on until it clicks: 4 arms on its top and bottom edges have a
    diamond tab that snaps into a diamond groove inside the top and bottom walls (45°
-   flanks, so it can also be pried off). Then drive the 4 M2.5 × 30 screws through the
-   lid and the Pi into the front standoffs; they clamp the Pi.
+   flanks, so it can also be pried off). Then drive the 4 M2.5 × 25 screws through the
+   lid and the Pi into the inserts in the front standoffs; they clamp the Pi.
 6. **Cables.** Run the dart's USB along the left side to a blue USB 3 port. Plug USB-C
    power in from below (a closed hole in the floor; plug it in after assembly).
 7. **microSD.** Push the card (contacts towards the Pi's board) through the card slot in

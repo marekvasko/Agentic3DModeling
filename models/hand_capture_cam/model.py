@@ -112,19 +112,28 @@ class Params:
     mount_insert_wall: float = 1.6
     ai_recess: float = 1.0       # AI Camera lens tip behind the front face
     ai_window_d: float = 11.0    # hole in front of the AI Camera lens (focus tool fits)
-    ai_standoff_d: float = 4.5   # AI Camera standoffs (pads are 4.75)
-    ai_pilot_d: float = 1.7      # M2 self-tapping screws into the AI Camera standoffs
-    ai_pilot_extra: float = 2.0  # pilot runs this far into the front wall
+    # AI Camera: M2 x 5 screws into CNC Kitchen M2 x 3 heat-set inserts (poster: hole 3.2,
+    # wall >= 1.3, blind >= L + 1) at the tops of its 4 standoffs
+    ai_insert_d: float = 3.2
+    ai_insert_l: float = 3.0
+    ai_insert_wall: float = 1.3  # -> standoff 5.8 (the PCB's pads are 4.75; the sensor
+                                 # housing is 1.2 mm away)
+    ai_insert_depth: float = 4.5 # blind hole: >= L + 1, and the M2 x 5 (4 past the PCB)
+                                 # does not bottom out
+    ai_screw_len: float = 5.0
 
-    # --- Pi screws: M2.5 x screw_len, lid -> lid standoff -> Pi -> front standoff
-    pi_standoff_d: float = 6.0   # front standoffs (Pi underside)
-    pi_pilot_d: float = 2.2      # M2.5 self-tapping pilot in the front standoffs
-    pilot_extra: float = 2.0     # pilot deeper than the screw tip reaches
+    # --- Pi screws: M2.5 x screw_len, lid -> lid standoff -> Pi -> CNC Kitchen M2.5 x 4
+    #     insert at the top of a front standoff (holds the Pi and the lid)
+    pi_standoff_d: float = 6.4   # front standoffs: insert wall 1.2 (poster 1.6); the Pi's
+                                 # bare pads are 6.0, so they reach 0.2 mm past them
+    pi_insert_d: float = 4.0     # hole for the M2.5 x 4 insert ...
+    pi_insert_l: float = 4.0
+    pi_insert_depth: float = 5.0 # ... blind hole >= L + 1
     lid_standoff_d: float = 5.2  # lid standoffs (Pi component side; GPIO header 1.0 away)
     screw_clear_d: float = 2.7   # M2.5 clearance in the lid (wall 1.25)
-    screw_len: float = 30.0      # M2.5 screw length under the head (head on the lid:
+    screw_len: float = 25.0      # M2.5 screw length under the head (head on the lid:
                                  # a counterbore would face the bed and need support)
-    min_engage: float = 5.0      # thread length the screw must have in the front standoff
+    min_engage: float = 3.0      # thread the screw must have in the 4 mm insert
 
     # --- tripod: CNC Kitchen 1/4"-20 heat-set insert (poster: hole 8.1, wall >= 3.3)
     tripod_x: float = -10.0      # between the cameras, nearer the (heavier) dart side
@@ -475,7 +484,8 @@ def body(p: Params | None = None) -> Part:
             p.mount_insert_d / 2 + p.mount_insert_wall, L.mount_y - p.front_t + fo, align=UP))
     ai_len = L.ai_back_y - ai.t - p.front_t
     ai_posts = Pos(0, p.front_t - fo, 0) * Locations(*[(x, 0, z) for x, _, z in ai_holes(p, L)]) \
-        * (Rot(-90, 0, 0) * Cylinder(p.ai_standoff_d / 2, ai_len + fo, align=UP))
+        * (Rot(-90, 0, 0) * Cylinder(p.ai_insert_d / 2 + p.ai_insert_wall, ai_len + fo,
+                                     align=UP))
     pi_len = L.pi_y - p.front_t
     pi_posts = Pos(0, p.front_t - fo, 0) * Locations(*[(x, 0, z) for x, _, z in pi_holes(p, L)]) \
         * (Rot(-90, 0, 0) * Cylinder(p.pi_standoff_d / 2, pi_len + fo, align=UP))
@@ -498,10 +508,11 @@ def body(p: Params | None = None) -> Part:
             p.mount_insert_d / 2, ins_depth + os, align=UP))
     window = Pos(L.ai_x, -os, L.lens_z) * along_y * Cylinder(
         p.ai_window_d / 2, p.front_t + 2 * os, align=UP)
-    ai_pilot = Pos(0, p.front_t - p.ai_pilot_extra, 0) * along_y * Cylinder(
-        p.ai_pilot_d / 2, ai_len + p.ai_pilot_extra + os, align=UP)
-    pi_pilot = Pos(0, L.pi_y - pilot_depth(p, L), 0) * along_y * Cylinder(
-        p.pi_pilot_d / 2, pilot_depth(p, L) + os, align=UP)
+    ai_top = L.ai_back_y - ai.t                    # standoff tops = AI Camera PCB front
+    ai_ins = Pos(0, ai_top - p.ai_insert_depth, 0) * along_y * Cylinder(
+        p.ai_insert_d / 2, p.ai_insert_depth + os, align=UP)
+    pi_ins = Pos(0, L.pi_y - p.pi_insert_depth, 0) * along_y * Cylinder(
+        p.pi_insert_d / 2, p.pi_insert_depth + os, align=UP)
     # round: it prints lying sideways, the insert is pressed in hot anyway (user)
     insert = Pos(tx, ty, -os) * Cylinder(
         p.insert_hole_d / 2, p.insert_len + p.insert_extra + os, align=UP)
@@ -525,8 +536,8 @@ def body(p: Params | None = None) -> Part:
         _slot_in(xw0, xw1, dy0, dy1, dz0, dz1, "x"),
         _slot_in(*usbc_window(p, L), -os, L.z0 + os, "z"),
         _slot_in(L.x1 - os, L.x1 + p.wall + os, *card_slot(p, L), "x"),
-        *(Locations(*[(x, 0, z) for x, _, z in ai_holes(p, L)]) * ai_pilot),
-        *(Locations(*[(x, 0, z) for x, _, z in pi_holes(p, L)]) * pi_pilot),
+        *(Locations(*[(x, 0, z) for x, _, z in ai_holes(p, L)]) * ai_ins),
+        *(Locations(*[(x, 0, z) for x, _, z in pi_holes(p, L)]) * pi_ins),
         *top_vents, *bottom_vents, *side_vents,
         *snap_grooves(p, L),
     ]
@@ -584,13 +595,9 @@ def dart_mount(p: Params | None = None) -> Part:
     ]
 
 
-def pilot_depth(p: Params, L: Layout) -> float:
-    """Depth of the M2.5 pilot in a front standoff, from the Pi underside (Y)."""
-    return screw_reach(p, L) + p.pilot_extra
-
-
 def screw_reach(p: Params, L: Layout) -> float:
-    """How far the M2.5 screw reaches past the Pi underside into the front standoff."""
+    """How far the M2.5 screw reaches past the Pi underside into the front standoff's
+    insert."""
     head_seat = L.D + p.lid_t
     return p.screw_len - (head_seat - L.pi_y)
 
