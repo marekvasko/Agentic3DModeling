@@ -1,0 +1,6 @@
+{
+  "type": "filament",
+  "name": "PLA (repo)",
+  "inherits": "Generic PLA @System",
+  "compatible_printers": []
+}
