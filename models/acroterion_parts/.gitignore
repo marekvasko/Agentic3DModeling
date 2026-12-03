@@ -1,0 +1,5 @@
+# Images stay local (user decision, as in kallax_acroterion_door): regenerate them with
+# docs/make_figures.py and tools.render.
+*.png
+*.jpg
+*.jpeg
