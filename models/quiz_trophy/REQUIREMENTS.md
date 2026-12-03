@@ -107,6 +107,6 @@ ribs a bit thicker": waist gap 20 mm (was 14), rungs Ø 6 (were 4.5).
 ## Open questions
 1. ~~Who is it awarded to?~~ The user keeps "ORGANIZERS" / "QUIZ 2026", no names.
 2. Size OK (233 mm high, base Ø 112, strands Ø 10)?
-3. Rungs as bridges (up to 21 mm) OK, or a central spindle?
+3. Rungs as bridges (up to 25 mm) OK, or a central spindle?
 4. ~~Two parts or one piece?~~ One piece, now that the helix runs into the base.
 5. The base's shape (Ø 112, 24° cone, flat top at the plaque's top) OK?
