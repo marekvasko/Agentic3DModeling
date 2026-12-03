@@ -574,3 +574,17 @@ def test_r9_pcb_contact_only_on_the_datasheet_pads(printed):
     assert P.lid_standoff_d <= pi.pad_d - 2 * P.pad_margin        # Pi top side
     assert P.post_d <= d.back_pad_d                               # dart back PCB
     assert P.pad_step >= 1.0
+
+
+# ------------------------------------------------------------- R15 assembly drawings
+def test_r15_insert_illustration_matches_the_model():
+    D = pytest.importorskip("models.hand_capture_cam.drawings")
+    rows = D.insert_table(P)
+    pts = [pt for r in rows for pt in r["pts"]]
+    assert len(pts) == 12
+    assert sum(len(r["pts"]) for r in rows if r["key"] == "m25") == 8
+    assert sum(len(r["pts"]) for r in rows if r["key"] == "m2") == 4
+    model = ([(x, z) for x, z in M.mount_screws(P, L)]
+             + [(x, z) for x, _, z in M.pi_holes(P, L)]
+             + [(x, z) for x, _, z in M.ai_holes(P, L)])
+    assert pts == model

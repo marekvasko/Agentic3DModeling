@@ -39,6 +39,7 @@ Guidelines* poster: 1/4"-20 × 12.7, hole 8.1, wall ≥ 3.3, blind hole ≥ L + 
 | R11 | 2D deliverables: `front_elevation` (both optical axes = hole centres) and `bottom_tripod` (tripod axis) | `test_r11_*` |
 | R13 | Fields of view shown in the assembly: a cone per camera from its lens to the target surface `view_dist` (AI Camera from the datasheet; dart from the IMX548 sensor and the 8 mm lens); footprints exported as a sketch; the AI Camera covers the dart's whole view at `view_dist` and the distance from which it does is computed; the case blocks neither | `test_r13_*` |
 | R14 | The lid also snaps on: 4 arms (12 × 1.6 × 7 mm) on its top and bottom edges with a diamond tab (0.7 mm, 45° flanks) clicking into diamond grooves inside the top and bottom walls; the tabs engage ≥ 0.4 mm; the arms flex without touching a bought part, at ≤ 4 % strain; the screws stay | `test_r14_*` |
+| R15 | Assembly is documented with illustrations: where each heat-set insert goes (type, hole, screw), the steps, the ribbon route (`drawings.py` → `docs/inserts.png`, `assembly.png`, `ribbon.png`) | `test_r15_*` (the insert table matches the model); figures: by eye |
 | R12 | Compact: no wider / taller than the Pi plus walls and the cable gaps | `test_r12_envelope` |
 
 ## Assumptions (defaults until answered; each is a `Params` field)

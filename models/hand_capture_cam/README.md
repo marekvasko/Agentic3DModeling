@@ -62,56 +62,73 @@ support, which is what Orca would add under those bridges if supports were turne
 | `lid` | outer face down | ≈ 1 h 47 min, 19 g | intake grille over the cooler; 4 snap arms |
 | `dart_mount` | back face down, posts up | ≈ 23 min, 3.5 g | plate behind the dart: its back screws go through it, it screws onto the front-wall standoffs |
 
-## Non-printed parts (BOM)
-- Raspberry Pi 5 + official Active Cooler
-- Raspberry Pi AI Camera with its Pi 5 ribbon (15-pin → 22-pin; the 200 mm one fits,
-  a 100 mm one is tidier)
-- Basler dart daA2448-70uc CS + Tamron M117FM08-RG. If the lens is C-mount: **5 mm C→CS
-  spacer ring**
-- USB 3.0 Micro-B → USB-A cable, as short as possible (0.15–0.3 m), ideally with an
-  angled Micro-B plug
-- Heat-set inserts (CNC Kitchen): **8 × M2.5 × 4** (4 for the Pi + lid, 4 for the dart
-  mount) and **4 × M2 × 3** (AI Camera)
-- 4 × M2.5 × 25 screws (lid → Pi → inserts in the front standoffs; 4.4 mm into the insert)
-- 4 × M2 × 5 screws (AI Camera → inserts)
-- 4 longer screws for the dart's back PCB: the same thread as the dart's own 4 back
-  screws (probably M2; check), **about 5 mm longer** than them (the mount adds 4.8 mm:
-  plate 2.5 + post 2.3)
-- 4 × M2.5 × 6 screws (dart mount → its inserts)
-- 1 × CNC Kitchen 1/4"-20 × 12.7 heat-set insert (the 6.4 short one also fits)
-- 2 zip ties ≤ 5 mm wide (power bank)
-- Power: USB-C from below. 5 V / 5 A recommended. On a 3 A supply the Pi limits USB to
-  600 mA, which is still enough for the dart (≈ 2 W).
+## Shopping list (BOM)
+**Electronics:** Raspberry Pi 5 + official Active Cooler; Raspberry Pi AI Camera with its
+Pi 5 ribbon (15-pin → 22-pin; the 200 mm one fits, 100 mm is tidier); Basler dart
+daA2448-70uc CS + Tamron M117FM08-RG (+ **5 mm C→CS spacer ring** if the lens is
+C-mount); a short USB 3.0 Micro-B → USB-A cable (0.15–0.3 m, ideally an angled Micro-B
+plug); USB-C power (5 V / 5 A recommended; on 3 A the Pi limits USB to 600 mA, still
+enough for the dart's ≈ 2 W); optional power bank + 2 zip ties ≤ 5 mm wide.
+
+**Heat-set inserts (CNC Kitchen)**
+
+| Insert | Qty | Goes into | Hole in the print |
+|---|---|---|---|
+| M2.5 × 4 | 8 | 4 dart-mount standoffs + 4 Pi standoffs | Ø 4.0 × 5 deep |
+| M2 × 3 | 4 | AI Camera standoffs | Ø 3.2 × 4.5 deep |
+| 1/4"-20 × 12.7 (or × 6.4) | 1 | tripod boss, from the bottom face | Ø 8.1 × 13.7 deep |
+
+**Screws**
+
+| Screw | Qty | Holds |
+|---|---|---|
+| M2.5 × 25 | 4 | lid → Pi → inserts in the Pi standoffs (4.4 mm into the insert) |
+| M2.5 × 6 | 4 | dart mount → its inserts |
+| M2 × 5 | 4 | AI Camera → its inserts |
+| the dart's own back-screw thread (probably M2), ~5 mm longer than its originals | 4 | dart → mount (the mount adds 4.8 mm) |
+
+## Where the heat-set inserts go
+Press them in first, with the case empty, from the open back (and the tripod insert
+from below). Numbers and colours match the table in the figure: orange = M2.5 × 4,
+blue = M2 × 3, red = 1/4"-20.
+
+![inserts](docs/inserts.png)
 
 ## Assembly
-1. **Inserts.** Press the 1/4"-20 insert into the boss from the bottom face. From the
-   open back, press M2.5 × 4 inserts into the tops of the 4 standoffs round the dart's
-   place and of the 4 tall Pi standoffs, and M2 × 3 inserts into the 4 short AI Camera
-   standoffs.
-2. **AI Camera.** Set its focus for your working distance first (rotate the lens).
-   Screw it onto its 4 standoffs (M2 × 5 into the inserts) with the lens in the small
-   front hole and the ribbon connector at the bottom. Plug in the 15-pin end of the ribbon.
-3. **dart.** Take out the dart's 4 back screws, put the mount on its back (posts on the
+![assembly](docs/assembly.png)
+
+1. **Inserts** - as above.
+2. **AI Camera.** Set its focus for your working distance first (rotate the lens). Plug
+   the 15-pin end of the ribbon into it (contacts towards the board). Screw it onto the 4
+   short standoffs with 4 × M2 × 5: lens in the small front hole, ribbon socket at the
+   bottom.
+3. **dart.** Take out its 4 back screws, put the `dart_mount` on its back (posts on the
    corner pads, the I/O socket in the window) and screw it on with the 4 longer screws.
-   Slide the dart + mount in from the open back until the housing sits in the front
-   wall's square cutout (front faces flush), USB socket towards the left wall, and screw
-   the mount onto the 4 standoffs with 4 × M2.5 × 6. Screw on the lens (with the spacer) from the front.
-4. **Pi.** Route the ribbon down from the AI Camera, along the floor under the Pi's lower
-   edge and up its back. Plug it into the CAM/DISP connector nearer the micro-HDMI ports.
-   Fold any excess ribbon flat. Lay the Pi on the 4 front standoffs: cooler towards the
-   back, USB / Ethernet to the left, USB-C down.
-5. **Lid.** Push the lid on until it clicks: 4 arms on its top and bottom edges have a
-   diamond tab that snaps into a diamond groove inside the top and bottom walls (45°
-   flanks, so it can also be pried off). Then drive the 4 M2.5 × 25 screws through the
-   lid and the Pi into the inserts in the front standoffs; they clamp the Pi.
-6. **Cables.** Run the dart's USB along the left side to a blue USB 3 port. Plug USB-C
-   power in from below (a closed hole in the floor; plug it in after assembly).
-7. **microSD.** Push the card (contacts towards the Pi's board) through the card slot in
-   the right wall into its socket. It ends recessed in the wall, so it can't snag or be
-   pulled out by accident; take it out with tweezers. Put the Pi in *without* the card.
+   Slide dart + mount in from the open back until the housing sits in the front wall's
+   square cutout (front faces flush), USB socket towards the left wall. Screw the mount
+   to its 4 standoffs with 4 × M2.5 × 6.
+4. **Pi.** Route the ribbon as in the figure below: down from the camera, along the
+   floor, under the Pi's lower edge, up its back, into the CAM/DISP socket nearer the
+   micro-HDMI ports (22-pin end, contacts towards the board). Do this before the Pi
+   sits down; fold any excess flat. Then lay the Pi (no microSD yet) on the 4 tall
+   standoffs: cooler to the back, USB / Ethernet to the left, USB-C down.
+5. **Lid.** Push it on until the 4 arms click into the grooves in the top and bottom
+   walls (45° diamond tabs, so it can be pried off again). Drive 4 × M2.5 × 25 through
+   the lid and the Pi into the inserts; they clamp the Pi.
+6. **Finish.** Screw the lens on (with the spacer) from the front. Run the dart's USB
+   along the left side to a blue USB 3 port. Plug USB-C power in from below. Push the
+   microSD card (contacts towards the Pi's board) through the slot in the right wall; it
+   ends recessed in the wall, so use tweezers to take it out. Screw it onto the tripod,
+   optionally strap a power bank on top through the two tunnels, and keep the back
+   (fan intake) uncovered.
+
+![ribbon](docs/ribbon.png)
 
 The left wall has a slot per Pi port, running to the lid (the ports sit flush with the
-wall), and a closed window for the dart's USB plug. The USB-C plug's nearest edge is about 30 mm from the tripod axis,
-which clears a typical 38–50 mm quick-release plate.
-8. **Mount.** Screw it onto the tripod. Optionally strap a power bank on top with two
-   zip ties through the tunnels. Keep the back (fan intake) uncovered.
+wall), and a closed window for the dart's USB plug. The USB-C plug's nearest edge is
+about 30 mm from the tripod axis, which clears a typical 38–50 mm quick-release plate.
+
+Other figures: `docs/dart_mount.png` (dart on its mount), `docs/snap_section.png` (snap
+fit), `docs/body.png`, `docs/front_elevation.png`, `docs/views.png`,
+`docs/view_footprints.png`. Regenerate the assembly figures with
+`uv run python -m models.hand_capture_cam.drawings`.
