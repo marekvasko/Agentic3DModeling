@@ -120,7 +120,8 @@ class Params:
     rung_taper: float = 2.5         # mm, flare length outside the strand's surface
     rung_min_rod: float = 1.5       # mm, straight rod left between the two flares, at least
     rung_pitch: float = 10.0        # mm, height between rungs (one at the waist)
-    rung_max_span: float = 26.0     # mm, longest allowed bridge between the strands
+    rung_max_span: float = 46.0     # mm, longest allowed bridge between the strands
+    rung_base_gap: float = 2.0      # mm, the lowest rung's underside above the base's top, at least
     # --- cup: a neck that continues the stem's cone and opens to bowl_slope, then a bowl
     # that rounds up to the rim (two cubic pieces, slope continuous)
     cup_h: float = 75.0             # mm, cup foot to the rim
@@ -688,12 +689,13 @@ def strands(p: Params) -> tuple[Part, ...]:
 
 
 def rung_heights(p: Params) -> list[float]:
-    """Heights of the rungs: every rung_pitch, one at the waist, wherever the strands are
-    close enough to bridge (span <= rung_max_span, at both ends of the stem), above the
-    base's top and at least one rung pitch below the cup's foot."""
+    """Heights of the rungs: every rung_pitch, one at the waist, from just above the base's
+    flat top (rung_base_gap under the lowest one) to at least one rung pitch below the
+    cup's foot, wherever the strands are close enough to bridge (span <= rung_max_span)."""
     reach = p.rung_max_span / 2 + p.strand_r          # widest helix radius a rung may span
     lowest = next(z for z in (p.base_top_z + i * 0.1 for i in range(int(p.stem_low_h * 10) + 1))
                   if helix_r_at(p, z) <= reach)
+    lowest = max(lowest, p.base_top_z + p.rung_base_gap + p.rung_flare_d / 2)
     top = p.cup_z0 - p.rung_pitch
     if helix_r_at(p, top) > reach:                    # the stem widens past it under the cup
         top = p.stem_z0 + (reach - p.helix_r0) / p.stem_slope

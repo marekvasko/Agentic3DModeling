@@ -15,16 +15,16 @@ waist and widens again into a cup that the two strands climb to the rim.
 
 | Part | Size (as printed) | Print |
 |---|---|---|
-| `trophy` | Ø 112 × 233 mm, one piece | standing on its base; supports **only under the rungs** if your printer does not bridge 25 mm (see below) |
+| `trophy` | Ø 112 × 233 mm, one piece | standing on its base; supports **only under the lowest rungs** if they sag (see below) |
 
 ## Print
 
 - **PETG**, 0.4 mm nozzle, 0.2 mm layers, 3 perimeters, 10–15 % infill (Generic PETG
   profile: ≈ 240 °C nozzle, 70–80 °C bed).
-- **Print time: about 14 h 36 min, 171 g of PETG** (OrcaSlicer 2.5.3 estimate for the Ender 3 S1,
+- **Print time: about 14 h 44 min, 173 g of PETG** (OrcaSlicer 2.5.3 estimate for the Ender 3 S1,
   no supports, `uv run python -m tools.slice_check quiz_trophy`). Orca reports no floating
   regions without supports. Turning on auto supports everywhere would add towers up to
-  the rungs and the rim balls: 21 h 41 min, 218 g, and support to break out of the helix,
+  the rungs and the rim balls: 21 h 59 min, 220 g, and support to break out of the helix,
   so leave them off.
 - It is tall (233 mm) on a helix of two Ø 10 mm strands: print the helix and cup a bit slower
   (outer walls ≈ 60 mm/s) to avoid shaking the strands, and keep the default minimum
@@ -33,10 +33,12 @@ waist and widens again into a cup that the two strands climb to the rim.
   ≥ 46° everywhere else (also where they leave the base's top edge); the cup's outside is
   never more than 25° from vertical and the cone under the cup ends on a rung, so none
   of them need support.
-- The rungs are horizontal rods through the axis, bridges of 20–25 mm between the
-  strands. PETG bridges less cleanly than PLA: run the part fan at full for bridges
-  (Orca's bridge fan setting) and bridge slowly (≈ 25 mm/s); expect a little sag under
-  the longest rungs. If that is too much, paint supports onto the rungs only.
+- The rungs are horizontal rods through the axis, bridges between the strands: 20–25 mm
+  on the stem, 33 and 44 mm for the two lowest, where the strands spread out over the
+  base. PETG bridges less cleanly than PLA: run the part fan at full for bridges (Orca's
+  bridge fan setting) and bridge slowly (≈ 25 mm/s). The two lowest rungs will likely
+  sag: paint support under them (the lowest is only 3.5 mm above the base's flat top,
+  so its support is tiny and stands on the top).
 - PETG strings: the two strands and the rungs are many small islands per layer. Keep
   retraction on (the Generic PETG profile's) and wipe before travel; a heat gun pass
   removes leftover hairs.
@@ -59,7 +61,7 @@ names the knobs.
 | `helix_r1`, `stem_h` | 18 / 50 | mm, the helix widens from the waist to r1 at the cup over the stem |
 | `helix_angle`, `helix_phase` | 50° / 9° | strands' slope on the stem (46–52°); strand A's angle at the plaque's top |
 | `strand_d`, `ball_d`, `strand_proud` | 10 / 12 / 3.5 | mm: the strands' diameter, the end balls, how far the strand's centre stands off base and cup |
-| `rung_d`, `rung_flare_d`, `rung_taper`, `rung_min_rod`, `rung_pitch`, `rung_max_span` | 6 / 9 / 2.5 / 1.5 / 10 / 26 | mm, the rungs (one at the waist, wherever the strands are ≤ rung_max_span apart) |
+| `rung_d`, `rung_flare_d`, `rung_taper`, `rung_min_rod`, `rung_pitch`, `rung_max_span` | 6 / 9 / 2.5 / 1.5 / 10 / 46 | mm, the rungs (one at the waist, from `rung_base_gap` = 2 mm above the base's top, wherever the strands are ≤ rung_max_span apart) |
 | `cup_h`, `cup_rim_r`, `cup_neck_h`, `cup_neck_r`, `cup_bowl_slope`, `cup_rim_slope` | 75 / 40 / 26 / 21 / 0.45 / 0.1 | the cup's shape |
 | `cup_wall`, `cup_floor` | 2.8 / 28 | mm |
 
