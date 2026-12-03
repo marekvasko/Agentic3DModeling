@@ -19,6 +19,10 @@ sources below. Dimensioned drawings generated from the model are in `docs/`.
 | `perfboard_40x60` — 4 × 6 cm double-sided perfboard | user: "some sort of prototyping board" (not in the photos) | [Adafruit 4785](https://www.adafruit.com/product/4785): 14 × 20 holes, 4 × Ø2 holes | grid count: vendor. Grid assumed centred (3.49 / 5.87 mm margins); clones vary ± 0.3 |
 | `fpc_antenna` — Seeed FPC antenna "V1.2" on the XIAO's U.FL | photos 01, 08 | scaled from the user's photo with a ruler (08): 42 × 20 mm, coax soldered ≈ 4 mm off-centre | ± 1 mm; pigtail 70 mm (user measured); feed blob height (2.0) estimated |
 | `jst_ph_s2b` — JST PH 2-pin side-entry board header (S2B-PH-K-S) | user: the battery lead ends in a JST-PH 2.0 mm plug and needs its mate on the board (#17); GEB datasheet lists JST-PH-2P | [JST PH series datasheet](https://cdn.sparkfun.com/assets/0/e/f/7/2/ePH.pdf): 5.9 × 7.6 × 4.8 mm, 2.0 mm pitch | body: datasheet. Pin position in the body and the mated plug's outline: estimated (`pin_embed` is a modelling aid: pin length inside the body) |
+| `raspberry_pi_5` — Raspberry Pi 5 | `hand_capture_cam` (#40), user's parts list | Raspberry Pi [mechanical drawing RP-008347](https://datasheets.raspberrypi.com/rpi5/raspberry-pi-5-mechanical-drawing.pdf) | outline, holes, USB-C / micro-HDMI / USB / Ethernet positions: drawing. Port extents not dimensioned (scaled from the 1:1 drawing, ± 0.3), PCB thickness 1.6, part heights (USB 16, Ethernet 13.5, CAM/DISP 5), microSD socket: estimated |
+| `pi5_active_cooler` — Raspberry Pi Active Cooler | #40 | [mechanical drawing RP-008187](https://datasheets.raspberrypi.com/cooling/raspberry-pi-active-cooler-mechanical-drawing.pdf) (63.5 × 42.5, fan 30 × 30, 13.70 overall) | footprint: drawing; centred on the hole pattern because its push pins sit in the Pi's two cooler holes (6 mm inside two diagonal mounting holes). Stand on the SoC (2.3), fan position and the notch over the CAM connectors: scaled / estimated |
+| `rpi_ai_camera` — Raspberry Pi AI Camera (IMX500) | #40 | [product brief RP-008147](https://datasheets.raspberrypi.com/camera/ai-camera-product-brief.pdf), physical specification page | outline, holes, lens position, 6.98 lens height, 11.9 overall, FoV 66.3 × 52.3 ± 3°: brief. Focus ring diameter: estimated |
+| `basler_dart_cs` — Basler dart daA2448-70uc, CS-mount | #40 | Basler [docs](https://docs.baslerweb.com/daa2448-70uc), CS-mount dimension drawing and connector drawing | housing 29 × 29, collar Ø 28.3 × 5.5, 4 × M2 (max. 3.2 deep) on 22.4 × 22.4, 14.4 / 17.4 / 19.4 depths: drawing. I/O socket position, USB receptacle and mated-plug sizes: estimated |
 
 Also visible in the photos: two resistors on the breadboard (presumably the battery
 voltage divider to an ADC pin). They are wiring, not modelled.
@@ -37,6 +41,7 @@ voltage divider to an ADC pin). They are wiring, not modelled.
 | R9 | Every component records its source and has a dimensioned drawing in `docs/` | `test_r9_every_component_is_sourced_and_drawn` |
 | R10 | All dimensions are fields of frozen dataclasses | `test_r10_*` + review |
 | R11 | The models look like the parts in the photos (pin row side, connector ends) | render / drawings only: `docs/*.png` compared by eye with `references/` |
+| R12 | Raspberry Pi 5, Active Cooler, AI Camera and Basler dart follow their cited drawings; the cooler is centred on the hole pattern and clears the board, including the CAM/DISP connectors | `test_r12_*` |
 
 Bed-fit / watertight / min-wall rules do not apply: nothing is printed.
 

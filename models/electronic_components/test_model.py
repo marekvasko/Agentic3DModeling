@@ -196,3 +196,60 @@ def test_r10_params_are_frozen_dataclasses_with_only_numbers():
         if dataclasses.is_dataclass(v):
             with pytest.raises(dataclasses.FrozenInstanceError):
                 v.name = "x"
+
+
+# --------------------------------------------- R12 Pi 5, cooler, cameras (hand_capture_cam)
+def test_r12_pi5_follows_the_raspberry_pi_drawing(cat):
+    pi = P.pi5
+    assert (pi.w, pi.l, pi.hole_d) == pytest.approx((85.0, 56.0, 2.7))
+    holes = pi.mount_holes()
+    xs, ys = sorted({x for x, _ in holes}), sorted({y for _, y in holes})
+    assert xs[1] - xs[0] == pytest.approx(58.0) and ys[1] - ys[0] == pytest.approx(49.0)
+    assert xs[0] == pytest.approx(-pi.w / 2 + 3.5) and ys[0] == pytest.approx(-pi.l / 2 + 3.5)
+    assert pi.block("usb_c").cx == pytest.approx(-pi.w / 2 + 11.2)
+    assert pi.block("usb_lower").cy == pytest.approx(29.1 - pi.l / 2, abs=0.1)
+    assert pi.block("usb_upper").cy == pytest.approx(47.0 - pi.l / 2, abs=0.1)
+    assert pi.block("ethernet").cy == pytest.approx(10.2 - pi.l / 2, abs=0.1)
+    x0, x1 = cat["raspberry_pi_5"].bounding_box().min.X, cat["raspberry_pi_5"].bounding_box().max.X
+    assert x1 == pytest.approx(pi.w / 2 + 3.0)                       # ports overhang 3
+    assert x0 == pytest.approx(-pi.w / 2 - pi.sd_out)                # microSD card
+
+
+def test_r12_cooler_sits_on_the_hole_pattern_clear_of_the_cam_connectors(cat):
+    pi, c = P.pi5, P.cooler
+    assert (c.w, c.l, c.fan) == pytest.approx((63.5, 42.5, 30.0))
+    cool = cat["pi5_active_cooler"]
+    assert bbox(cool)[:2] == pytest.approx((63.5, 42.5), abs=0.01)
+    # push pins (cooler holes) are (29, 18.5) either side of the cooler centre
+    cx, cy = c.centre(pi)
+    pins = [(h.cx, h.cy) for h in pi.holes() if h.name == "cooler"]
+    assert [v for x, y in pins for v in (abs(x - cx), abs(y - cy))] == pytest.approx(
+        [29.0, 18.5, 29.0, 18.5])
+    board = M.module(pi, header=False)
+    assert (cool & board).volume < 1e-6     # incl. the CAM/DISP connectors (notch)
+    for name in ("cam0", "cam1"):
+        b = pi.block(name)
+        assert b.x0 > cx + c.notch_dx and b.y0 < cy + c.notch_dy
+
+
+def test_r12_ai_camera_follows_the_product_brief(cat):
+    a = P.ai_camera
+    assert (a.w, a.l) == pytest.approx((25.0, 23.862))
+    assert bbox(cat["rpi_ai_camera"])[2] == pytest.approx(11.9)        # overall depth
+    hs = [(h.cx, h.cy) for h in a.holes()]
+    assert max(y for _, y in hs) == pytest.approx(a.l / 2 - 2.0)
+    assert {round(abs(x), 6) for x, _ in hs} == {10.5}
+    assert a.lens_xy()[1] == pytest.approx(a.l / 2 - 14.4)
+
+
+def test_r12_dart_follows_the_basler_drawing(cat):
+    d = P.dart
+    body = cat["basler_dart_cs"]
+    bb = body.bounding_box()
+    assert (d.w, d.l, d.collar_d, d.hole_pitch) == pytest.approx((29.0, 29.0, 28.3, 22.4))
+    assert bb.max.Z - (-(d.body_len)) == pytest.approx(14.4)          # collar face to back
+    assert bb.max.Z - bb.min.Z == pytest.approx(19.4)                  # incl. I/O socket
+    assert bb.min.X == pytest.approx(-d.w / 2 - d.usb_out)             # USB on the -X side
+    # the front holes are only just outside the collar: an M2 head would hit it
+    r_hole = d.hole_pitch / 2 * math.sqrt(2)
+    assert r_hole - d.collar_d / 2 < 1.9
