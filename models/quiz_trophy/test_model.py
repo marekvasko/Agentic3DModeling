@@ -461,7 +461,7 @@ def test_r7_overshoot_and_overlap_do_not_change_the_solid(parts):
                                  {"helix_r1": 5.0}, {"plaque_tilt": 50.0},
                                  {"strand_proud": -1.0}, {"base_top_z": 95.0},
                                  {"base_top_fillet": 40.0},
-                                 {"rung_taper": 9.0}, {"helix_r1": 18.0},
+                                 {"rung_taper": 12.0}, {"helix_r1": 22.0},
                                  {"helix_angle": 44}, {"helix_angle": 60},
                                  {"base_cone_angle": 45}, {"helix_phase": 90},
                                  {"logo_h": 40}])

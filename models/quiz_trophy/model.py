@@ -99,8 +99,8 @@ class Params:
     strand_base_gap: float = 8.0    # mm, strands end (in a ball) this far above the foot
     strand_top_gap: float = 7.0     # mm, strands end (in a ball) this far below the rim
     ball_d: float = 12.0            # mm, the ball each strand ends in (the logo's dots)
-    helix_r0: float = 12.0          # mm, strand centre radius at the waist (the thinnest)
-    helix_r1: float = 17.0          # mm, at the top of the stem (it widens linearly)
+    helix_r0: float = 15.0          # mm, strand centre radius at the waist (the thinnest)
+    helix_r1: float = 18.0          # mm, at the top of the stem (it widens linearly)
     stem_low_h: float = 48.0        # mm, base top to the waist (the strands curve in from
     #                                 the base's top edge, slope continuous)
     stem_h: float = 50.0            # mm, waist to the cup's foot
@@ -115,22 +115,22 @@ class Params:
     fold_margin: float = 0.004      # 1/mm, the path's curvature towards the axis must stay
     #                                 above this everywhere (inward_curvature(); a sweep
     #                                 with 0.0031 in the cup's neck already began to fold)
-    rung_d: float = 4.5             # mm, rod of a rung
-    rung_flare_d: float = 8.0       # mm, a rung's end, at the strand's centre line
+    rung_d: float = 6.0             # mm, rod of a rung
+    rung_flare_d: float = 9.0       # mm, a rung's end, at the strand's centre line
     rung_taper: float = 2.5         # mm, flare length outside the strand's surface
     rung_min_rod: float = 1.5       # mm, straight rod left between the two flares, at least
     rung_pitch: float = 7.0         # mm, height between rungs (one at the waist)
-    rung_max_span: float = 22.0     # mm, longest allowed bridge between the strands
+    rung_max_span: float = 26.0     # mm, longest allowed bridge between the strands
     # --- cup: a neck that continues the stem's cone and opens to bowl_slope, then a bowl
     # that rounds up to the rim (two cubic pieces, slope continuous)
     cup_h: float = 75.0             # mm, cup foot to the rim
-    cup_neck_h: float = 22.0        # mm, height of the neck
-    cup_neck_r: float = 19.0        # mm, outside radius at the top of the neck
+    cup_neck_h: float = 26.0        # mm, height of the neck
+    cup_neck_r: float = 21.0        # mm, outside radius at the top of the neck
     cup_bowl_slope: float = 0.45    # dr/dz where neck and bowl meet (its steepest)
     cup_rim_r: float = 40.0         # mm, outside radius at the rim
     cup_rim_slope: float = 0.1      # dr/dz of the outside at the rim
     cup_wall: float = 2.8           # mm, wall, measured horizontally
-    cup_floor: float = 24.0         # mm, cavity floor above the cup's foot (above the neck)
+    cup_floor: float = 28.0         # mm, cavity floor above the cup's foot (above the neck)
     belly_max_angle: float = 45.0   # deg from vertical, cone under the cup (to a rung)
     # --- printing ---------------------------------------------------------------------
     max_overhang: float = 45.0      # deg from vertical, printable without support
