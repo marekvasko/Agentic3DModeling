@@ -1,0 +1,8 @@
+{
+  "filament": "petg",
+  "parts": {
+    "back_plate": {"max_support_mm3": 0},
+    "fan_duct": {"max_support_mm3": 0},
+    "probe_mount": {"max_support_mm3": 0}
+  }
+}
