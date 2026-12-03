@@ -1,0 +1,6 @@
+{
+  "type": "filament",
+  "name": "PETG (repo)",
+  "inherits": "Generic PETG @System",
+  "compatible_printers": []
+}

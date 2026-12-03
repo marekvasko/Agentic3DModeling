@@ -1,0 +1,6 @@
+{
+  "type": "machine",
+  "name": "Ender-3 S1 0.4 (repo)",
+  "inherits": "Creality Ender-3 S1 0.4 nozzle",
+  "printer_structure": "undefine"
+}
