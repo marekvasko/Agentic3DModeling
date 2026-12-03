@@ -6,7 +6,7 @@
 relief of the plaque is a few pixels. Here the base is seen square-on to the plaque,
 every face tinted by its height above the plaque (higher = lighter, side walls shaded by
 a light from the upper left), which shows the lettering and the logo's two levels.
-`helix.png` is the stem and the cup's foot, large, from the front.
+`helix.png` is the whole trophy from the front, large: base, helix, cup.
 """
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def _paint(n, view_dir, depth, colour, light):
 
 
 def plaque(p) -> None:
-    part = M.assembly(p)["base"]
+    part = M.build(p)["trophy"]
     mesh = to_trimesh(part, tolerance=0.02, angular_tolerance=0.1)
     pl = M.plaque_plane(p)
     x, y, z = (np.array(tuple(d)) for d in (pl.x_dir, pl.y_dir, pl.z_dir))
@@ -58,9 +58,9 @@ def plaque(p) -> None:
     fig, ax = plt.subplots(figsize=(8, 7), dpi=200)
     ax.add_collection(PolyCollection(tri[keep][order][:, :, :2], facecolors=cols,
                                      edgecolors=cols, linewidths=0.1))
-    w = M.plaque_half_width(p, M.plaque_height(p) / 2) + 4
+    w = M.plaque_half_width(p, 0) + 4
     ax.set_xlim(-w, w)
-    ax.set_ylim(-3, M.plaque_height(p) + 3)
+    ax.set_ylim(-3, p.plaque_h + 3)
     ax.set_aspect("equal")
     ax.set_title(f"plaque, square-on (tilted back {p.plaque_tilt:g} deg); "
                  f"relief {p.text_relief:g} mm, logo front strand +{p.logo_extra:g} mm",
@@ -71,18 +71,12 @@ def plaque(p) -> None:
 
 
 def helix(p) -> None:
-    part = M.assembly(p)["trophy"]
+    part = M.build(p)["trophy"]
     mesh = to_trimesh(part, tolerance=0.05, angular_tolerance=0.1)
     tri, n = mesh.vertices[mesh.faces], mesh.face_normals
-    # leave out the socket inside the collar (the painter's algorithm would show it)
-    c = tri.mean(axis=1)
-    socket_r = p.peg_r + p.joint_clearance + p.socket_chamfer + 0.1
-    socket_top = p.base_h + p.peg_h + p.joint_clearance + socket_r
-    hidden = (c[:, 2] < socket_top) & (np.hypot(c[:, 0], c[:, 1]) < socket_r)
-    tri, n = tri[~hidden], n[~hidden]
     # front view: x right, z up, looking along +Y; nearer = lower Y
     yc = tri[:, :, 1].mean(axis=1)
-    depth = np.clip((p.cup_rim_r - (yc + p.cup_rim_r)) / (2 * p.cup_rim_r) + 0.5, 0, 1)
+    depth = np.clip(-yc / (2 * p.base_r) + 0.5, 0, 1)
     light = np.array([-0.5, -0.6, 0.62])
     view = np.array([0, -1.0, 0])
     facing = n @ view
@@ -90,13 +84,13 @@ def helix(p) -> None:
     shade = 0.3 + 0.7 * np.clip(n @ (light / np.linalg.norm(light)), 0, 1)
     order = np.argsort(-yc[keep], kind="stable")
     cols = np.clip(GOLD[None, :] * shade[keep][order][:, None] * (0.8 + 0.2 * depth[keep][order][:, None]), 0, 1)
-    fig, ax = plt.subplots(figsize=(6, 9), dpi=170)
+    fig, ax = plt.subplots(figsize=(7, 11), dpi=170)
     ax.add_collection(PolyCollection(tri[keep][order][:, :, [0, 2]], facecolors=cols,
                                      edgecolors=cols, linewidths=0.1))
-    ax.set_xlim(-p.cup_rim_r - 4, p.cup_rim_r + 4)
-    ax.set_ylim(p.base_h - 2, p.rim_z + 4)
+    ax.set_xlim(-p.base_r - 4, p.base_r + 4)
+    ax.set_ylim(-2, p.rim_z + 4)
     ax.set_aspect("equal")
-    ax.set_title("trophy part from the front: double helix, rungs, cup", fontsize=9)
+    ax.set_title("from the front: base with plaque, double helix, rungs, cup", fontsize=9)
     fig.savefig(DOCS / "helix.png", bbox_inches="tight")
     plt.close(fig)
 
