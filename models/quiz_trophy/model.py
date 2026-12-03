@@ -1,21 +1,22 @@
-"""Quiz organizers' trophy, one piece: a conical base with the JF + DNA logo and the names
-on a flat front plaque, a double helix that runs down the base's cone, narrows to a
-waist, rises as the stem and widens again, and a cup that the two strands climb to the
-rim. Base and cup mirror each other: the helix flows into both.
+"""Quiz organizers' trophy, one piece: a conical base with a flat top and the JF + DNA logo
+and the names on a flat front plaque, a double helix that runs up the base's cone, leaves
+it at the top edge, narrows to a waist, widens again and becomes a cup that the two
+strands climb to the rim. The helix flows out of the base and into the cup alike.
 
 Modelled as it stands and prints: Z up, the bed is Z = 0, the plaque faces -Y.
 
 - Base and cup are **revolves** of (r, z) profiles (`base_profile()`, `cup_profile()`).
-  The base is a foot band, a straight cone and a concave neck that narrows into the
-  helix's waist, ending in a small cone tip on the lowest rung; the cup is a neck that
-  continues the stem's cone and a rounded bowl, with a cone under it on a rung.
+  The base is a foot band and a straight cone cut off flat at the plaque's top; the cup
+  is a neck that continues the stem's cone and a rounded bowl, with a cone under it on a
+  rung.
 - Each helix strand is **one round section swept along one path** (`strand_path()`): a
-  spline through points of a helix whose radius follows the base's outside, then the
-  stem's cone, then the cup's outside, from a ball low on the base to a ball under the
+  spline through points of a helix whose radius follows the base's cone, leaves it at
+  the top edge and curves in to the waist (`lower_stem()`), widens along the stem's cone
+  and then follows the cup's outside, from a ball low on the base to a ball under the
   rim. The second strand is the first turned half a turn. The strands keep clear of the
   plaque: strand A's angle at the plaque's top edge is `helix_phase` (0 = the side).
-- The rungs (base pairs) are horizontal through the axis on the stem: a revolved rod
-  whose ends flare out (a smooth S-curve) into the strands.
+- The rungs (base pairs) are horizontal through the axis wherever the strands are close
+  enough to bridge: a revolved rod whose ends flare out (a smooth S-curve) into them.
 - The logo is the medal's monogram (`quiz_medal.monogram()`), the lettering uses the
   medal's font (`quiz_medal.lettering()`), so the two awards match.
 """
@@ -57,7 +58,7 @@ THETA_STEPS = 8   # integration steps per path step (for the strand's turn angle
 
 @dataclass(frozen=True)
 class Params:
-    # --- base: foot band, straight cone, concave neck into the helix's waist -----------
+    # --- base: foot band, straight cone cut off flat ------------------------------------
     base_r: float = 66.0            # mm, radius of the foot band (Ø 132)
     base_foot_h: float = 8.0        # mm, height of the foot band
     bed_chamfer: float = 0.6        # mm, bottom outer edge (hides elephant foot)
@@ -65,8 +66,7 @@ class Params:
     #                                 foot band)
     base_cone_angle: float = 33.0   # deg, cone surface from vertical (the strands climb it:
     #                                 tan(angle) < tan(max_overhang - climb_margin))
-    base_neck_r: float = 18.0       # mm, radius where the cone turns into the neck
-    base_neck_h: float = 28.0       # mm, height of the neck (cone -> waist, slope continuous)
+    base_top_z: float = 59.0        # mm, the base's flat top; the plaque runs up to it
     # front plaque: a flat cut into the cone; from the bottom up it carries the awardee
     # line, the title line and the logo. Heights (v) are measured up the face from its
     # bottom edge.
@@ -74,7 +74,6 @@ class Params:
     plaque_depth: float = 10.0      # mm, cut into the cone (horizontally) at the bottom edge
     plaque_tilt: float = 33.0       # deg, plaque face leaning back from vertical (= the
     #                                 cone: the cut is equally deep all the way up)
-    plaque_h: float = 56.0          # mm, length of the plaque face, bottom to top edge
     plaque_margin: float = 3.0      # mm, lettering / logo <-> plaque edge, at the least
     awarded_to: str = "ORGANIZERS"  # lower, bigger line: who the trophy goes to
     awarded_cap_h: float = 6.0      # mm, capital height (shrinks if the line is too long)
@@ -94,8 +93,10 @@ class Params:
     strand_base_gap: float = 6.0    # mm, strands end (in a ball) this far above the foot
     strand_top_gap: float = 7.0     # mm, strands end (in a ball) this far below the rim
     ball_d: float = 8.0             # mm, the ball each strand ends in (the logo's dots)
-    helix_r0: float = 6.0           # mm, strand centre radius at the waist (base's top)
+    helix_r0: float = 8.0           # mm, strand centre radius at the waist (the thinnest)
     helix_r1: float = 15.0          # mm, at the top of the stem (it widens linearly)
+    stem_low_h: float = 40.0        # mm, base top to the waist (the strands curve in from
+    #                                 the base's top edge, slope continuous)
     stem_h: float = 60.0            # mm, waist to the cup's foot
     helix_angle: float = 50.0       # deg, strands' slope from horizontal on the stem; the
     #                                 horizontal twist rate is kept on base and cup unless
@@ -112,9 +113,8 @@ class Params:
     rung_flare_d: float = 5.2       # mm, a rung's end, at the strand's centre line
     rung_taper: float = 2.5         # mm, flare length outside the strand's surface
     rung_min_rod: float = 1.5       # mm, straight rod left between the two flares, at least
-    rung_pitch: float = 7.0         # mm, height between rungs
-    rung_first: float = 6.0         # mm, lowest rung above the waist (the base's tip ends on it)
-    rung_max_span: float = 25.0     # mm, longest allowed bridge between the strands
+    rung_pitch: float = 7.0         # mm, height between rungs (one at the waist)
+    rung_max_span: float = 22.0     # mm, longest allowed bridge between the strands
     # --- cup: a neck that continues the stem's cone and opens to bowl_slope, then a bowl
     # that rounds up to the rim (two cubic pieces, slope continuous)
     cup_h: float = 75.0             # mm, cup foot to the rim
@@ -144,12 +144,12 @@ class Params:
             raise ValueError("need rung_d < rung_flare_d <= strand_d")
         if not 0 <= self.plaque_tilt < 60:
             raise ValueError("plaque_tilt must be 0..60 deg")
-        if not self.base_neck_r < self.base_cone_r < self.base_r:
-            raise ValueError("need base_neck_r < base_cone_r < base_r")
-        if self.base_neck_r <= self.waist_r or self.waist_r <= 0:
-            raise ValueError("the neck must narrow to the waist (helix_r0 - strand_proud > 0)")
-        if not self.base_foot_h < self.plaque_z0 < self.cone_top_z:
-            raise ValueError("the plaque's bottom edge must be on the cone")
+        if not self.base_cone_r < self.base_r:
+            raise ValueError("need base_cone_r < base_r")
+        if not self.base_foot_h < self.plaque_z0 < self.base_top_z:
+            raise ValueError("the plaque's bottom edge must be on the cone, under the top")
+        if self.base_top_r <= self.helix_r0:
+            raise ValueError("the cone is cut off too high: its top is narrower than the waist")
         if not self.cup_neck_h <= self.cup_floor < self.cup_h - self.cup_wall:
             raise ValueError("the cavity's floor must be above the neck and below the rim")
         if self.helix_r1 <= self.helix_r0:
@@ -175,23 +175,14 @@ class Params:
         return -math.tan(math.radians(self.base_cone_angle))
 
     @property
-    def cone_top_z(self) -> float:
-        """Where the base's straight cone turns into its neck."""
-        return self.base_foot_h + (self.base_cone_r - self.base_neck_r) / -self.cone_slope
-
-    @property
-    def base_h(self) -> float:
-        """Top of the base's neck: the helix's waist."""
-        return self.cone_top_z + self.base_neck_h
-
-    @property
-    def waist_r(self) -> float:
-        """The base's radius at the waist: the strand there is strand_proud outside it."""
-        return self.helix_r0 - self.strand_proud
+    def base_top_r(self) -> float:
+        """Radius of the base's flat top (where the cone is cut off)."""
+        return self.base_cone_r + (self.base_top_z - self.base_foot_h) * self.cone_slope
 
     @property
     def stem_z0(self) -> float:
-        return self.base_h
+        """The waist: the thinnest part of the helix."""
+        return self.base_top_z + self.stem_low_h
 
     @property
     def cup_z0(self) -> float:
@@ -216,10 +207,10 @@ class Params:
 def _check_layout(p: Params) -> None:
     """Checks that need the derived layout (called by Params; the functions are below)."""
     if not rung_heights(p):
-        raise ValueError("no rung fits on the stem: lower rung_first / rung_pitch")
-    if 2 * helix_r_at(p, rung_heights(p)[0]) < 2 * (p.strand_r + p.rung_taper) + p.rung_min_rod:
-        raise ValueError("the lowest rung is too short for its flares: lower rung_taper, "
-                         "or widen helix_r0")
+        raise ValueError("no rung fits between the strands: raise rung_max_span")
+    if 2 * p.helix_r0 < 2 * (p.strand_r + p.rung_taper) + p.rung_min_rod:
+        raise ValueError("the rung at the waist is too short for its flares: lower "
+                         "rung_taper, or widen helix_r0")
     if max(rung_spans(p)) > p.rung_max_span:
         raise ValueError(f"rungs bridge more than rung_max_span ({max(rung_spans(p)):.1f} mm)")
     if not any(z <= belly_lowest(p) for z in rung_heights(p)):
@@ -231,11 +222,11 @@ def _check_layout(p: Params) -> None:
     if inward_curvature(p) < p.fold_margin:
         raise ValueError("a neck bends the strands outwards harder than the helix bends them "
                          "in (their Frenet sweep would fold): make the neck longer / gentler "
-                         "(cup_neck_h, cup_neck_r, cup_bowl_slope; base_neck_h, base_neck_r) "
+                         "(cup_neck_h, cup_neck_r, cup_bowl_slope; stem_low_h, helix_r0) "
                          "or lower helix_angle")
     if logo_room(p) < 0:
         raise ValueError("the logo does not fit the plaque: make logo_h smaller, or the "
-                         "plaque wider (plaque_depth) / longer (plaque_h)")
+                         "plaque wider (plaque_depth) / longer (base_top_z)")
     if plaque_gap(p) < p.plaque_clearance:
         raise ValueError("a strand runs over the plaque: change helix_phase, or make the "
                          "plaque narrower (plaque_depth)")
@@ -288,46 +279,20 @@ def _bezier(piece: Piece, z0: float, z1: float, dr: float = 0.0) -> Bezier:
 
 
 # --------------------------------------------------------------------------- base
-def base_neck(p: Params) -> Piece:
-    """The base's neck: from the cone (same slope) to the waist (the stem's slope)."""
-    return (p.cone_top_z, p.base_h, p.base_neck_r, p.waist_r, p.cone_slope, p.stem_slope)
-
-
 def base_r_at(p: Params, z: float) -> float:
-    """Outside radius of the revolved base at height z (0 <= z <= base_h)."""
+    """Outside radius of the revolved base at height z (0 <= z <= base_top_z)."""
     if z < p.base_foot_h:
         return p.base_r
-    if z < p.cone_top_z:
-        return p.base_cone_r + (z - p.base_foot_h) * p.cone_slope
-    return _hermite(base_neck(p), min(z, p.base_h))
+    return p.base_cone_r + (min(z, p.base_top_z) - p.base_foot_h) * p.cone_slope
 
 
-def base_slope_at(p: Params, z: float) -> float:
-    """dr/dz of the base's outside at height z (on the cone and the neck)."""
-    if z < p.cone_top_z:
-        return p.cone_slope
-    return _hermite_slope(base_neck(p), min(z, p.base_h))
-
-
-def base_tip(p: Params) -> float:
-    """Height of the small cone the base ends in above the waist: on the lowest rung."""
-    return rung_heights(p)[0]
-
-
-def base_profile(p: Params) -> list:
-    """(r, z) edges of the base: bed chamfer, foot band, ledge, straight cone, neck
-    (Bezier), a cone tip up to the lowest rung (cut flat by pole_flat), the axis. The
-    bed chamfer is drawn into the profile (AGENTS.md §3a rule 4: the revolve gives a
+def base_profile(p: Params) -> list[tuple[float, float]]:
+    """(r, z) outline of the base: bed chamfer, foot band, ledge, straight cone, flat top.
+    The bed chamfer is drawn into the profile (AGENTS.md §3a rule 4: the revolve gives a
     true cone; chamfering the revolved edge would add a step for nothing)."""
-    bc, f, tip = p.bed_chamfer, p.pole_flat, base_tip(p)
-    neck = base_neck(p)
-    return [Line((0, 0), (p.base_r - bc, 0)), Line((p.base_r - bc, 0), (p.base_r, bc)),
-            Line((p.base_r, bc), (p.base_r, p.base_foot_h)),
-            Line((p.base_r, p.base_foot_h), (p.base_cone_r, p.base_foot_h)),
-            Line((p.base_cone_r, p.base_foot_h), (p.base_neck_r, p.cone_top_z)),
-            _bezier(neck, p.cone_top_z, p.base_h),
-            Line((p.waist_r, p.base_h), (f, tip - f)), Line((f, tip - f), (0, tip - f)),
-            Line((0, tip - f), (0, 0))]
+    bc = p.bed_chamfer
+    return [(0, 0), (p.base_r - bc, 0), (p.base_r, bc), (p.base_r, p.base_foot_h),
+            (p.base_cone_r, p.base_foot_h), (p.base_top_r, p.base_top_z), (0, p.base_top_z)]
 
 
 def plaque_plane(p: Params) -> Plane:
@@ -338,8 +303,13 @@ def plaque_plane(p: Params) -> Plane:
     return Plane(origin=origin, x_dir=(1, 0, 0), z_dir=(0, -math.cos(t), math.sin(t)))
 
 
+def plaque_h(p: Params) -> float:
+    """Length of the plaque face, from its bottom edge up to the base's flat top."""
+    return (p.base_top_z - p.plaque_z0) / math.cos(math.radians(p.plaque_tilt))
+
+
 def plaque_top_z(p: Params) -> float:
-    return plaque_plane(p).from_local_coords((0, p.plaque_h)).Z
+    return p.base_top_z
 
 
 def plaque_half_width(p: Params, v: float) -> float:
@@ -350,14 +320,13 @@ def plaque_half_width(p: Params, v: float) -> float:
 
 
 def plaque_cutter(p: Params) -> Part:
-    """Everything in front of the plaque plane, from its bottom edge to its top edge; above
-    the top edge the cut rises outwards at 45 deg (no flat ceiling to print). A prism of
-    the side outline (y, z), extruded across the base."""
+    """Everything in front of the plaque plane, from its bottom edge out through the
+    base's flat top. A prism of the side outline (y, z), extruded across the base."""
     pl, o = plaque_plane(p), p.cut_overshoot
-    b, t = pl.origin, pl.from_local_coords((0, p.plaque_h))
+    b = pl.origin
+    t = pl.from_local_coords((0, plaque_h(p) + o / math.cos(math.radians(p.plaque_tilt))))
     out = -p.base_r - o                                   # in front of everything
-    rise = t.Y - out                                      # 45 deg: as far up as out
-    side = [(b.Y, b.Z), (t.Y, t.Z), (out, t.Z + rise), (out, b.Z)]
+    side = [(b.Y, b.Z), (t.Y, t.Z), (out, t.Z), (out, b.Z)]
     return extrude(Plane.YZ * make_face(Polyline(*side, close=True)), p.base_r + o, both=True)
 
 
@@ -408,7 +377,7 @@ def logo_room(p: Params) -> float:
     bb = logo(p)["all"].bounding_box()
     lo, hi = p.logo_v + bb.min.Y, p.logo_v + bb.max.Y
     side = min(plaque_half_width(p, v) - max(-bb.min.X, bb.max.X) for v in (lo, hi))
-    return min(side, p.plaque_h - hi, lo) - p.plaque_margin
+    return min(side, plaque_h(p) - hi, lo) - p.plaque_margin
 
 
 def plaque_art(p: Params) -> dict[str, Sketch]:
@@ -423,7 +392,7 @@ def plaque_art(p: Params) -> dict[str, Sketch]:
 def base(p: Params) -> Part:
     """The base, revolved, the plaque cut flat in front with the lettering and the logo
     standing on it (sunk fuse_overlap into it)."""
-    body = _revolve_profile(base_profile(p)) - plaque_cutter(p)
+    body = _revolve_profile(Polyline(*base_profile(p), close=True)) - plaque_cutter(p)
     ov = p.fuse_overlap
     face = plaque_plane(p).offset(-ov)
     art = plaque_art(p)
@@ -482,19 +451,30 @@ def cup_profile(p: Params) -> list:
 
 
 # ----------------------------------------------------------------------------- helix
+def lower_stem(p: Params) -> Piece:
+    """The strands' radius from the base's top edge (still strand_proud outside the cone,
+    with the cone's slope) in to the waist (helix_r0, with the stem's slope)."""
+    return (p.base_top_z, p.stem_z0, p.base_top_r + p.strand_proud, p.helix_r0,
+            p.cone_slope, p.stem_slope)
+
+
 def helix_r_at(p: Params, z: float) -> float:
-    """Radius of the strands' centre line at height z: the base's outside + strand_proud,
-    the stem's cone, the cup's outside + strand_proud."""
-    if z <= p.base_h:
+    """Radius of the strands' centre line at height z: the base's cone + strand_proud,
+    the lower stem in to the waist, the stem's cone, the cup's outside + strand_proud."""
+    if z <= p.base_top_z:
         return base_r_at(p, z) + p.strand_proud
+    if z <= p.stem_z0:
+        return _hermite(lower_stem(p), z)
     if z <= p.cup_z0:
         return p.helix_r0 + (z - p.stem_z0) * p.stem_slope
     return cup_r_at(p, z) + p.strand_proud
 
 
 def helix_slope_at(p: Params, z: float) -> float:
-    if z <= p.base_h:
-        return base_slope_at(p, z)
+    if z <= p.base_top_z:
+        return p.cone_slope
+    if z <= p.stem_z0:
+        return _hermite_slope(lower_stem(p), z)
     if z <= p.cup_z0:
         return p.stem_slope
     return cup_slope_at(p, z)
@@ -585,7 +565,7 @@ def plaque_gap(p: Params) -> float:
     for z, r, t in helix_samples(p):
         if not p.plaque_z0 <= z <= plaque_top_z(p) + p.ball_d:
             continue
-        v = min((z - p.plaque_z0) / math.cos(math.radians(p.plaque_tilt)), p.plaque_h)
+        v = min((z - p.plaque_z0) / math.cos(math.radians(p.plaque_tilt)), plaque_h(p))
         edge_y = pl.from_local_coords((0, v)).Y
         half = plaque_half_width(p, v)
         size = p.ball_d / 2 if z <= strand_bottom(p) + p.ball_d / 2 else p.strand_r
@@ -619,11 +599,15 @@ def strands(p: Params) -> tuple[Part, ...]:
 
 
 def rung_heights(p: Params) -> list[float]:
-    """Heights of the rungs: every rung_pitch from rung_first above the waist, up to one
+    """Heights of the rungs: every rung_pitch, one at the waist, wherever the strands are
+    close enough to bridge (span <= rung_max_span), above the base's top and up to one
     rung pitch below the cup's foot."""
-    z0 = p.stem_z0 + p.rung_first
-    n = int((p.cup_z0 - p.rung_pitch - z0) // p.rung_pitch) + 1
-    return [z0 + i * p.rung_pitch for i in range(max(n, 0))]
+    reach = p.rung_max_span / 2 + p.strand_r          # widest helix radius a rung may span
+    lowest = next(z for z in (p.base_top_z + i * 0.1 for i in range(int(p.stem_low_h * 10) + 1))
+                  if helix_r_at(p, z) <= reach)
+    below = int((p.stem_z0 - lowest) // p.rung_pitch)
+    above = int((p.cup_z0 - p.rung_pitch - p.stem_z0) // p.rung_pitch)
+    return [p.stem_z0 + i * p.rung_pitch for i in range(-below, above + 1)]
 
 
 def rung(p: Params, length: float) -> Part:
@@ -681,4 +665,5 @@ def sketches(p: Params | None = None) -> dict[str, Sketch]:
     p = p or Params()
     art = plaque_art(p)
     return {"plaque": Sketch() + [*art["low"].faces(), *art["high"].faces()],
-            "profile": Sketch() + [make_face(base_profile(p)), make_face(cup_profile(p))]}
+            "profile": Sketch() + [make_face(Polyline(*base_profile(p), close=True)),
+                                   make_face(cup_profile(p))]}

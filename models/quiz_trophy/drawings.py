@@ -60,7 +60,7 @@ def plaque(p) -> None:
                                      edgecolors=cols, linewidths=0.1))
     w = M.plaque_half_width(p, 0) + 4
     ax.set_xlim(-w, w)
-    ax.set_ylim(-3, p.plaque_h + 3)
+    ax.set_ylim(-3, M.plaque_h(p) + 3)
     ax.set_aspect("equal")
     ax.set_title(f"plaque, square-on (tilted back {p.plaque_tilt:g} deg); "
                  f"relief {p.text_relief:g} mm, logo front strand +{p.logo_extra:g} mm",

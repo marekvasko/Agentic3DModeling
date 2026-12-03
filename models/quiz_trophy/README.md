@@ -1,9 +1,9 @@
 # quiz_trophy
 
 Trophy for the quiz organizers, a companion to the winner's medal (`quiz_medal`): a
-conical base with the JF + DNA logo and the names on a flat front plaque, a double helix
-with base pairs that runs up the base, narrows to a waist, and widens again into a cup
-that the two strands climb to the rim.
+conical base with a flat top and the JF + DNA logo and the names on a flat front plaque,
+a double helix with base pairs that runs up the base, leaves its top edge, narrows to a
+waist and widens again into a cup that the two strands climb to the rim.
 
 ![preview](docs/preview.png)
 
@@ -15,16 +15,16 @@ that the two strands climb to the rim.
 
 | Part | Size (as printed) | Print |
 |---|---|---|
-| `trophy` | Ø 132 × 237 mm, one piece | standing on its base; supports **only under the rungs** if your printer does not bridge 20 mm (see below) |
+| `trophy` | Ø 132 × 235 mm, one piece | standing on its base; supports **only under the rungs** if your printer does not bridge 21 mm (see below) |
 
 ## Print
 
-- PLA, 0.4 mm nozzle, 0.2 mm layers, 3 perimeters, 10–15 % infill. About 200 g.
-- The base, its plaque and the cone tip at the waist need no support. The strands climb
-  at 50° on the stem and ≥ 46° on the base and the cup; the cup's outside is never more
-  than 25° from vertical and the cones under the cup and over the base end on rungs, so
-  none of them need support.
-- The rungs are horizontal rods through the axis, bridges of 8–20 mm between the strands:
+- PLA, 0.4 mm nozzle, 0.2 mm layers, 3 perimeters, 10–15 % infill. About 190 g.
+- The base and its plaque need no support. The strands climb at 50° on the stem and
+  ≥ 46° everywhere else (also where they leave the base's top edge); the cup's outside is
+  never more than 25° from vertical and the cone under the cup ends on a rung, so none
+  of them need support.
+- The rungs are horizontal rods through the axis, bridges of 10–21 mm between the strands:
   with good part cooling PLA bridges them; otherwise use tree supports *only* for the
   rungs (paint-on supports / support blockers). A slow bridge speed (≈ 25 mm/s) helps.
 - The lettering and logo stand 1 mm proud of a plaque that leans back 33°; the small
@@ -40,13 +40,13 @@ names the knobs.
 | `awarded_to`, `title` | "ORGANIZERS", "QUIZ 2026" | the two lines on the plaque (shrink to fit down to `min_cap_h` = 4 mm, else refused) |
 | `awarded_cap_h`, `title_cap_h` | 6 / 5 | mm, capital heights |
 | `logo_h`, `logo_v` | 28 / 37 | mm, logo height and its centre up the plaque |
-| `plaque_z0`, `plaque_h`, `plaque_depth`, `plaque_tilt` | 12 / 56 / 10 / 33° | where the plaque starts, its length up the face, how deep it cuts, its lean |
-| `base_r`, `base_cone_r`, `base_cone_angle` | 66 / 60 / 33° | mm, the foot band, the cone's bottom radius, its angle |
-| `base_neck_r`, `base_neck_h` | 18 / 28 | mm, the neck into the waist |
-| `helix_r0`, `helix_r1`, `stem_h` | 6 / 15 / 60 | mm, the helix widens from the waist (r0) to the cup (r1) over the stem |
+| `plaque_z0`, `plaque_depth`, `plaque_tilt` | 12 / 10 / 33° | where the plaque starts (it runs up to the base's top), how deep it cuts, its lean |
+| `base_r`, `base_cone_r`, `base_cone_angle`, `base_top_z` | 66 / 60 / 33° / 59 | mm, the foot band, the cone's bottom radius, its angle, the flat top's height |
+| `helix_r0`, `stem_low_h` | 8 / 40 | mm, the waist's radius (strand centres) and its height above the base's top |
+| `helix_r1`, `stem_h` | 15 / 60 | mm, the helix widens from the waist to r1 at the cup over the stem |
 | `helix_angle`, `helix_phase` | 50° / 6° | strands' slope on the stem (46–52°); strand A's angle at the plaque's top |
 | `strand_d`, `ball_d`, `strand_proud` | 6 / 8 / 1.8 | mm |
-| `rung_d`, `rung_flare_d`, `rung_taper`, `rung_min_rod`, `rung_pitch` | 3 / 5.2 / 2.5 / 1.5 / 7 | mm, the rungs |
+| `rung_d`, `rung_flare_d`, `rung_taper`, `rung_min_rod`, `rung_pitch`, `rung_max_span` | 3 / 5.2 / 2.5 / 1.5 / 7 / 22 | mm, the rungs (one at the waist, wherever the strands are ≤ rung_max_span apart) |
 | `cup_h`, `cup_rim_r`, `cup_neck_h`, `cup_neck_r`, `cup_bowl_slope`, `cup_rim_slope` | 75 / 40 / 18 / 19 / 0.45 / 0.1 | the cup's shape |
 | `cup_wall`, `cup_floor` | 2.8 / 20 | mm |
 

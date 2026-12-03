@@ -102,7 +102,7 @@ def test_r1_envelope(parts):
 def test_r2_base_is_a_revolved_cone_with_a_flat_plaque_in_front(parts):
     part = parts["trophy"]
     # behind the plaque the base is round (revolve) and follows the cone
-    for z in (20.0, 40.0, P.cone_top_z - 2):
+    for z in (20.0, 40.0, P.base_top_z - 2):
         bb = section_2d(part, Plane(origin=(0, 0, z))).bounding_box()
         assert bb.max.Y == pytest.approx(M.base_r_at(P, z), abs=0.05), z
     assert M.base_r_at(P, 30) - M.base_r_at(P, 20) == pytest.approx(
@@ -117,17 +117,21 @@ def test_r2_base_is_a_revolved_cone_with_a_flat_plaque_in_front(parts):
     assert math.degrees(math.atan2(n.Z, -n.Y)) == pytest.approx(P.plaque_tilt)
 
 
-def test_r2_base_narrows_into_the_waist_without_overhang():
-    """Going up, the base's outside only goes in (cone, neck) or out by less than
-    max_overhang (the last mm of the neck turns into the stem's slope); it ends in a cone
-    tip on the lowest rung, which holds the tip up."""
-    zs = np.linspace(P.base_foot_h, P.base_h, 300)
-    assert max(M.base_slope_at(P, z) for z in zs) <= math.tan(math.radians(P.max_overhang))
-    assert M.base_r_at(P, P.base_h) == pytest.approx(P.waist_r)
-    assert M.base_slope_at(P, P.base_h) == pytest.approx(P.stem_slope)
-    e = 1e-4
-    assert M.base_slope_at(P, P.cone_top_z + e) == pytest.approx(M.base_slope_at(P, P.cone_top_z - e), abs=1e-3)
-    assert M.base_tip(P) == M.rung_heights(P)[0]
+def test_r2_base_is_a_cone_cut_off_flat_at_the_plaque_top(parts):
+    """The cone stops at the plaque's top edge in a flat top (no support: the base only
+    steps in going up); the plaque runs out through that top."""
+    part = parts["trophy"]
+    top = [f for f in part.faces() if f.geom_type.name == "PLANE" and f.normal_at().Z > 0.999
+           and abs(f.center().Z - P.base_top_z) < 1e-6]
+    assert top
+    bb = (Sketch() + [f for f in top]).bounding_box()
+    assert bb.max.Y == pytest.approx(P.base_top_r, abs=0.05)              # round at the back
+    assert M.plaque_top_z(P) == pytest.approx(P.base_top_z)
+    assert bb.min.Y == pytest.approx(M.plaque_plane(P).from_local_coords((0, M.plaque_h(P))).Y,
+                                     abs=0.05)                            # cut by the plaque
+    pts = M.base_profile(P)[1:-1]
+    for (r0, z0), (r1, z1) in itertools.pairwise(pts):
+        assert z1 >= z0 - 1e-9 and r1 <= r0 + 1e-9 + (z1 - z0)          # never out going up
 
 
 def test_r2_overhangs_only_relief_rungs_and_balls(meshes):
@@ -168,7 +172,7 @@ def test_r3_plaque_relief_is_the_plaque_sketch(parts):
         keep = []
         for f in sk.faces():
             bb = f.bounding_box()
-            if (bb.min.Y > -0.01 and bb.max.Y < P.plaque_h
+            if (bb.min.Y > -0.01 and bb.max.Y < M.plaque_h(P)
                     and max(-bb.min.X, bb.max.X) < M.plaque_half_width(P, bb.max.Y) - 1):
                 keep.append(f)
         return Sketch() + keep
@@ -202,7 +206,7 @@ def test_r3_everything_inside_the_plaque_with_margin():
     for f in M.sketches()["plaque"].faces():
         bb = f.bounding_box()
         assert bb.min.Y >= P.plaque_margin - 0.15          # round letters dip under
-        assert bb.max.Y <= P.plaque_h - P.plaque_margin
+        assert bb.max.Y <= M.plaque_h(P) - P.plaque_margin
         for v in (bb.min.Y, bb.max.Y):
             assert max(abs(bb.min.X), abs(bb.max.X)) <= M.plaque_half_width(P, v) - P.plaque_margin + 1e-6
 
@@ -283,8 +287,8 @@ def test_r4_steep_neck_is_refused():
 
 
 @pytest.mark.parametrize("change", [{"helix_angle": 52}, {"cup_h": 70}, {"cup_h": 85},
-                                    {"cup_neck_r": 20}, {"base_cone_angle": 30}, {"cup_rim_r": 42},
-                                    {"stem_h": 100}, {"cup_neck_h": 24, "cup_floor": 26}])
+                                    {"cup_rim_r": 42}, {"cup_neck_h": 24, "cup_floor": 26},
+                                    {"stem_low_h": 50}, {"helix_r0": 7}, {"helix_r0": 9}])
 def test_r4_usual_changes_are_accepted(change):
     """The fold guard leaves room: the knobs in the README can be turned on their own.
     Params demands fold_margin (0.004 1/mm): swept and checked like
@@ -295,14 +299,16 @@ def test_r4_usual_changes_are_accepted(change):
 
 
 def test_r4_helix_runs_down_the_base_and_up_the_cup():
-    """From the waist the helix widens both ways: down the base (strand_proud outside it,
-    from a ball above the foot) and up the stem into the cup; radius and slope run on
-    smoothly at the waist, the cup's foot and the necks."""
-    down = [M.helix_r_at(P, z) for z in np.linspace(P.base_h, M.strand_bottom(P), 400)]
-    waist = int(np.argmin(down))                  # just under the top: the neck meets the
-    assert down[waist] > P.helix_r0 - 0.5         # stem's slope there
+    """From the waist the helix widens both ways: down to the base's top edge, then down
+    the base's cone (strand_proud outside it, to a ball above the foot), and up the stem
+    into the cup; radius and slope run on smoothly at the base's edge, the waist, the
+    cup's foot and its neck."""
+    down = [M.helix_r_at(P, z) for z in np.linspace(P.stem_z0, M.strand_bottom(P), 400)]
+    waist = int(np.argmin(down))                  # just under the waist: the lower stem
+    assert down[waist] > P.helix_r0 - 0.5         # meets the stem's slope there
     assert all(b >= a - 1e-9 for a, b in itertools.pairwise(down[waist:]))
-    for z in np.linspace(M.strand_bottom(P), P.base_h, 12):
+    assert M.helix_r_at(P, P.base_top_z + 5) < P.base_top_r + P.strand_proud      # leaves it
+    for z in np.linspace(M.strand_bottom(P), P.base_top_z, 12):
         assert M.helix_r_at(P, z) - M.base_r_at(P, z) == pytest.approx(P.strand_proud)
     assert M.helix_samples(P)[0][0] == pytest.approx(M.strand_bottom(P))
     assert M.strand_bottom(P) - P.ball_d / 2 > P.base_foot_h            # ball on the cone
@@ -310,10 +316,10 @@ def test_r4_helix_runs_down_the_base_and_up_the_cup():
     r = [M.helix_r_at(P, z) for z in zs]
     assert all(b >= a - 1e-9 for a, b in itertools.pairwise(r))                       # wider and wider
     assert r[0] == pytest.approx(P.helix_r0) and M.helix_r_at(P, P.cup_z0) == pytest.approx(P.helix_r1)
-    assert P.helix_r1 / P.helix_r0 >= 2
+    assert r[-1] / P.helix_r0 >= 2
     # smooth hand-over to the cup: radius and slope continuous at the cup's foot
     e = 1e-4
-    for z in (P.base_h, P.cup_z0):
+    for z in (P.base_top_z, P.stem_z0, P.cup_z0):
         assert M.helix_r_at(P, z + e) == pytest.approx(M.helix_r_at(P, z - e), abs=1e-3)
         assert M.helix_slope_at(P, z + e) == pytest.approx(M.helix_slope_at(P, z - e), abs=1e-3)
     assert M.cup_slope_at(P, P.cup_z0) == pytest.approx(P.stem_slope)
@@ -326,7 +332,7 @@ def test_r4_strands_twist_and_climb_the_cup():
     turns_stem = (M.theta_at(P, P.cup_z0) - M.theta_at(P, P.stem_z0)) / (2 * math.pi)
     turns_cup = (s[-1][2] - M.theta_at(P, P.cup_z0)) / (2 * math.pi)
     turns_base = (M.theta_at(P, P.stem_z0) - s[0][2]) / (2 * math.pi)
-    assert turns_stem >= 0.75 and turns_cup > 0.1 and turns_base > 0.1
+    assert turns_stem >= 0.6 and turns_cup > 0.1 and turns_base > 0.1
     # on the cup, the strand's centre is strand_proud outside the wall
     for z in np.linspace(P.cup_z0 + 1, M.strand_top(P), 10):
         assert M.helix_r_at(P, z) - M.cup_r_at(P, z) == pytest.approx(P.strand_proud)
@@ -434,7 +440,7 @@ def test_r7_overshoot_and_overlap_do_not_change_the_solid(parts):
 @pytest.mark.parametrize("bad", [{"helix_angle": 40}, {"rung_flare_d": 7.0},
                                  {"cup_floor": 10.0}, {"cup_floor": 80.0}, {"helix_r0": 1.0},
                                  {"helix_r1": 5.0}, {"plaque_tilt": 50.0},
-                                 {"strand_proud": -1.0}, {"rung_first": 200.0},
+                                 {"strand_proud": -1.0}, {"base_top_z": 95.0},
                                  {"rung_taper": 6.0}, {"helix_r1": 18.0},
                                  {"helix_angle": 44}, {"helix_angle": 60},
                                  {"base_cone_angle": 45}, {"helix_phase": 90},
