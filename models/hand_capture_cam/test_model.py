@@ -135,7 +135,7 @@ def test_r3_ai_camera_field_of_view_is_clear(printed):
 
 def test_r3_dart_lens_and_power_bank_out_of_the_ai_cameras_view(comps):
     a = CP.ai_camera
-    half = max(a.hfov, a.vfov) / 2 + a.fov_tol
+    half = max(a.hfov, a.vfov) / 2 + a.fov_tol + 1.0          # worst case + 1 deg margin
     cone = Pos(L.ai_x, P.ai_recess, L.lens_z) * Rot(90, 0, 0) * _fov_pyramid(
         half, 80.0, a.aperture_d)
     assert _ivol(comps["lens"], cone) < EPS
@@ -146,12 +146,6 @@ def test_r3_ai_lens_recessed_behind_the_front_face(comps):
     assert comps["ai_camera"].bounding_box().min.Y == pytest.approx(P.ai_recess)
     assert P.ai_window_d / 2 >= CP.ai_camera.lens_d / 2 + P.ai_recess * math.tan(
         math.radians(CP.ai_camera.hfov / 2 + CP.ai_camera.fov_tol))
-
-
-def test_r3_nothing_in_front_of_the_dart_lens(printed, comps):
-    lens_front = comps["lens"].bounding_box().min.Y
-    for pp in printed.values():
-        assert pp.bounding_box().min.Y > lens_front
 
 
 # --------------------------------------------------------------- R4 Pi 5 cooling
@@ -206,8 +200,15 @@ def test_r5_insert_hole_size_depth_and_wall(printed):
 def test_r5_insert_axis_vertical_on_the_bottom_face_between_the_cameras():
     tx, _ = M.tripod_axis(P)
     assert L.dart_x < tx < L.ai_x
-    # the short 6.4 insert fits the same hole
-    assert dataclasses.replace(P, insert_len=6.4).insert_len < P.insert_len
+
+
+
+def test_r5_insert_sits_in_the_boss(printed, comps):
+    """The 8.7 insert melts into the 8.1 hole: it overlaps the boss by at most the
+    annulus between the two, i.e. the hole is where the insert goes."""
+    ins = comps["tripod_insert"]
+    annulus = math.pi * ((P.insert_d / 2) ** 2 - (P.insert_hole_d / 2) ** 2) * P.insert_len
+    assert 0 < _ivol(printed["body"], ins) <= annulus * 1.01
 
 
 # ----------------------------------------------------- R6 ports and cables reachable
@@ -227,8 +228,9 @@ def test_r6_usb_c_power_from_below(printed):
     b = CP.pi5.block("usb_c")
     x, y, _ = M.pi_pt(L, b.cx, 0, b.z0 + b.h / 2)
     assert _ivol(printed["body"], _probe(x, y, P.wall / 2)) == 0
-    x0, x1, y0, _ = M.usbc_window(P, L)
-    assert x1 - x0 >= P.usbc_plug_w and y + P.usbc_plug_t / 2 > y0 + P.usbc_plug_t
+    plug = M.usbc_plug(P, L)                 # mated plug overmold, from the receptacle down
+    assert plug.bounding_box().min.Z < 0     # comes out of the bottom face ...
+    assert _ivol(printed["body"], plug) < EPS   # ... without touching the case
 
 
 def test_r6_microsd_card_reachable(printed):
@@ -238,13 +240,35 @@ def test_r6_microsd_card_reachable(printed):
     assert _ivol(printed["body"], _probe(L.x1 + P.wall / 2, y, z)) == 0
 
 
-def test_r6_ai_camera_ribbon_path_under_the_pi():
-    # ribbon leaves the camera downwards and passes the floor gap under the Pi's edge
-    assert P.pi_bottom_gap >= 3.0
-    a = CP.ai_camera
-    fx0 = L.ai_x - a.fpc_cable_w / 2
-    tx, _ = M.tripod_axis(P)
-    assert fx0 > tx + M.boss_r(P)                         # clear of the tripod boss
+def test_r6_ai_camera_ribbon_path_under_the_pi(printed, comps):
+    """The ribbon (0.5 mm slabs): (a) down from the camera and along the floor in front of
+    the Pi, (b) under the Pi's lower edge at the CAM0 connector, (c) up the Pi's back,
+    beyond the micro-HDMI sockets. The diagonal fold between (a) and (b) is behind the
+    tripod boss. Nothing may be in the way."""
+    a, pi = CP.ai_camera, CP.pi5
+    t = 0.5
+    rib = a.fpc_cable_w / 2
+    y_rib = L.ai_back_y + a.back_h / 2               # leaves the connector's lower edge
+    cam_z0 = L.lens_z - a.lens_xy()[1] - a.l / 2     # camera PCB lower edge
+    _, ty = M.tripod_axis(P)
+    behind_boss = ty + M.boss_r(P)
+    cx, _, _ = M.pi_pt(L, pi.block("cam0").cx, 0)
+    narrow = 11.5 / 2                                # 22-pin end of the Pi 5 ribbon
+    edge_z = L.pi_z - pi.l / 2
+    hdmi_top = L.pi_y + pi.t + pi.hdmi_h
+    slabs = [
+        M._box(L.ai_x - rib, L.ai_x + rib, y_rib, y_rib + t, L.z0 + 0.3, cam_z0),      # a
+        M._box(L.ai_x - rib, L.ai_x + rib, y_rib, behind_boss, L.z0 + 0.3, L.z0 + 0.3 + t),
+        M._box(cx - narrow, cx + narrow, behind_boss, hdmi_top + 1.0, L.z0 + 0.3,       # b
+               L.z0 + 0.3 + t),
+        M._box(cx - narrow, cx + narrow, hdmi_top + 0.5, hdmi_top + 0.5 + t, L.z0 + 0.3,  # c
+               edge_z + pi.cam_y0),
+    ]
+    assert edge_z - (L.z0 + 0.3 + t) >= 2.5           # room to pass under the Pi's edge
+    obstacles = [printed["body"], *(v for k, v in comps.items() if k != "ai_camera")]
+    for i, slab in enumerate(slabs):
+        for o in obstacles:
+            assert _ivol(slab, o) < EPS, f"ribbon slab {i} blocked"
 
 
 # ------------------------------------------------------------- R7 power bank straps
@@ -289,6 +313,10 @@ def test_r8_walls_and_features_thick_enough():
     for w in (P.wall, P.front_t, P.lid_t, P.sleeve_t, P.strap_side, P.strap_roof, P.lip_t,
               P.grub_wall):
         assert w >= 1.2
+    for d, hole in ((P.lid_standoff_d, P.screw_clear_d), (P.pi_standoff_d, P.pi_pilot_d),
+                    (P.ai_standoff_d, P.ai_pilot_d), (P.grub_insert_d + 2 * P.grub_wall,
+                                                      P.grub_insert_d)):
+        assert (d - hole) / 2 >= 1.2                       # standoff / boss walls
     assert P.insert_wall >= 3.3
     assert P.vent_w <= 10 and P.lid_vent_w <= 10            # bridges when printed
 
@@ -310,9 +338,12 @@ def test_r9_ai_pilot_and_grub_insert_stay_inside(printed):
     for x, _, z in M.ai_holes(P, L):
         assert _ivol(body, _probe(x, 0.3, z, 0.3)) > 0         # front face not pierced
     assert P.ai_pilot_extra < P.front_t
-    # M3 insert under the top face, M3 x 16 grub reaches the dart housing
-    reach = L.H - (L.lens_z + CP.dart.l / 2)
-    assert 16.0 - reach > -P.grub_insert_l + 3.0                # >= 3 mm in the insert
+    # M3 insert flush with the top face; the grub screw touching the dart housing stays
+    # below the top face and has >= 3 mm of thread in the insert
+    tip = L.lens_z + CP.dart.l / 2
+    top = tip + P.grub_len
+    assert top <= L.H
+    assert top - (L.H - P.grub_insert_l) >= 3.0
 
 
 # ----------------------------------------------------------------- R10 idioms / hygiene

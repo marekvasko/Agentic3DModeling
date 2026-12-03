@@ -10,13 +10,13 @@ zip-tied on top. Requirements, assumptions and open questions: [REQUIREMENTS.md]
 
 ## Geometry that matters for the software
 Both cameras look straight ahead (−Y). Their optical axes are parallel, at the same
-height, **45 mm apart**: the dart on the left seen from the front, the AI Camera on the
+height, **48 mm apart**: the dart on the left seen from the front, the AI Camera on the
 right. `sketches()["front_elevation"]` (DXF/SVG) has both axes as hole centres.
 
 | | X (from case centre) | Z (from bottom face) |
 |---|---|---|
 | dart optical axis | −28.55 | 33.0 |
-| AI Camera optical axis | +16.45 | 33.0 |
+| AI Camera optical axis | +19.45 | 33.0 |
 | tripod thread axis (vertical, 10.35 behind the front face) | −10.0 | — |
 
 The AI Camera's lens tip is 1 mm behind the front face. The dart's collar sticks 2.5 mm
@@ -31,8 +31,8 @@ PETG, 0.4 nozzle, 0.2 mm layers, 3 perimeters, 20 % infill, **no supports** (sli
 
 | Part | Orientation | Time / filament (Orca, Ender 3 S1) | Notes |
 |---|---|---|---|
-| `body` | front face down | ≈ 4 h 56 min, 50 g | camera holes and standoffs are perpendicular to the bed. Side openings run out to the back rim. Holes lying sideways are teardrops; vent slots have pointed tops |
-| `lid` | outer face down | ≈ 1 h 40 min, 18 g | intake grille over the cooler |
+| `body` | front face down | ≈ 4 h 55 min, 49 g | camera holes and standoffs are perpendicular to the bed. Side openings run out to the back rim. Holes lying sideways are teardrops; vent slots have pointed tops |
+| `lid` | outer face down | ≈ 1 h 41 min, 18 g | intake grille over the cooler |
 
 ## Non-printed parts (BOM)
 - Raspberry Pi 5 + official Active Cooler
@@ -44,7 +44,7 @@ PETG, 0.4 nozzle, 0.2 mm layers, 3 perimeters, 20 % infill, **no supports** (sli
   angled Micro-B plug
 - 4 × M2.5 × 30 screws (Pi + lid; self-tapping into the printed standoffs)
 - 4 × M2 × 6 self-tapping screws (AI Camera)
-- 1 × CNC Kitchen M3 × 5.7 heat-set insert + 1 × M3 × 16 grub screw, flat point (holds
+- 1 × CNC Kitchen M3 × 5.7 heat-set insert + 1 × M3 × 18 grub screw, flat point (holds
   the dart)
 - 1 × CNC Kitchen 1/4"-20 × 12.7 heat-set insert (the 6.4 short one also fits)
 - 2 zip ties ≤ 5 mm wide (power bank)
@@ -68,6 +68,11 @@ PETG, 0.4 nozzle, 0.2 mm layers, 3 perimeters, 20 % infill, **no supports** (sli
 5. **Lid.** Put the lid on (its lip goes inside). Drive the 4 M2.5 × 30 screws through
    the lid and the Pi into the front standoffs. They clamp the Pi.
 6. **Cables.** Run the dart's USB along the left side to a blue USB 3 port. Plug USB-C
-   power in from below. microSD is reachable through the right wall.
+   power in from below. microSD is reachable through the slot in the right wall (use
+   tweezers; the card ends 1 mm inside the wall).
+
+The left wall is open behind the camera bay for the Pi's ports and the dart's USB plug,
+as on most Pi cases. The USB-C plug comes out of the bottom 41 mm from the tripod axis,
+which clears a typical 38–50 mm quick-release plate.
 7. **Mount.** Screw it onto the tripod. Optionally strap a power bank on top with two
    zip ties through the tunnels. Keep the back (fan intake) uncovered.

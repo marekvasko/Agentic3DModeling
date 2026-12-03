@@ -40,7 +40,6 @@ from build123d import (
     Location,
     Locations,
     Part,
-    Plane,
     Polygon,
     Pos,
     Rectangle,
@@ -85,7 +84,7 @@ class Params:
     intake_gap: float = 4.0      # cooler top to the lid: fan intake
 
     # --- cameras
-    baseline: float = 45.0       # optical axis of the dart to that of the AI Camera (X):
+    baseline: float = 48.0       # optical axis of the dart to that of the AI Camera (X):
                                  # keeps the dart's lens out of the AI Camera's view
     lens_dz: float = 0.0         # lens line above the middle of the inner height
     dart_fit: float = 0.2        # play round the dart housing in its sleeve, per side
@@ -96,6 +95,7 @@ class Params:
     grub_insert_l: float = 5.7   # ... insert length
     grub_wall: float = 1.6       # ... min. wall round it
     grub_clear_d: float = 3.4    # M3 grub screw clearance below the insert
+    grub_len: float = 18.0       # M3 grub screw length (DIN 913 flat point)
     ai_recess: float = 1.0       # AI Camera lens tip behind the front face
     ai_window_d: float = 11.0    # hole in front of the AI Camera lens (focus tool fits)
     ai_standoff_d: float = 4.5   # AI Camera standoffs (pads are 4.75)
@@ -106,8 +106,8 @@ class Params:
     pi_standoff_d: float = 6.0   # front standoffs (Pi underside)
     pi_pilot_d: float = 2.2      # M2.5 self-tapping pilot in the front standoffs
     pilot_extra: float = 2.0     # pilot deeper than the screw tip reaches
-    lid_standoff_d: float = 5.0  # lid standoffs (Pi component side; GPIO header is 0.85 away)
-    screw_clear_d: float = 2.9   # M2.5 clearance in the lid
+    lid_standoff_d: float = 5.2  # lid standoffs (Pi component side; GPIO header 1.0 away)
+    screw_clear_d: float = 2.7   # M2.5 clearance in the lid (wall 1.25)
     screw_len: float = 30.0      # M2.5 screw length under the head (head on the lid:
                                  # a counterbore would face the bed and need support)
     min_engage: float = 5.0      # thread length the screw must have in the front standoff
@@ -125,6 +125,7 @@ class Params:
     plug_clear: float = 0.5      # round a cable plug's overmold
     usbc_plug_w: float = 12.5    # USB-C plug overmold (typical)
     usbc_plug_t: float = 7.0
+    usbc_plug_len: float = 25.0  # ... length below the receptacle mouth (reference)
     sd_window_w: float = 16.0    # microSD access window along the card edge (Z)
     sd_clear: float = 1.0        # round the card (Y)
 
@@ -292,10 +293,12 @@ def usbc_window(p: Params, L: Layout) -> tuple[float, float, float, float]:
 
 
 def sd_window(p: Params, L: Layout) -> tuple[float, float, float, float]:
-    """(y0, y1, z0, z1) of the +X wall window at the microSD card (plus a 45 deg roof)."""
+    """(y0, y1, z0, z1) of the +X wall opening at the microSD card. It runs out to the
+    back rim: the card (sticking out of the board) slides in with the Pi, and the opening
+    needs no bridge when printed."""
     b = p.parts.pi5.block("micro_sd")
     zc = L.pi_z + b.cy
-    return (L.pi_y + b.z0 - p.sd_clear, L.pi_y + p.sd_clear,
+    return (L.pi_y + b.z0 - p.sd_clear, L.D,
             zc - p.sd_window_w / 2, zc + p.sd_window_w / 2)
 
 
@@ -304,9 +307,10 @@ def side_vent_zs(p: Params, L: Layout) -> list[float]:
     cool = p.parts.cooler
     cz = L.pi_z + cool.centre(p.parts.pi5)[1]
     lo, hi = cz - cool.l / 2 + p.vent_w / 2, cz + cool.l / 2 - p.vent_w / 2
-    _, _, s0, s1 = sd_window(p, L)            # (its 45 deg roof reaches past side_vent_y0)
+    _, _, s0, s1 = sd_window(p, L)
     n = math.floor((hi - lo) / p.vent_pitch) + 1
-    zs = [lo + i * p.vent_pitch for i in range(n)]
+    mid = lo + (n - 1) * p.vent_pitch / 2      # a row of n at the pitch (its Y = our Z)
+    zs = [mid + loc.position.Y for loc in GridLocations(0, p.vent_pitch, 1, n)]
     return [z for z in zs if z + p.vent_w / 2 < s0 - p.side_vent_gap
             or z - p.vent_w / 2 > s1 + p.side_vent_gap]
 
@@ -367,16 +371,6 @@ def _teardrop(p: Params, r: float, depth: float, cap: float | None = None) -> Pa
         prof &= Pos(0, cap * r - 2 * d) * Rectangle(4 * d, 4 * d,
                                                     align=(Align.CENTER, Align.MIN))
     return extrude(prof, depth)
-
-
-def _sd_cutter(p: Params, L: Layout) -> Part:
-    """SD window with a 45 deg roof towards +Y (print up), through the +X wall."""
-    y0, y1, z0, z1 = sd_window(p, L)
-    zc, hw = (z0 + z1) / 2, (z1 - z0) / 2
-    roof = hw * math.tan(math.radians(p.roof_angle))
-    pts = [(y0, z0), (y1, z0), (y1 + roof, zc), (y1, z1), (y0, z1)]
-    plane = Plane.YZ.offset(L.x1 - p.cut_overshoot)
-    return extrude(plane * Polygon(*pts, align=None), p.wall + 2 * p.cut_overshoot)
 
 
 # --------------------------------------------------------------------------- parts
@@ -445,6 +439,7 @@ def body(p: Params | None = None) -> Part:
     py0, py1, pz0, pz1 = port_window(p, L)
     dy0, dy1, dz0, dz1 = dart_usb_window(p, L)
     ux0, ux1, uy0, uy1 = usbc_window(p, L)
+    sy0, sy1, sz0, sz1 = sd_window(p, L)
     bay_slot = _pointed_slot(p, p.bay_vent_y1 - p.bay_vent_y0, p.wall + 2 * os)
     bay_y = (p.bay_vent_y0 + p.bay_vent_y1) / 2
     top_vents = Pos(p.top_vent_x, bay_y, L.H - p.wall / 2) \
@@ -460,7 +455,7 @@ def body(p: Params | None = None) -> Part:
         _box(xw0, xw1, py0, py1 + os, pz0, pz1),
         _box(xw0, xw1, dy0, dy1 + os, dz0, dz1),
         _box(ux0, ux1, uy0, uy1 + os, -os, L.z0 + os),
-        _sd_cutter(p, L),
+        _box(L.x1 - os, L.x1 + p.wall + os, sy0, sy1 + os, sz0, sz1),
         *(Locations(*[(x, 0, z) for x, _, z in ai_holes(p, L)]) * ai_pilot),
         *(Locations(*[(x, 0, z) for x, _, z in pi_holes(p, L)]) * pi_pilot),
         *top_vents, *bottom_vents, *side_vents,
@@ -531,7 +526,17 @@ def components(p: Params | None = None, plug: bool = True) -> dict[str, Part]:
         "lens": Pos(L.dart_x, lens_y, L.lens_z) * Rot(-90, 0, 0) * Cylinder(
             p.lens_d / 2, p.lens_len + p.lens_spacer, align=UP),
         "tripod_insert": Pos(tx, ty, 0) * Cylinder(p.insert_d / 2, p.insert_len, align=UP),
+        "usbc_plug": usbc_plug(p, L),
     }
+
+
+def usbc_plug(p: Params, L: Layout) -> Part:
+    """Overmold of a mated straight USB-C plug, from the receptacle mouth down past the
+    bottom face (clearance envelope)."""
+    b = p.parts.pi5.block("usb_c")
+    x, y, z = pi_pt(L, b.cx, -p.parts.pi5.l / 2 - p.parts.pi5.edge_overhang, b.z0 + b.h / 2)
+    return Pos(x, y, z) * Box(p.usbc_plug_w, p.usbc_plug_t, p.usbc_plug_len,
+                              align=(Align.CENTER, Align.CENTER, Align.MAX))
 
 
 def power_bank(p: Params, L: Layout) -> Part:

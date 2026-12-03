@@ -27,21 +27,21 @@ Guidelines* poster: 1/4"-20 × 12.7, hole 8.1, wall ≥ 3.3, blind hole ≥ L + 
 | ID | Requirement | Verified by |
 |----|-------------|-------------|
 | R1 | Holds the Pi 5 + cooler, AI Camera and dart (with its mated USB plug) without collisions; body and lid do not overlap; the Pi is clamped between front and lid standoffs | `test_r1_*` |
-| R2 | Optical axes are parallel (−Y), at the same height and `baseline` (45 mm) apart. The dart is located by its sleeve and the front wall and held by a grub screw. The CS collar sticks out 2.5 mm, so any lens (the user's is Ø 30.5) fits | `test_r2_*` |
+| R2 | Optical axes are parallel (−Y), at the same height and `baseline` (48 mm) apart. The dart is located by its sleeve and the front wall and held by a grub screw. The CS collar sticks out 2.5 mm, so any lens (the user's is Ø 30.5) fits | `test_r2_*` |
 | R3 | Unobstructed views: nothing of the case is inside the AI Camera's widest field of view (66.3° + 3° tolerance + 1°), as a pyramid from the lens aperture; neither are the dart's lens and the power bank; the AI lens is recessed 1 mm; nothing is in front of the dart's lens | `test_r3_*` |
 | R4 | Pi cooling: ≥ 4 mm intake gap over the cooler; the lid grille covers the blower and has ≥ the fan's area open; exhaust slots in the +X wall beside the cooler fins; camera bay vented top and bottom | `test_r4_*`; airflow / temperature under load: **print-only** (run `stress` + `vcgencmd measure_temp`) |
 | R5 | Tripod: CNC Kitchen 1/4"-20 insert in a blind Ø 8.1 hole ≥ 13.7 deep from the bottom face, wall ≥ 3.3 all round, axis vertical, between the cameras | `test_r5_*` |
-| R6 | Reachable: USB / Ethernet ports and the dart's USB plug through the left (−X) wall, USB-C power through the floor, microSD through the right wall; the AI Camera ribbon has a path under the Pi, clear of the tripod boss | `test_r6_*` |
+| R6 | Reachable: USB / Ethernet ports and the dart's USB plug through the left (−X) wall, USB-C power (plug envelope) through the floor, microSD through a right-wall slot that the card slides in with the Pi; the AI Camera ribbon has a clear path (slabs: down from the camera, under the Pi's edge, up its back past the micro-HDMI sockets) | `test_r6_*` |
 | R7 | Power bank: two zip-tie tunnels (≥ 5 × 2 mm) on the top face, 40 mm apart; the bank rests on them, clear of the top vents | `test_r7_*` |
-| R8 | Printability: each part one valid watertight solid, fits the bed, flat face on the bed; walls ≥ 1.2, insert wall ≥ 3.3, slot bridges ≤ 10 mm; front elevation has no feature < 1.2 mm | `test_r8_*`; supports / overhangs: slice check (`slice.json`) |
-| R9 | Screws: the M2.5 × 30 screw engages ≥ 5 mm in the front standoff without the pilot breaking through; AI Camera pilots do not pierce the front face; the M3 × 16 grub screw holds ≥ 3 mm in its insert when it touches the dart | `test_r9_*` |
+| R8 | Printability: each part one valid watertight solid, fits the bed, flat face on the bed; walls ≥ 1.2 (incl. standoff walls), insert wall ≥ 3.3, slot bridges ≤ 10 mm; front elevation has no feature < 1.2 mm | `test_r8_*`; supports / overhangs: slice check (`slice.json`) |
+| R9 | Screws: the M2.5 × 30 screw engages ≥ 5 mm in the front standoff without the pilot breaking through; AI Camera pilots do not pierce the front face; the M3 × 18 grub screw holds ≥ 3 mm in its insert and stays below the top face when it touches the dart | `test_r9_*` |
 | R10 | Modelling hygiene: overshoot / overlap do not change the solids; the layout follows the bought parts' dimensions | `test_r10_*` |
 | R11 | 2D deliverables: `front_elevation` (both optical axes = hole centres) and `bottom_tripod` (tripod axis) | `test_r11_*` |
 | R12 | Compact: no wider / taller than the Pi plus walls and the cable gaps | `test_r12_envelope` |
 
 ## Assumptions (defaults until answered; each is a `Params` field)
-- **A1 Orientation:** both cameras look the same way, lenses at the same height, 45 mm
-  apart (`baseline`). Closer than that, the dart's lens (Ø 30.5, ~38 mm in front of the
+- **A1 Orientation:** both cameras look the same way, lenses at the same height, 48 mm
+  apart (`baseline`). Closer than ~45 mm, the dart's lens (Ø 30.5, ~38 mm in front of the
   case with the spacer) shows in the AI Camera's left image edge. The case width does
   not change. The AI Camera covers 66 × 52°. The 8 mm lens on the dart covers about
   46 × 39° (IMX548, 6.77 × 5.66 mm sensor). So the AI Camera sees everything the dart
@@ -52,7 +52,7 @@ Guidelines* poster: 1/4"-20 × 12.7, hole 8.1, wall ≥ 3.3, blind hole ≥ L + 
   lid (the intake).
 - **A3 Dart retention:** the dart's 4 × M2 front holes sit 15.8 mm from the axis. The
   collar is Ø 28.3, so an M2 head (≥ Ø 3.5) would sit on the collar. The dart is
-  therefore located by a 29.4 mm square sleeve and the front wall, and held by an M3 × 16
+  therefore located by a 29.4 mm square sleeve and the front wall, and held by an M3 × 18
   grub screw in an M3 heat-set insert, from the top.
 - **A4 dart USB:** the plug goes in through the −X wall. A short USB 3 Micro-B → A cable
   (ideally with an angled Micro-B) loops outside to the Pi's USB 3 port on the same side.
