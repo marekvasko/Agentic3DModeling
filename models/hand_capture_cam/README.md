@@ -1,0 +1,73 @@
+# hand_capture_cam
+
+A compact case (91.5 × 40.5 × 66 mm) for a hand-capture camera at a door handle. The
+**Raspberry Pi AI Camera** detects hands and triggers the **Basler dart daA2448-70uc**
+(CS-mount, Tamron 8 mm lens). The **Raspberry Pi 5** with the **Active Cooler** sends the
+image to a server. The case sits on a **1/4"-20 tripod screw**, and a power bank can be
+zip-tied on top. Requirements, assumptions and open questions: [REQUIREMENTS.md](REQUIREMENTS.md) (#40).
+
+![preview](docs/preview.png)
+
+## Geometry that matters for the software
+Both cameras look straight ahead (−Y). Their optical axes are parallel, at the same
+height, **45 mm apart**: the dart on the left seen from the front, the AI Camera on the
+right. `sketches()["front_elevation"]` (DXF/SVG) has both axes as hole centres.
+
+| | X (from case centre) | Z (from bottom face) |
+|---|---|---|
+| dart optical axis | −28.55 | 33.0 |
+| AI Camera optical axis | +16.45 | 33.0 |
+| tripod thread axis (vertical, 10.35 behind the front face) | −10.0 | — |
+
+The AI Camera's lens tip is 1 mm behind the front face. The dart's collar sticks 2.5 mm
+out of it. With the 8 mm lens the dart sees about 46 × 39°; the AI Camera sees
+66 × 52°, so it covers everything the dart sees. The dart's USB socket faces the left
+wall, so its image may need a 180° rotation in software, depending on how Basler defines
+"up".
+
+## Printed parts (`uv run python -m tools.build hand_capture_cam`)
+PETG, 0.4 nozzle, 0.2 mm layers, 3 perimeters, 20 % infill, **no supports** (slice check:
+0 mm³ support on both parts).
+
+| Part | Orientation | Time / filament (Orca, Ender 3 S1) | Notes |
+|---|---|---|---|
+| `body` | front face down | ≈ 4 h 56 min, 50 g | camera holes and standoffs are perpendicular to the bed. Side openings run out to the back rim. Holes lying sideways are teardrops; vent slots have pointed tops |
+| `lid` | outer face down | ≈ 1 h 40 min, 18 g | intake grille over the cooler |
+
+## Non-printed parts (BOM)
+- Raspberry Pi 5 + official Active Cooler
+- Raspberry Pi AI Camera with its Pi 5 ribbon (15-pin → 22-pin; the 200 mm one fits,
+  a 100 mm one is tidier)
+- Basler dart daA2448-70uc CS + Tamron M117FM08-RG. If the lens is C-mount: **5 mm C→CS
+  spacer ring**
+- USB 3.0 Micro-B → USB-A cable, as short as possible (0.15–0.3 m), ideally with an
+  angled Micro-B plug
+- 4 × M2.5 × 30 screws (Pi + lid; self-tapping into the printed standoffs)
+- 4 × M2 × 6 self-tapping screws (AI Camera)
+- 1 × CNC Kitchen M3 × 5.7 heat-set insert + 1 × M3 × 16 grub screw, flat point (holds
+  the dart)
+- 1 × CNC Kitchen 1/4"-20 × 12.7 heat-set insert (the 6.4 short one also fits)
+- 2 zip ties ≤ 5 mm wide (power bank)
+- Power: USB-C from below. 5 V / 5 A recommended. On a 3 A supply the Pi limits USB to
+  600 mA, which is still enough for the dart (≈ 2 W).
+
+## Assembly
+1. **Inserts.** Press the 1/4"-20 insert into the boss from the bottom face. Press the M3
+   insert into the top face above the dart sleeve.
+2. **AI Camera.** Set its focus for your working distance first (rotate the lens).
+   Screw it onto the 4 standoffs with the lens in the small front hole and the ribbon
+   connector at the bottom. Plug in the 15-pin end of the ribbon.
+3. **dart.** From inside, slide the housing into the square sleeve with the collar
+   through the large front hole and the USB socket towards the left wall opening.
+   Tighten the grub screw from the top until it is snug. Screw on the lens (with the
+   spacer) from the front.
+4. **Pi.** Route the ribbon down from the AI Camera, along the floor under the Pi's lower
+   edge and up its back. Plug it into the CAM/DISP connector nearer the micro-HDMI ports.
+   Fold any excess ribbon flat. Lay the Pi on the 4 front standoffs: cooler towards the
+   back, USB / Ethernet to the left, USB-C down.
+5. **Lid.** Put the lid on (its lip goes inside). Drive the 4 M2.5 × 30 screws through
+   the lid and the Pi into the front standoffs. They clamp the Pi.
+6. **Cables.** Run the dart's USB along the left side to a blue USB 3 port. Plug USB-C
+   power in from below. microSD is reachable through the right wall.
+7. **Mount.** Screw it onto the tripod. Optionally strap a power bank on top with two
+   zip ties through the tunnels. Keep the back (fan intake) uncovered.
