@@ -50,6 +50,7 @@ from build123d import (
     chamfer,
     extrude,
     fillet,
+    loft,
 )
 
 from tools.registry import load_model
@@ -169,6 +170,11 @@ class Params:
     lens_d: float = 30.5         # Tamron M117FM08-RG (user): 8 mm F2.4, 1/1.7"
     lens_len: float = 30.0       # (estimate: no data sheet found)
     lens_spacer: float = 5.0     # C-mount lens on the CS camera needs a 5 mm spacer ring
+    lens_focal: float = 8.0      # Tamron M117FM08-RG focal length (user) ...
+    lens_f_number: float = 2.4   # ... and aperture
+    view_dist: float = 500.0     # target surface (door handle) in front of the front face:
+                                 # the view cones end on it (assumption, set yours)
+    view_frame: float = 4.0      # outline width of the footprints in the view sketch
     insert_d: float = 8.7        # CNC Kitchen 1/4"-20 insert outer diameter
     bank_l: float = 100.0        # power bank (example size) ...
     bank_w: float = 68.0
@@ -290,12 +296,26 @@ def dart_usb_window(p: Params, L: Layout) -> tuple[float, float, float, float]:
 
 
 def usbc_window(p: Params, L: Layout) -> tuple[float, float, float, float]:
-    """(x0, x1, y0, y1) of the floor opening for the USB-C plug, open to the back rim."""
+    """(x0, x1, y0, y1) of the floor hole for the USB-C plug (plugged in after assembly;
+    the receptacle stays above the floor, so the Pi goes in past it). The cutter adds a
+    pointed +Y end (``usbc_roof``) so it prints without support."""
     pi = p.parts.pi5
     b = pi.block("usb_c")
     x, y, _ = pi_pt(L, b.cx, 0, b.z0 + b.h / 2)
-    return (x - p.usbc_plug_w / 2 - p.plug_clear, x + p.usbc_plug_w / 2 + p.plug_clear,
-            y - p.usbc_plug_t / 2 - p.plug_clear, L.D)
+    hw, ht = p.usbc_plug_w / 2 + p.plug_clear, p.usbc_plug_t / 2 + p.plug_clear
+    return (x - hw, x + hw, y - ht, y + ht)
+
+
+def usbc_roof(p: Params, L: Layout) -> float:
+    x0, x1, _, _ = usbc_window(p, L)
+    return (x1 - x0) / 2 * math.tan(math.radians(p.roof_angle))
+
+
+def _usbc_cutter(p: Params, L: Layout) -> Part:
+    x0, x1, y0, y1 = usbc_window(p, L)
+    pts = [(x0, y0), (x1, y0), (x1, y1), ((x0 + x1) / 2, y1 + usbc_roof(p, L)), (x0, y1)]
+    return Pos(0, 0, -p.cut_overshoot) * extrude(Polygon(*pts, align=None),
+                                                 p.wall + 2 * p.cut_overshoot)
 
 
 def card_slot(p: Params, L: Layout) -> tuple[float, float, float, float]:
@@ -458,7 +478,6 @@ def body(p: Params | None = None) -> Part:
         p, p.insert_hole_d / 2, p.insert_len + p.insert_extra + os, cap=p.tripod_cap)
     xw0, xw1 = L.x0 - p.wall - os, L.x0 + os
     dy0, dy1, dz0, dz1 = dart_usb_window(p, L)
-    ux0, ux1, uy0, uy1 = usbc_window(p, L)
     bay_slot = _pointed_slot(p, p.bay_vent_y1 - p.bay_vent_y0, p.wall + 2 * os)
     bay_y = (p.bay_vent_y0 + p.bay_vent_y1) / 2
     top_vents = Pos(p.top_vent_x, bay_y, L.H - p.wall / 2) \
@@ -474,7 +493,7 @@ def body(p: Params | None = None) -> Part:
         # a loop, not a pattern: the port slots differ in size
         *[_box(xw0, xw1, y0, y1 + os, z0, z1) for y0, y1, z0, z1 in port_windows(p, L)],
         _box(xw0, xw1, dy0, dy1, dz0, dz1),
-        _box(ux0, ux1, uy0, uy1 + os, -os, L.z0 + os),
+        _usbc_cutter(p, L),
         _card_cutter(p, L),
         *(Locations(*[(x, 0, z) for x, _, z in ai_holes(p, L)]) * ai_pilot),
         *(Locations(*[(x, 0, z) for x, _, z in pi_holes(p, L)]) * pi_pilot),
@@ -559,6 +578,73 @@ def usbc_plug(p: Params, L: Layout) -> Part:
                               align=(Align.CENTER, Align.CENTER, Align.MAX))
 
 
+# ------------------------------------------------------------------- fields of view
+@dataclass(frozen=True)
+class View:
+    """A camera's field of view: a rectangular pyramid along -Y from ``apex``."""
+
+    apex: XYZ         # on the optical axis: lens front (entrance pupil, approximately)
+    h_deg: float      # full horizontal angle (X)
+    v_deg: float      # full vertical angle (Z)
+    aperture: float   # side of the cone at the apex (lens aperture)
+
+
+def dart_fov(p: Params) -> tuple[float, float]:
+    """Full horizontal / vertical angle of the dart with the user's lens (degrees)."""
+    d = p.parts.dart
+    return tuple(2 * math.degrees(math.atan(s / 2 / p.lens_focal))
+                 for s in (d.sensor_w, d.sensor_h))
+
+
+def views(p: Params, L: Layout) -> dict[str, View]:
+    ai, d = p.parts.ai_camera, p.parts.dart
+    lens_front = p.front_t - d.collar_len - p.lens_spacer - p.lens_len
+    return {
+        "ai_camera": View((L.ai_x, p.ai_recess, L.lens_z), ai.hfov, ai.vfov, ai.aperture_d),
+        "dart": View((L.dart_x, lens_front, L.lens_z), *dart_fov(p),
+                     p.lens_focal / p.lens_f_number),
+    }
+
+
+def footprint(v: View, dist: float) -> tuple[float, float, float, float]:
+    """(x0, x1, z0, z1) a view covers on the plane ``dist`` in front of the front face."""
+    length = v.apex[1] + dist
+    hw = v.aperture / 2 + length * math.tan(math.radians(v.h_deg / 2))
+    hh = v.aperture / 2 + length * math.tan(math.radians(v.v_deg / 2))
+    x, _, z = v.apex
+    return (x - hw, x + hw, z - hh, z + hh)
+
+
+def view_cone(v: View, dist: float) -> Part:
+    """The view as a solid, from the lens to the plane ``dist`` in front of the case."""
+    length = v.apex[1] + dist
+    x0, x1, z0, z1 = footprint(v, dist)
+    # a loft, not extrude(taper=): the horizontal and vertical angles differ
+    cone = loft([Rectangle(v.aperture, v.aperture),
+                 Pos(0, 0, length) * Rectangle(x1 - x0, z1 - z0)])
+    return Pos(*v.apex) * CAM_ROT * cone
+
+
+def covered(inner, outer) -> bool:
+    return (outer[0] <= inner[0] and inner[1] <= outer[1]
+            and outer[2] <= inner[2] and inner[3] <= outer[3])
+
+
+def full_overlap_dist(p: Params, L: Layout, tol: float = 0.1) -> float:
+    """Nearest distance from the front face at which the AI Camera sees everything the
+    dart sees (the dart's footprint inside the AI Camera's). Bisection: both edges grow
+    linearly, the AI Camera's faster."""
+    vs = views(p, L)
+    lo, hi = -vs["dart"].apex[1], 10_000.0
+    while hi - lo > tol:
+        mid = (lo + hi) / 2
+        if covered(footprint(vs["dart"], mid), footprint(vs["ai_camera"], mid)):
+            hi = mid
+        else:
+            lo = mid
+    return hi
+
+
 def power_bank(p: Params, L: Layout) -> Part:
     z = L.H + p.strap_h + p.strap_roof
     return Pos(p.strap_cx, L.D / 2, z) * Box(p.bank_l, p.bank_w, p.bank_t, align=UP)
@@ -581,6 +667,7 @@ def assembly(p: Params | None = None) -> dict[str, Part]:
     out = {"body": body(p), "lid": lid(p)}
     out.update({f"ref_{k}": v for k, v in components(p).items()})
     out["ref_power_bank"] = power_bank(p, L)
+    out.update({f"ref_view_{k}": view_cone(v, p.view_dist) for k, v in views(p, L).items()})
     return out
 
 
@@ -596,4 +683,18 @@ def sketches(p: Params | None = None) -> dict[str, Sketch]:
     tx, ty = tripod_axis(p)
     bottom = Sketch() + Pos(0, L.D / 2) * Rectangle(L.W, L.D)
     bottom -= Pos(tx, ty) * Circle(p.insert_hole_d / 2)
-    return {"front_elevation": front, "bottom_tripod": bottom}
+    return {"front_elevation": front, "bottom_tripod": bottom,
+            "view_footprints": view_footprints(p, L)}
+
+
+def view_footprints(p: Params, L: Layout) -> Sketch:
+    """What each camera sees on the target plane (``view_dist`` in front of the case), as
+    outlines in the front-view frame (X, Z), with a dot on each optical axis."""
+    frames = []
+    for v in views(p, L).values():                 # two different rectangles: one each
+        x0, x1, z0, z1 = footprint(v, p.view_dist)
+        w = p.view_frame
+        frames += [Pos((x0 + x1) / 2, (z0 + z1) / 2) * (
+            Rectangle(x1 - x0, z1 - z0) - Rectangle(x1 - x0 - 2 * w, z1 - z0 - 2 * w)),
+            Pos(v.apex[0], v.apex[2]) * Circle(w)]
+    return Sketch() + frames

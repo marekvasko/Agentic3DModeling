@@ -241,6 +241,10 @@ def test_r6_usb_c_power_from_below(printed):
     plug = M.usbc_plug(P, L)                 # mated plug overmold, from the receptacle down
     assert plug.bounding_box().min.Z < 0     # comes out of the bottom face ...
     assert _ivol(printed["body"], plug) < EPS   # ... without touching the case
+    # a closed hole (plug goes in after assembly): floor behind it up to the rim
+    x0, x1, _, y1 = M.usbc_window(P, L)
+    assert y1 + M.usbc_roof(P, L) <= L.D - 1.2
+    assert _ivol(printed["body"], _probe((x0 + x1) / 2, L.D - 0.6, P.wall / 2, 0.3)) > 0
 
 
 def test_r6_microsd_slot_card_goes_in_after_assembly(printed):
@@ -416,3 +420,48 @@ def test_r12_envelope():
     # the case is no wider than the Pi (+ walls, gaps) and no taller than it needs
     assert L.W <= CP.pi5.w + CP.pi5.port_overhang + 2 * P.wall + 1.5
     assert L.H <= CP.pi5.l + 2 * P.wall + P.pi_bottom_gap + P.pi_top_gap + 1e-6
+
+
+# ------------------------------------------------------------ R13 fields of view shown
+def test_r13_view_cones_in_the_assembly_from_each_lens():
+    asm = M.assembly(P)
+    vs = M.views(P, L)
+    for k, v in vs.items():
+        cone = asm[f"ref_view_{k}"]
+        bb = cone.bounding_box()
+        assert bb.min.Y == pytest.approx(-P.view_dist, abs=1e-3)    # ends on the target
+        assert bb.max.Y == pytest.approx(v.apex[1], abs=1e-3)       # starts at the lens
+        x0, x1, z0, z1 = M.footprint(v, P.view_dist)
+        assert (bb.min.X, bb.max.X, bb.min.Z, bb.max.Z) == pytest.approx(
+            (x0, x1, z0, z1), abs=1e-3)
+    a = CP.ai_camera
+    assert (vs["ai_camera"].h_deg, vs["ai_camera"].v_deg) == (a.hfov, a.vfov)
+
+
+def test_r13_dart_angles_from_sensor_and_lens():
+    h, v = M.dart_fov(P)
+    d = CP.dart
+    assert (d.sensor_w, d.sensor_h) == pytest.approx((2472 * 2.74e-3, 2064 * 2.74e-3), abs=0.01)
+    assert h == pytest.approx(45.87, abs=0.05) and v == pytest.approx(38.96, abs=0.05)
+
+
+def test_r13_ai_camera_sees_everything_the_dart_sees(printed):
+    vs = M.views(P, L)
+    d = M.full_overlap_dist(P, L)
+    assert d < P.view_dist
+    assert M.covered(M.footprint(vs["dart"], P.view_dist), M.footprint(vs["ai_camera"], P.view_dist))
+    assert not M.covered(M.footprint(vs["dart"], d - 5), M.footprint(vs["ai_camera"], d - 5))
+    # the case does not block the dart's view either
+    cone = M.view_cone(vs["dart"], P.view_dist)
+    for pp in printed.values():
+        assert _ivol(pp, cone) < EPS
+
+
+def test_r13_footprint_sketch():
+    sk = M.sketches(P)["view_footprints"]
+    fps = [M.footprint(v, P.view_dist) for v in M.views(P, L).values()]
+    bb = sk.bounding_box()
+    assert (bb.min.X, bb.max.X) == pytest.approx(
+        (min(f[0] for f in fps), max(f[1] for f in fps)), abs=1e-3)
+    assert (bb.min.Y, bb.max.Y) == pytest.approx(
+        (min(f[2] for f in fps), max(f[3] for f in fps)), abs=1e-3)

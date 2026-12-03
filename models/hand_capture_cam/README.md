@@ -28,6 +28,25 @@ checks it. The dart's USB socket faces the left
 wall, so its image may need a 180° rotation in software, depending on how Basler defines
 "up".
 
+## Fields of view (in the assembly)
+`assembly()` shows each camera's view as a transparent pyramid (`ref_view_ai_camera`,
+`ref_view_dart`) from its lens to a target surface `view_dist` in front of the case
+(default **500 mm**; set it to your distance from the handle). The footprints on that
+surface are exported as `sketches/view_footprints.dxf|svg|png`. That drawing is seen from
+the target looking at the case: +X is on the right, the dots are the optical axes.
+
+| at 500 mm | horizontal × vertical angle | footprint W × H |
+|---|---|---|
+| AI Camera (datasheet) | 66.3 × 52.3° (± 3°) | 657 × 495 mm |
+| dart, IMX548 behind the 8 mm lens | 45.9 × 39.0° | 395 × 331 mm |
+
+The AI Camera sees **everything the dart sees from 138 mm in front of the case on**
+(`full_overlap_dist()`). Closer than that, the 48 mm baseline shifts the dart's view past
+the edge of the AI Camera's. The AI Camera focuses from 200 mm.
+
+![views](docs/views.png)
+![footprints](docs/view_footprints.png)
+
 ## Printed parts (`uv run python -m tools.build hand_capture_cam`)
 PETG, 0.4 nozzle, 0.2 mm layers, 3 perimeters, 20 % infill, **supports off**. The
 only overhang is the 23 mm bridged top of the dart's USB window in the left wall; let it
@@ -72,7 +91,7 @@ bridge (good part cooling).
 5. **Lid.** Put the lid on (its lip goes inside). Drive the 4 M2.5 × 30 screws through
    the lid and the Pi into the front standoffs. They clamp the Pi.
 6. **Cables.** Run the dart's USB along the left side to a blue USB 3 port. Plug USB-C
-   power in from below.
+   power in from below (a closed hole in the floor; plug it in after assembly).
 7. **microSD.** Push the card (contacts towards the Pi's board) through the card slot in
    the right wall into its socket. It ends recessed in the wall, so it can't snag or be
    pulled out by accident; take it out with tweezers. Put the Pi in *without* the card.
