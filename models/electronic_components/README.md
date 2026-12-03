@@ -14,6 +14,7 @@ Sources and trust levels: [REQUIREMENTS.md](REQUIREMENTS.md).
 | GY-BME280 breakout (estimated!) | ![bme](docs/gy_bme280.png) |
 | LiPo 104050 | ![battery](docs/lipo_104050.png) |
 | Perfboard 40 × 60 | ![board](docs/perfboard_40x60.png) |
+| Raspberry Pi 5 + Active Cooler, Pi AI Camera, Basler dart daA2448-70uc CS | 3D only (catalogue render); sources in REQUIREMENTS.md |
 
 ## Use in another model
 ```python
@@ -32,4 +33,5 @@ Edit the dataclass default in `model.py`, then regenerate the drawings:
 `uv run python -m models.electronic_components.drawings`.
 
 CI note: `tools/changed.py` only tests the model whose directory changed, so after
-editing this model also run the tests of the models that use it (`room_sensor`).
+editing this model also run the tests of the models that use it (`room_sensor`,
+`hand_capture_cam`).
