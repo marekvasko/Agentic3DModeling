@@ -6,7 +6,8 @@ strands climb to the rim. The helix flows out of the base and into the cup alike
 Modelled as it stands and prints: Z up, the bed is Z = 0, the plaque faces -Y.
 
 - Base and cup are **revolves** of (r, z) profiles (`base_profile()`, `cup_profile()`).
-  The base is a foot band and a straight cone cut off flat at the plaque's top; the cup
+  The base is a foot band and a straight cone cut off flat, its top edge rounded by a
+  fillet; the plaque starts right on the foot band and runs out through the top. The cup
   is a neck that continues the stem's cone and a rounded bowl, with a cone under it on a
   rung.
 - Each helix strand is **one round section swept along one path** (`strand_path()`): a
@@ -22,6 +23,7 @@ Modelled as it stands and prints: Z up, the bed is Z = 0, the plaque faces -Y.
 """
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import dataclass
 from functools import cache
@@ -45,6 +47,7 @@ from build123d import (
     ThreePointArc,
     Vector,
     extrude,
+    fillet,
     make_face,
     revolve,
     sweep,
@@ -67,11 +70,13 @@ class Params:
     base_cone_angle: float = 24.0   # deg, cone surface from vertical (the strands climb it:
     #                                 tan(angle) < tan(max_overhang - climb_margin))
     base_top_z: float = 59.0        # mm, the base's flat top; the plaque runs up to it
+    base_top_fillet: float = 6.0    # mm, radius rounding the top's edge all round: cone ->
+    #                                 top (in the revolve) and plaque -> top (edge fillet)
     # front plaque: a flat cut into the cone; from the bottom up it carries the awardee
     # line, the title line and the logo. Heights (v) are measured up the face from its
     # bottom edge.
-    plaque_z0: float = 12.0         # mm, height of the plaque's bottom edge above the bed
-    plaque_depth: float = 9.0       # mm, cut into the cone (horizontally) at the bottom edge
+    plaque_depth: float = 9.0       # mm, cut into the cone (horizontally) at the bottom edge,
+    #                                 which is on the foot band
     plaque_tilt: float = 24.0       # deg, plaque face leaning back from vertical (= the
     #                                 cone: the cut is equally deep all the way up)
     plaque_margin: float = 3.0      # mm, lettering / logo <-> plaque edge, at the least
@@ -147,8 +152,8 @@ class Params:
             raise ValueError("plaque_tilt must be 0..60 deg")
         if not self.base_cone_r < self.base_r:
             raise ValueError("need base_cone_r < base_r")
-        if not self.base_foot_h < self.plaque_z0 < self.base_top_z:
-            raise ValueError("the plaque's bottom edge must be on the cone, under the top")
+        if self.fillet_start[0] <= self.base_foot_h + self.base_top_fillet:
+            raise ValueError("the top fillet is too big for the cone: lower base_top_fillet")
         if self.base_top_r <= self.helix_r0:
             raise ValueError("the cone is cut off too high: its top is narrower than the waist")
         if not self.cup_neck_h <= self.cup_floor < self.cup_h - self.cup_wall:
@@ -179,6 +184,24 @@ class Params:
     def base_top_r(self) -> float:
         """Radius of the base's flat top (where the cone is cut off)."""
         return self.base_cone_r + (self.base_top_z - self.base_foot_h) * self.cone_slope
+
+    @property
+    def plaque_z0(self) -> float:
+        """The plaque's bottom edge: right on top of the foot band."""
+        return self.base_foot_h
+
+    @property
+    def fillet_start(self) -> tuple[float, float]:
+        """(z, r) where the cone turns into the top fillet (tangent)."""
+        t = self.base_top_fillet * math.tan(math.radians(90 - self.base_cone_angle) / 2)
+        a = math.radians(self.base_cone_angle)
+        return self.base_top_z - t * math.cos(a), self.base_top_r + t * math.sin(a)
+
+    @property
+    def fillet_end_r(self) -> float:
+        """Radius where the top fillet meets the flat top (tangent)."""
+        return self.base_top_r - self.base_top_fillet * math.tan(
+            math.radians(90 - self.base_cone_angle) / 2)
 
     @property
     def stem_z0(self) -> float:
@@ -282,19 +305,34 @@ def _bezier(piece: Piece, z0: float, z1: float, dr: float = 0.0) -> Bezier:
 
 # --------------------------------------------------------------------------- base
 def base_r_at(p: Params, z: float) -> float:
-    """Outside radius of the revolved base at height z (0 <= z <= base_top_z)."""
+    """Outside radius of the revolved base at height z (0 <= z <= base_top_z): foot band,
+    cone, top fillet."""
     if z < p.base_foot_h:
         return p.base_r
-    return p.base_cone_r + (min(z, p.base_top_z) - p.base_foot_h) * p.cone_slope
+    zf, _ = p.fillet_start
+    if z <= zf:
+        return p.base_cone_r + (z - p.base_foot_h) * p.cone_slope
+    cz = p.base_top_z - p.base_top_fillet                 # fillet's centre (fillet_end_r, cz)
+    return p.fillet_end_r + math.sqrt(max(p.base_top_fillet ** 2 - (min(z, p.base_top_z) - cz) ** 2, 0.0))
 
 
-def base_profile(p: Params) -> list[tuple[float, float]]:
-    """(r, z) outline of the base: bed chamfer, foot band, ledge, straight cone, flat top.
-    The bed chamfer is drawn into the profile (AGENTS.md §3a rule 4: the revolve gives a
-    true cone; chamfering the revolved edge would add a step for nothing)."""
-    bc = p.bed_chamfer
-    return [(0, 0), (p.base_r - bc, 0), (p.base_r, bc), (p.base_r, p.base_foot_h),
-            (p.base_cone_r, p.base_foot_h), (p.base_top_r, p.base_top_z), (0, p.base_top_z)]
+def base_profile(p: Params) -> list:
+    """(r, z) edges of the base: bed chamfer, foot band, ledge, straight cone, a fillet
+    (true arc, tangent to cone and top) and the flat top. Chamfer and fillet are drawn
+    into the profile (AGENTS.md §3a rule 4: the revolve gives a true cone and torus;
+    rounding the revolved edge afterwards would be a step for nothing)."""
+    bc, rf = p.bed_chamfer, p.base_top_fillet
+    zs, rs = p.fillet_start
+    re, cz = p.fillet_end_r, p.base_top_z - rf
+    # the arc's middle: from its centre towards the sharp corner it replaces
+    mx, mz = p.base_top_r - re, p.base_top_z - cz
+    k = rf / math.hypot(mx, mz)
+    mid = (re + mx * k, cz + mz * k)
+    pts = [(0, 0), (p.base_r - bc, 0), (p.base_r, bc), (p.base_r, p.base_foot_h),
+           (p.base_cone_r, p.base_foot_h), (rs, zs)]
+    return [*(Line(a, b) for a, b in itertools.pairwise(pts)),
+            ThreePointArc((rs, zs), mid, (re, p.base_top_z)),
+            Line((re, p.base_top_z), (0, p.base_top_z)), Line((0, p.base_top_z), (0, 0))]
 
 
 def plaque_plane(p: Params) -> Plane:
@@ -308,6 +346,11 @@ def plaque_plane(p: Params) -> Plane:
 def plaque_h(p: Params) -> float:
     """Length of the plaque face, from its bottom edge up to the base's flat top."""
     return (p.base_top_z - p.plaque_z0) / math.cos(math.radians(p.plaque_tilt))
+
+
+def plaque_flat_h(p: Params) -> float:
+    """Length of the plaque's flat face: up to where the fillet along its top edge starts."""
+    return plaque_h(p) - p.base_top_fillet * math.tan(math.radians(90 - p.plaque_tilt) / 2)
 
 
 def plaque_top_z(p: Params) -> float:
@@ -380,7 +423,7 @@ def logo_room(p: Params) -> float:
     lo, hi = p.logo_v + bb.min.Y, p.logo_v + bb.max.Y
     side = min(plaque_half_width(p, v) - max(-bb.min.X, bb.max.X) for v in (lo, hi))
     under = lo - (p.title_v + p.title_cap_h) - p.line_gap if p.title else math.inf
-    return min(min(side, plaque_h(p) - hi, lo) - p.plaque_margin, under)
+    return min(min(side, plaque_flat_h(p) - hi, lo) - p.plaque_margin, under)
 
 
 def plaque_art(p: Params) -> dict[str, Sketch]:
@@ -394,8 +437,12 @@ def plaque_art(p: Params) -> dict[str, Sketch]:
 
 def base(p: Params) -> Part:
     """The base, revolved, the plaque cut flat in front with the lettering and the logo
-    standing on it (sunk fuse_overlap into it)."""
-    body = _revolve_profile(Polyline(*base_profile(p), close=True)) - plaque_cutter(p)
+    standing on it (sunk fuse_overlap into it). The plaque's top edge (the one straight
+    edge at the top's height) gets the same fillet as the rest of the top's rim."""
+    body = _revolve_profile(base_profile(p)) - plaque_cutter(p)
+    top_edge = [e for e in body.edges() if e.geom_type.name == "LINE"
+                and abs(e.center().Z - p.base_top_z) < p.fuse_overlap]
+    body = fillet(top_edge, p.base_top_fillet)
     ov = p.fuse_overlap
     face = plaque_plane(p).offset(-ov)
     art = plaque_art(p)
@@ -455,16 +502,17 @@ def cup_profile(p: Params) -> list:
 
 # ----------------------------------------------------------------------------- helix
 def lower_stem(p: Params) -> Piece:
-    """The strands' radius from the base's top edge (still strand_proud outside the cone,
-    with the cone's slope) in to the waist (helix_r0, with the stem's slope)."""
-    return (p.base_top_z, p.stem_z0, p.base_top_r + p.strand_proud, p.helix_r0,
-            p.cone_slope, p.stem_slope)
+    """The strands' radius from where the base's cone turns into its top fillet (still
+    strand_proud outside the cone, with the cone's slope; the fillet falls away under
+    them) in to the waist (helix_r0, with the stem's slope)."""
+    zs, rs = p.fillet_start
+    return (zs, p.stem_z0, rs + p.strand_proud, p.helix_r0, p.cone_slope, p.stem_slope)
 
 
 def helix_r_at(p: Params, z: float) -> float:
     """Radius of the strands' centre line at height z: the base's cone + strand_proud,
     the lower stem in to the waist, the stem's cone, the cup's outside + strand_proud."""
-    if z <= p.base_top_z:
+    if z <= p.fillet_start[0]:
         return base_r_at(p, z) + p.strand_proud
     if z <= p.stem_z0:
         return _hermite(lower_stem(p), z)
@@ -474,7 +522,7 @@ def helix_r_at(p: Params, z: float) -> float:
 
 
 def helix_slope_at(p: Params, z: float) -> float:
-    if z <= p.base_top_z:
+    if z <= p.fillet_start[0]:
         return p.cone_slope
     if z <= p.stem_z0:
         return _hermite_slope(lower_stem(p), z)
@@ -668,5 +716,4 @@ def sketches(p: Params | None = None) -> dict[str, Sketch]:
     p = p or Params()
     art = plaque_art(p)
     return {"plaque": Sketch() + [*art["low"].faces(), *art["high"].faces()],
-            "profile": Sketch() + [make_face(Polyline(*base_profile(p), close=True)),
-                                   make_face(cup_profile(p))]}
+            "profile": Sketch() + [make_face(base_profile(p)), make_face(cup_profile(p))]}

@@ -1,7 +1,7 @@
 # quiz_trophy
 
 Trophy for the quiz organizers, a companion to the winner's medal (`quiz_medal`): a
-conical base with a flat top and the JF + DNA logo and the names on a flat front plaque,
+conical base with a rounded flat top and the JF + DNA logo and the names on a flat front plaque,
 a double helix with base pairs that runs up the base, leaves its top edge, narrows to a
 waist and widens again into a cup that the two strands climb to the rim.
 
@@ -40,8 +40,8 @@ names the knobs.
 | `awarded_to`, `title` | "ORGANIZERS", "QUIZ 2026" | the two lines on the plaque (shrink to fit down to `min_cap_h` = 4 mm, else refused) |
 | `awarded_cap_h`, `title_cap_h` | 5.2 / 4.5 | mm, capital heights (the names line fits about 12 capitals at 4 mm) |
 | `logo_h`, `logo_v` | 26 / 34 | mm, logo height and its centre up the plaque |
-| `plaque_z0`, `plaque_depth`, `plaque_tilt` | 12 / 9 / 24° | where the plaque starts (it runs up to the base's top), how deep it cuts, its lean |
-| `base_r`, `base_cone_r`, `base_cone_angle`, `base_top_z` | 56 / 50 / 24° / 59 | mm, the foot band, the cone's bottom radius, its angle, the flat top's height |
+| `plaque_depth`, `plaque_tilt` | 9 / 24° | how deep the plaque cuts into the cone, its lean (it runs from the foot band up to the base's top) |
+| `base_r`, `base_cone_r`, `base_cone_angle`, `base_top_z`, `base_top_fillet` | 56 / 50 / 24° / 59 / 6 | mm, the foot band, the cone's bottom radius, its angle, the flat top's height, the rounding of the top's rim all round |
 | `helix_r0`, `stem_low_h` | 8 / 40 | mm, the waist's radius (strand centres) and its height above the base's top |
 | `helix_r1`, `stem_h` | 15 / 60 | mm, the helix widens from the waist to r1 at the cup over the stem |
 | `helix_angle`, `helix_phase` | 50° / 16° | strands' slope on the stem (46–52°); strand A's angle at the plaque's top |

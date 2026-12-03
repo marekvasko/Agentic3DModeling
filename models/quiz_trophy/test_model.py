@@ -117,21 +117,30 @@ def test_r2_base_is_a_revolved_cone_with_a_flat_plaque_in_front(parts):
     assert math.degrees(math.atan2(n.Z, -n.Y)) == pytest.approx(P.plaque_tilt)
 
 
-def test_r2_base_is_a_cone_cut_off_flat_at_the_plaque_top(parts):
-    """The cone stops at the plaque's top edge in a flat top (no support: the base only
-    steps in going up); the plaque runs out through that top."""
+def test_r2_base_is_a_cone_cut_off_flat_with_a_rounded_rim(parts):
+    """The cone stops in a flat top at the plaque's top edge; the top's rim is rounded all
+    round by base_top_fillet: towards the cone (in the revolve) and towards the plaque
+    (an edge fillet), so the flat top ends where those fillets start. The base only
+    steps in going up (no support); the plaque starts right on the foot band."""
     part = parts["trophy"]
     top = [f for f in part.faces() if f.geom_type.name == "PLANE" and f.normal_at().Z > 0.999
            and abs(f.center().Z - P.base_top_z) < 1e-6]
-    assert top
-    bb = (Sketch() + [f for f in top]).bounding_box()
-    assert bb.max.Y == pytest.approx(P.base_top_r, abs=0.05)              # round at the back
-    assert M.plaque_top_z(P) == pytest.approx(P.base_top_z)
-    assert bb.min.Y == pytest.approx(M.plaque_plane(P).from_local_coords((0, M.plaque_h(P))).Y,
-                                     abs=0.05)                            # cut by the plaque
-    pts = M.base_profile(P)[1:-1]
-    for (r0, z0), (r1, z1) in itertools.pairwise(pts):
-        assert z1 >= z0 - 1e-9 and r1 <= r0 + 1e-9 + (z1 - z0)          # never out going up
+    assert len(top) == 1
+    bb = top[0].bounding_box(optimal=True)
+    t = P.base_top_fillet * math.tan(math.radians(90 - P.plaque_tilt) / 2)
+    assert bb.max.Y == pytest.approx(P.fillet_end_r, abs=0.05)            # fillet at the back
+    plaque_top = M.plaque_plane(P).from_local_coords((0, M.plaque_h(P)))
+    assert plaque_top.Z == pytest.approx(P.base_top_z)
+    assert bb.min.Y == pytest.approx(plaque_top.Y + t, abs=0.15)          # fillet at the front
+    assert not [e for e in top[0].edges() if e.geom_type.name == "LINE"
+                and abs(e.center().Y - plaque_top.Y) < 0.05]               # no sharp edge left
+    # the rim's fillet meets the cone tangentially
+    zs = P.fillet_start[0]
+    assert M.base_r_at(P, zs - 1e-4) == pytest.approx(M.base_r_at(P, zs + 1e-4), abs=1e-3)
+    zz = np.linspace(P.base_foot_h, P.base_top_z, 400)
+    rr = [M.base_r_at(P, z) for z in zz]
+    assert all(b <= a + 1e-9 for a, b in itertools.pairwise(rr))         # never out going up
+    assert P.plaque_z0 == P.base_foot_h                                  # plaque on the foot
 
 
 def test_r2_overhangs_only_relief_rungs_and_balls(meshes):
@@ -206,7 +215,7 @@ def test_r3_everything_inside_the_plaque_with_margin():
     for f in M.sketches()["plaque"].faces():
         bb = f.bounding_box()
         assert bb.min.Y >= P.plaque_margin - 0.15          # round letters dip under
-        assert bb.max.Y <= M.plaque_h(P) - P.plaque_margin
+        assert bb.max.Y <= M.plaque_flat_h(P) - P.plaque_margin
         for v in (bb.min.Y, bb.max.Y):
             assert max(abs(bb.min.X), abs(bb.max.X)) <= M.plaque_half_width(P, v) - P.plaque_margin + 1e-6
 
@@ -308,7 +317,7 @@ def test_r4_helix_runs_down_the_base_and_up_the_cup():
     assert down[waist] > P.helix_r0 - 0.5         # meets the stem's slope there
     assert all(b >= a - 1e-9 for a, b in itertools.pairwise(down[waist:]))
     assert M.helix_r_at(P, P.base_top_z + 5) < P.base_top_r + P.strand_proud      # leaves it
-    for z in np.linspace(M.strand_bottom(P), P.base_top_z, 12):
+    for z in np.linspace(M.strand_bottom(P), P.fillet_start[0], 12):
         assert M.helix_r_at(P, z) - M.base_r_at(P, z) == pytest.approx(P.strand_proud)
     assert M.helix_samples(P)[0][0] == pytest.approx(M.strand_bottom(P))
     assert M.strand_bottom(P) - P.ball_d / 2 > P.base_foot_h            # ball on the cone
@@ -441,10 +450,11 @@ def test_r7_overshoot_and_overlap_do_not_change_the_solid(parts):
                                  {"cup_floor": 10.0}, {"cup_floor": 80.0}, {"helix_r0": 1.0},
                                  {"helix_r1": 5.0}, {"plaque_tilt": 50.0},
                                  {"strand_proud": -1.0}, {"base_top_z": 95.0},
+                                 {"base_top_fillet": 40.0},
                                  {"rung_taper": 6.0}, {"helix_r1": 18.0},
                                  {"helix_angle": 44}, {"helix_angle": 60},
                                  {"base_cone_angle": 45}, {"helix_phase": 90},
-                                 {"logo_h": 40}, {"plaque_z0": 4}])
+                                 {"logo_h": 40}])
 def test_r7_params_validated(bad):
     with pytest.raises(ValueError):
         M.Params(**bad)
