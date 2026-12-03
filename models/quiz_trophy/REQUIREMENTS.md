@@ -26,6 +26,8 @@ strands Ø 10 mm (were 6), the waist's gap 14 mm (was 10); rungs, balls and the 
 offset from base and cup grown with them.
 **Change 6 (user):** "space out the helix a bit more (strands further apart) and make the
 ribs a bit thicker": waist gap 20 mm (was 14), rungs Ø 6 (were 4.5).
+**Change 7 (user):** "space the ribs out more": a rung every 10 mm (was 7), 4 mm clear
+between them.
 
 ## Design summary (defaults)
 | Item | Value |
@@ -34,9 +36,9 @@ ribs a bit thicker": waist gap 20 mm (was 14), rungs Ø 6 (were 4.5).
 | Base | a **revolve**: foot band Ø 112 × 8 mm, a ledge in to a **straight cone** (Ø 100 at the bottom, 24° from vertical), cut off by a **flat top** at 59 mm, the level of the plaque's top edge. The top's rim is **rounded all round** (R 6 mm): towards the cone in the revolve, towards the plaque by an edge fillet |
 | Plaque | a flat cut into the cone's front, leaning back with the cone (24°), 8 mm deep, **starting right on the foot band** (8 mm) and running up to the base's flat top (56 mm up the face, 52 mm of it flat below the rounded rim). Bottom up: **"ORGANIZERS"** (who it goes to, `awarded_to`, capitals 5 mm), **"QUIZ 2026"** (`title`, 4.5 mm), the **JF + DNA logo** (26 mm, the medal's monogram, ≥ 2 mm above the title); all 1.0 mm proud, the logo's front strand and its dot 0.4 mm higher, as on the medal. A line too long for the plaque shrinks, down to 4 mm capitals (`min_cap_h`); a longer one is refused (about 12 capitals fit). The user keeps "ORGANIZERS" |
 | Helix | two round strands, **Ø 10 mm** (user: 1 cm; 78.5 mm² each), each **one circle swept along one path** (`strand_path()`, Frenet frame); the second is the first turned 180°. The path starts in a Ø 12 ball low on the base cone, runs **up the cone 3.5 mm proud of it**, leaves it where the cone turns into the top's fillet (55 mm; the fillet falls away under it) and curves in (48 mm, a quintic: radius, slope and curvature continuous) to the **waist at 107 mm: strand centres 30 mm apart, a 20 mm gap, 40 mm across** (horizontal section 205 mm²), **widens along the stem** (15 → 18 mm radius over 50 mm) and runs **up the cup 3.5 mm proud of it** to a Ø 12 ball 7 mm under the rim. The strand turns at the stem's rate (r·dθ/dz = cot 50°) except where base or cup lean so far that it would climb flatter than 46°; there it turns just slowly enough to keep 46°. ≈ 0.48 turns from the base to the waist, 0.41 on the stem, 0.34 on the cup. At the plaque's top edge strand A is at +9° (the sides), so both strands and the bottom balls stay ≥ 5 mm clear of the plaque |
-| Rungs | 10, horizontal through the axis every 7 mm (one at the waist), wherever the strands are ≤ 26 mm apart (at both ends of the stem), as in DNA: a revolved **Ø 6** rod whose ends **flare smoothly** (S-curve, tangent at both ends) to Ø 9 at the strand's centre line; the flare ends 2.5 mm outside the strand's surface on every rung, leaving ≥ 1.5 mm of straight rod on the shortest. Free spans 20–25 mm |
-| Cup | a **revolve**: a 26 mm neck that continues the stem's cone (same radius and slope) and opens out, then a rounded (convex) bowl up to the rim (Ø 80, slightly flared); slope continuous, at most 25° from vertical. Wall 2.8 mm (≥ 2.0 mm normal to the surface), round rim, floor 28 mm above its foot. Under it a cone (44°) from its foot down to its tip on a rung |
-| Print | **PETG** (user), 0.2 mm layers, standing on the base, no supports except under the rungs if they do not bridge (R5). 418 cm³; with 15 % infill ≈ 172 g, about 14 h 42 min (slice check) |
+| Rungs | 7, horizontal through the axis every 10 mm (one at the waist; 4 mm clear between them), wherever the strands are ≤ 26 mm apart (at both ends of the stem), as in DNA: a revolved **Ø 6** rod whose ends **flare smoothly** (S-curve, tangent at both ends) to Ø 9 at the strand's centre line; the flare ends 2.5 mm outside the strand's surface on every rung, leaving ≥ 1.5 mm of straight rod on the shortest. Free spans 20–25 mm |
+| Cup | a **revolve**: a 26 mm neck that continues the stem's cone (same radius and slope) and opens out, then a rounded (convex) bowl up to the rim (Ø 80, slightly flared); slope continuous, at most 25° from vertical. Wall 2.8 mm (≥ 2.0 mm normal to the surface), round rim, floor 28 mm above its foot. Under it a cone (36°) from its foot down to its tip on a rung |
+| Print | **PETG** (user), 0.2 mm layers, standing on the base, no supports except under the rungs if they do not bridge (R5). 417 cm³; with 15 % infill ≈ 171 g, about 14 h 36 min (slice check) |
 
 ![preview](docs/preview.png)
 ![plaque](docs/plaque.png)
@@ -92,12 +94,12 @@ ribs a bit thicker": waist gap 20 mm (was 14), rungs Ø 6 (were 4.5).
   balls). `Params` refuses a layout where a strand would run over the plaque.
 - **Slice check** (`uv run python -m tools.slice_check quiz_trophy`, OrcaSlicer 2.5.3,
   Ender 3 S1, PETG, 0.20 mm, `slice.json`):
-  `PASS quiz_trophy/trophy`. Without supports (as designed): **14 h 42 min, 172 g**,
+  `PASS quiz_trophy/trophy`. Without supports (as designed): **14 h 36 min, 171 g**,
   1177 layers, no Orca warnings (no floating cantilevers or regions). With Orca's auto
-  supports at 45° everywhere: 24 h 23 min, 233 g, 48 cm³ of support, mostly towers up to
+  supports at 45° everywhere: 21 h 41 min, 218 g, 38 cm³ of support, mostly towers up to
   the rungs and to the two balls under the rim; not needed, see README "Print".
-  Overhang walls (small, 107 mm³): the undersides of the plaque's relief and the bottom
-  balls (Z 10–48), each rung (Z 83–146, the bridges of R5) and the top balls (Z 220).
+  Overhang walls (small, 76 mm³): the undersides of the plaque's relief and the bottom
+  balls (Z 10–48), each rung (Z 84–144, the bridges of R5) and the top balls (Z 220).
 - The balls' poles and the cone tips are cut flat by 0.05 mm (`pole_flat`): OCCT meshes a
   point there as an open edge, and the STL would not be watertight.
 - Above `helix_angle` ≈ 52° the swept strand stays round (sections checked) and

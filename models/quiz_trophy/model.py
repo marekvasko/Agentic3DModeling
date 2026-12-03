@@ -119,7 +119,7 @@ class Params:
     rung_flare_d: float = 9.0       # mm, a rung's end, at the strand's centre line
     rung_taper: float = 2.5         # mm, flare length outside the strand's surface
     rung_min_rod: float = 1.5       # mm, straight rod left between the two flares, at least
-    rung_pitch: float = 7.0         # mm, height between rungs (one at the waist)
+    rung_pitch: float = 10.0        # mm, height between rungs (one at the waist)
     rung_max_span: float = 26.0     # mm, longest allowed bridge between the strands
     # --- cup: a neck that continues the stem's cone and opens to bowl_slope, then a bowl
     # that rounds up to the rim (two cubic pieces, slope continuous)
