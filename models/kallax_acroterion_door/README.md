@@ -8,11 +8,14 @@ margins open.
 
 ![front elevation](docs/front_elevation.png)
 ![front pieces](docs/front_pieces_iso.png)
+![crown](docs/crown.png)
 
 **Status:** the 3D door is built from the traced outline. The motif is a flat relief,
-10 mm tall, with vertical walls, set back 4 mm in the 14 mm frame. The carved relief
-(fluted crown bands, channelled scrolls, fluted stems, acanthus veins) is the next
-step. See [REQUIREMENTS.md](REQUIREMENTS.md).
+10 mm tall, with vertical walls, set back 4 mm in the 14 mm frame. The **crown** is
+carved by a measured rule: per half, 7 rounded ribs with a lower ridge between each
+pair, and a hole above each ridge, under a raised rim. The ribs are 11 mm tall, the
+ridges about 8.4 mm and the rim 12.5 mm. The other carving (channelled scrolls, fluted
+stems, acanthus veins) is the next step. See [REQUIREMENTS.md](REQUIREMENTS.md).
 
 ## Printed parts
 | Part | Size (mm) | Notes |
@@ -47,5 +50,19 @@ then scaled uniformly into the field. The apex runs 3 mm into the top rail
 (`apex_overlap`), so the crown is joined to the frame; otherwise the top quarters would
 fall apart into frame and motif. To re-trace after changing the threshold or the
 clean-up: `uv run python models/kallax_acroterion_door/references/trace_outline.py`.
+
+## How the crown is made
+The crown is not traced band by band. It is laid out by the user's rule (7 ribs and
+6 ridges per half, a hole above each ridge), with the numbers measured in the photo by
+`references/crown_layout.py`: the fan centre the bands radiate from and, per hole, its
+angle, tip, widest point, top and twist. The table is
+[docs/crown_layout.md](docs/crown_layout.md) and the figure is `docs/crown_layout.png`. To
+fine-tune the crown, change the measurement (or the `Params` and say why) and keep the
+table as the record of the proportions.
+
+In 3D, the crown is the traced outline extruded to the rim height. Inside the rim
+ellipse it is cut down to the rib tops. Two grooves are swept along each hole line, and
+the crest left between them is the ridge. The holes are cut through above the ridge
+tips.
 
 Figures: `uv run python models/kallax_acroterion_door/docs/make_figures.py`.

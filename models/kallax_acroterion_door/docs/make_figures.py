@@ -4,6 +4,8 @@
 
 front_elevation.png  the 2D layout for approval: backlit look, dimensioned outline, and
                      the outline over the (scaled) reference photo
+crown.png            the 3D crown (raking light, head-on and oblique) beside the photo,
+                     with the measured hole lines
 """
 from __future__ import annotations
 
@@ -18,13 +20,18 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
+from build123d import Align, Box, Pos
 from matplotlib.patches import PathPatch
+from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 from PIL import Image
 
+from tools.mesh import to_trimesh
 from tools.registry import load_model
 from tools.sketch import _face_path
 
 sys.path.insert(0, str(HERE.parent / "references"))
+import trace_crown as C
 import trace_outline as T
 
 M = load_model("kallax_acroterion_door")
@@ -64,7 +71,7 @@ def front_elevation(p=None):
     ax = axs[2]
     im = Image.open(T.PHOTO)
     axis_x = T.axis_x(T.mask()[0])
-    k = (p.motif_h or p.inner_h) / T.MOTIF_H
+    k = M._k(p)                                         # the motif scale
     s = k * T.MOTIF_H / (T.FOOT_Y - T.APEX_Y)          # mm per px
     foot = -p.inner_h / 2
     ax.imshow(im, extent=[-axis_x * s, (im.width - axis_x) * s,
@@ -82,5 +89,67 @@ def front_elevation(p=None):
     return out
 
 
+def _raking(tris: np.ndarray, light=(-0.55, 0.55, 0.62)) -> np.ndarray:
+    """Plaster colour, Lambert-lit from the upper left so relief reads head-on."""
+    n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
+    n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
+    li = np.asarray(light) / np.linalg.norm(light)
+    i = 0.25 + 0.75 * np.clip(n @ li, 0, 1)
+    return np.clip(np.array([0.93, 0.89, 0.80])[None] * i[:, None], 0, 1)
+
+
+def crown(p=None):
+    p = p or M.Params()
+    k = M._k(p)
+    y0 = -p.inner_h / 2 + k * M.OUTLINE_H / 2              # outline y = 0 in the door
+    lo, hi = y0 + k * 30, p.inner_h / 2 + p.frame_w
+    win = Pos(0, (lo + hi) / 2) * Box(2 * k * 85, hi - lo, 3 * p.frame_h,
+                                       align=(Align.CENTER, Align.CENTER, Align.MIN))
+    m = to_trimesh(M.front_body(p) & win, tolerance=0.05, angular_tolerance=0.1)
+    tris = m.vertices[m.faces]
+    fig = plt.figure(figsize=(21, 7.5), dpi=110)
+
+    ax = fig.add_subplot(1, 3, 1)
+    im = Image.open(T.PHOTO)
+    _m, px, axis_x, *_ = C.images()                         # as crown_layout.py
+    e = [-axis_x / px, (im.width - axis_x) / px, -T.MOTIF_H / 2 + (T.FOOT_Y - im.height) / px,
+         -T.MOTIF_H / 2 + T.FOOT_Y / px]                    # outline mm
+    ax.imshow(im, extent=[k * e[0], k * e[1], y0 + k * e[2], y0 + k * e[3]])
+    for h in p.crown_holes:                                  # the measured hole lines
+        for side in (1, -1):
+            pts = [M.hole_point(p, h, r) for r in np.linspace(p.groove_r0, h.r_top, 12)]
+            xs, ys = zip(*pts)
+            ax.plot([side * -k * x for x in xs], [y0 + k * y for y in ys], "-",
+                    color="orange", lw=0.7)
+    ax.set_xlim(-k * 85, k * 85)
+    ax.set_ylim(lo, hi)
+    ax.set_aspect("equal")
+    ax.set_title("photo, with the measured hole lines (orange)", fontsize=10)
+
+    for i, (view, title) in enumerate((((90, -90), "model, head-on, light from upper left"),
+                                       ((35, -70), "model, oblique"))):
+        ax = fig.add_subplot(1, 3, 2 + i, projection="3d")
+        pc = Poly3DCollection(tris, linewidths=0)
+        pc.set_facecolor(_raking(tris))
+        ax.add_collection3d(pc)
+        c, r = ((lo + hi) / 2), (hi - lo) / 2
+        ax.set_xlim(-r, r)
+        ax.set_ylim(c - r, c + r)
+        ax.set_zlim(-r, r)
+        ax.set_box_aspect((1, 1, 1))
+        ax.view_init(*view)
+        ax.set_proj_type("ortho")
+        ax.set_axis_off()
+        ax.set_title(title, fontsize=10)
+    fig.suptitle(f"crown: 7 ribs + 6 ridges per half, hole above each ridge; rib top "
+                 f"{p.rib_h} mm, rim {p.rim_h} mm, groove floor {p.crown_floor_h} mm, "
+                 f"flat relief {p.relief_h} mm", fontsize=11)
+    out = HERE / "crown.png"
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    return out
+
+
 if __name__ == "__main__":
-    print(front_elevation())
+    for name in sys.argv[1:] or ["front_elevation", "crown"]:
+        print(globals()[name]())

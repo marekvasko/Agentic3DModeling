@@ -27,6 +27,7 @@ Coordinates: front view, X right, Y up, origin = door centre, millimetres.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -35,16 +36,25 @@ from build123d import (
     Align,
     Axis,
     Box,
+    Compound,
+    Ellipse,
     Face,
     Kind,
+    Line,
     Part,
+    Plane,
+    Polygon,
     Pos,
     Rectangle,
     Sketch,
+    Spline,
+    Wire,
     chamfer,
     extrude,
+    mirror,
     offset,
     scale,
+    sweep,
 )
 
 from tools.checks import BED
@@ -58,6 +68,24 @@ G = load_model("kallax_gothic_door")
 
 OUTLINE = Path(__file__).resolve().parent / "references" / "acroterion_outline.dxf"
 OUTLINE_H = 300.0   # mm, motif height the traced outline is written for (foot at -150)
+
+
+@dataclass(frozen=True)
+class CrownHole:
+    """One crown hole (left half), measured in the photo by
+    ``references/crown_layout.py`` (outline mm, angles about the fan centre from +X).
+
+    Its *hole line* runs out from the fan centre and turns towards the apex: at radius r
+    it lies at ``angle + twist * (r - (r_tip + r_top) / 2)``. Along the line, below
+    the hole, is the ridge between two ribs; the ridge ends in a point at ``r_tip``,
+    where the hole begins. The hole is widest (``w``) at ``r_w``, and the rim covers it
+    at ``r_top``."""
+    angle: float    # deg, the hole's mean angle
+    r_tip: float    # mm, ridge tip = lowest point of the hole
+    r_top: float    # mm, the rim covers the hole here
+    twist: float    # deg per mm of radius (negative: turns towards the apex)
+    w: float        # mm, widest
+    r_w: float      # mm, radius of the widest point
 
 
 @dataclass(frozen=True)
@@ -79,7 +107,44 @@ class Params:
     frame_h: float = 14.0          # mm, frame height (as kallax_gothic_door)
     edge_chamfer: float = 3.0      # mm, 45 deg chamfer on the outer front edges
     frame_chamfer_angle: float = 45.0  # deg from vertical, frame inside down to the relief
-    relief_h: float = 10.0         # mm, top of the motif (flat for now)
+    relief_h: float = 10.0         # mm, top of the motif outside the crown (flat for now)
+    # --- crown: 7 ribs per half with 6 ridges between them, a hole above each ridge
+    # (user), mirrored about the axis. The numbers are measured in the photo by
+    # references/crown_layout.py (-> crown_layout.json, docs/crown_layout.png) and
+    # rounded; test_r15 keeps them in step. Outline mm (300 mm motif, axis x = 0),
+    # heights in mm above the back.
+    crown_zone: tuple[tuple[float, float], ...] = (     # left half; below it stays flat
+        (-100.0, 42.0), (-44.0, 47.0), (-42.0, 58.0), (-37.5, 65.0), (-33.0, 73.0),
+        (-26.0, 79.0), (-20.0, 84.5), (-13.0, 93.0), (-9.0, 95.0), (0.0, 95.0),
+        (0.0, 160.0), (-100.0, 160.0))
+    fan_centre: tuple[float, float] = (-26.86, 51.11)  # left half; ribs radiate from it
+    crown_holes: tuple[CrownHole, ...] = (               # from the axis outwards
+        CrownHole(86.27, 68.62, 85.62, -0.09, 6.12, 71.88),
+        CrownHole(99.11, 60.25, 80.38, -0.34, 5.39, 69.0),
+        CrownHole(114.68, 50.75, 66.75, -0.35, 4.02, 56.62),
+        CrownHole(132.11, 39.75, 54.75, -0.63, 5.28, 43.25),
+        CrownHole(156.09, 32.62, 44.5, -0.68, 4.72, 39.38),
+        CrownHole(175.38, 34.0, 41.62, -0.99, 4.97, 37.88))
+    # the lancet (between the innermost ribs, at the axis) is see-through in the photo
+    # and already an opening of the traced outline; it is kept from the trace
+    rim_ellipse: tuple[float, float, float] = (70.49, 101.39, 43.98)  # a, b, centre y:
+    # the inner edge of the raised rim, an axis-centred ellipse fitted through the hole
+    # tops. The holes still end at their own measured tops: the traced outline wanders
+    # +-3 mm about any ellipse, and ended by it some holes would break through the edge
+    rim_min: float = 1.2           # mm, at least this much material between a hole and the
+    # crown's edge (minimum wall): a hole ends earlier than its measured top where the
+    # traced edge comes closer (the trace is not symmetric, so the two halves differ)
+    crown_floor_h: float = 6.0     # mm, bottom of the grooves
+    rib_h: float = 11.0            # mm, rib tops
+    rim_h: float = 12.5            # mm, rim top (the bands' tips curl over the ribs)
+    groove_w: float = 0.8          # mm, groove width at the bottom
+    groove_angle: float = 25.0     # deg from vertical, groove flanks
+    shoulder_h: float = 1.5        # mm, below the rib tops the flanks turn shallower ...
+    shoulder_angle: float = 60.0   # deg from vertical, ... to this: rounded rib shoulders
+    ridge_off: float = 1.5         # mm, the two grooves of a ridge lie this far either side
+    # of its hole line; the ridge crest between them is lower than the ribs
+    groove_r0: float = 15.0        # mm from the fan centre, where the grooves start
+    spiral_step: float = 10.0      # mm, point spacing of the hole-line splines
     sheet_t: float = 3.0           # mm, opal acrylic glued to the back
     # --- split into bed-sized pieces ---
     bed: tuple[float, float, float] = BED
@@ -134,28 +199,180 @@ def motif(p: Params | None = None) -> Sketch:
     """The acroterion material, scaled to motif_h, standing on the bottom rail and
     clipped to the field inside the frame."""
     p = p or Params()
-    k = (p.motif_h or p.inner_h + p.apex_overlap) / OUTLINE_H
+    k = _k(p)
     placed = Pos(0, -p.inner_h / 2 + k * OUTLINE_H / 2) * scale(outline(), k)
     return placed & Rectangle(p.inner_w, p.inner_h)
 
 
+def _up(faces) -> list[Face]:
+    """Faces turned to face +Z: faces made from hole wires or by sections can come out
+    facing -Z and would then extrude downwards."""
+    return [f if f.normal_at().Z > 0 else -f for f in faces]
+
+
+def _k(p: Params) -> float:
+    """Scale of the outline in the door."""
+    return (p.motif_h or p.inner_h + p.apex_overlap) / OUTLINE_H
+
+
+def _place(p: Params, pts) -> list[tuple[float, float]]:
+    """Outline coordinates -> door coordinates (the placement of :func:`motif`)."""
+    k = _k(p)
+    y0 = -p.inner_h / 2 + k * OUTLINE_H / 2
+    return [(k * x, y0 + k * y) for x, y in pts]
+
+
+# --------------------------------------------------------------------------------------
+# Crown: ribs, ridges and holes laid out about the fan centre (outline coordinates,
+# left half; mirrored and placed in door coordinates by _crown_placed)
+# --------------------------------------------------------------------------------------
+def crown_zone(p: Params) -> Sketch:
+    """Where the crown replaces the flat motif (both halves, inside the field)."""
+    left = Polygon(*_place(p, p.crown_zone), align=None)
+    return (Sketch() + [left, mirror(left, Plane.YZ)]) & Rectangle(p.inner_w, p.inner_h)
+
+
+def hole_point(p: Params, h: CrownHole, r: float, side: float = 0.0) -> tuple[float, float]:
+    """The point of h's hole line at radius r, moved `side` mm across it (positive
+    towards larger angles). Outline coordinates, left half."""
+    tw = math.radians(h.twist)
+    t = math.radians(h.angle) + tw * (r - (h.r_tip + h.r_top) / 2)
+    c, s = math.cos(t), math.sin(t)
+    dx, dy = c - r * tw * s, s + r * tw * c          # d/dr of the line
+    n = math.hypot(dx, dy)
+    cx, cy = p.fan_centre
+    return (cx + r * c - side * dy / n, cy + r * s + side * dx / n)
+
+
+def _hole_line(p: Params, h: CrownHole, r0: float, r1: float, side: float = 0.0) -> Spline:
+    """h's hole line from r0 to r1 (offset `side`). It is a spiral, which build123d has
+    no primitive for: the spline runs through points spaced spiral_step apart."""
+    n = max(2, math.ceil((r1 - r0) / p.spiral_step)) + 1
+    return Spline(*[hole_point(p, h, r0 + (r1 - r0) * i / (n - 1), side) for i in range(n)])
+
+
+def _rim_inner_outline(p: Params) -> Sketch:
+    """Inside of the rim, outline coordinates."""
+    a, b, yc = p.rim_ellipse
+    return Pos(0, yc) * Ellipse(a, b)
+
+
+def _hole(p: Params, h: CrownHole, r_top: float | None = None) -> Face:
+    """The hole: pointed at the ridge tip, straight sides out to its widest point
+    (r_w), from there w wide along its hole line up to its top (default: the measured
+    r_top, where the rim covers it). Outline coordinates, left half."""
+    tip = hole_point(p, h, h.r_tip)
+    r1 = h.r_top if r_top is None else r_top
+    left, right = (_hole_line(p, h, h.r_w, r1, s * h.w / 2) for s in (1, -1))
+    return Face(Wire([Line(tip, left @ 0), left, Line(left @ 1, right @ 1),
+                      right.reversed(), Line(right @ 0, tip)]))
+
+
+def _to_door(p: Params, shape, side: int):
+    """Outline coordinates, left half -> door coordinates, on side -1 (left, as drawn)
+    or +1 (mirrored to the right)."""
+    k = _k(p)
+    shape = shape if side < 0 else mirror(shape, Plane.YZ)
+    return Pos(0, -p.inner_h / 2 + k * OUTLINE_H / 2) * scale(shape, k)
+
+
+@lru_cache(maxsize=4)
+def crown_base(p: Params) -> Sketch:
+    """The traced outline inside the crown zone, with the trace's own slots filled
+    (they were the photo's shadows; the rule-based holes replace them). The traced
+    lancet stays: it reaches the zone's lower edge, so it is part of the outer
+    outline, not a slot."""
+    return Sketch() + _up(Face(f.outer_wire()) for f in (motif(p) & crown_zone(p)).faces())
+
+
+def _hole_top(p: Params, h: CrownHole, side: int, edge, steps: int = 12) -> float:
+    """h's top on `side`: the measured r_top, or lower where the crown's traced edge
+    comes closer than rim_min (found by bisection; the traced edge cannot be offset,
+    see A4)."""
+    def clear(r: float) -> bool:
+        return _to_door(p, _hole(p, h, r), side).distance(edge) >= p.rim_min
+
+    if clear(h.r_top):
+        return h.r_top
+    lo, hi = (h.r_w + h.r_top) / 2, h.r_top
+    assert clear(lo), f"hole at {h.angle} deg: more than half of it is too close to the edge"
+    for _ in range(steps):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if clear(mid) else (lo, mid)
+    return lo
+
+
+@lru_cache(maxsize=4)
+def crown_holes(p: Params) -> Sketch:
+    """All crown holes, both halves (door coordinates). They differ in shape: built in
+    a loop, then combined once (AGENTS 3a rule 1)."""
+    edge = Compound([f.outer_wire() for f in crown_base(p).faces()])
+    return Sketch() + [_to_door(p, _hole(p, h, _hole_top(p, h, side, edge)), side)
+                       for h in p.crown_holes for side in (-1, 1)]
+
+
+@lru_cache(maxsize=4)
+def groove_lines(p: Params) -> tuple[Spline, ...]:
+    """Centre lines of the grooves (door coordinates): two along each hole line,
+    ridge_off either side of it, from groove_r0 out past the rim (the rim ends them).
+    The ribs are what stands between the groove pairs, the ridges what stands inside
+    a pair."""
+    a, b, _yc = p.rim_ellipse
+    r_out = math.hypot(a, b)                      # past the rim everywhere
+    left = [_hole_line(p, h, p.groove_r0, r_out, s * p.ridge_off)
+            for h in p.crown_holes for s in (1, -1)]
+    return tuple(_to_door(p, e, side) for side in (-1, 1) for e in left)
+
+
+def _groove(p: Params, path: Spline) -> Part:
+    """One groove cutter: groove_w wide at the floor, its flanks groove_angle from
+    vertical up to shoulder_h below the rib tops, shoulder_angle above, swept along
+    the groove line.
+    (A tapered extrusion of the groove's outline would be the idiom, AGENTS 3a rule 5;
+    OCCT's loft inside it fails on the offset spline edges of such a slot. The
+    shoulders stand in for a fillet of the rib tops, which OCCT fails at any radius
+    where the flanks end at the holes and the traced outline.)"""
+    h1 = p.rib_h - p.shoulder_h - p.crown_floor_h
+    h = p.rim_h - p.crown_floor_h + p.cut_overshoot
+    x1 = p.groove_w / 2 + h1 * math.tan(math.radians(p.groove_angle))
+    x2 = x1 + (h - h1) * math.tan(math.radians(p.shoulder_angle))
+    o, d = path @ 0, path % 0
+    pl = Plane(origin=(o.X, o.Y, p.crown_floor_h), x_dir=(-d.Y, d.X, 0), z_dir=(d.X, d.Y, 0))
+    half = [(p.groove_w / 2, 0), (x1, h1), (x2, h)]
+    section = pl * Polygon(*half, *[(-x, y) for x, y in reversed(half)], align=None)
+    return sweep(section, path)      # the path is planar: the section stays upright
+
+
+@lru_cache(maxsize=4)
+def rim_inner(p: Params) -> Sketch:
+    """Inside of the rim (door coordinates; the ellipse is symmetric)."""
+    return _to_door(p, _rim_inner_outline(p), -1)
+
+
+@lru_cache(maxsize=4)
+def crown_material(p: Params) -> Sketch:
+    """Front view of the crown: :func:`crown_base` minus the crown holes."""
+    return Sketch() + _up((crown_base(p) - crown_holes(p)).faces())
+
+
 @lru_cache(maxsize=4)
 def front_elevation(p: Params | None = None) -> Sketch:
-    """THE layout for approval: front view of the door material (plain frame + motif).
-    Its holes are the openings, glazed from behind."""
+    """THE layout for approval: front view of the door material (plain frame + motif,
+    the crown as its bands). Its holes are the openings, glazed from behind."""
     p = p or Params()
-    open_ = Rectangle(p.inner_w, p.inner_h) - motif(p)
+    material = (motif(p) - crown_zone(p)) + crown_material(p)
+    open_ = Rectangle(p.inner_w, p.inner_h) - material
     lights = [g for g in open_.faces() if g.area >= p.min_light_area]
-    return Sketch() + Rectangle(p.door_w, p.door_h) - lights
+    door = Sketch() + Rectangle(p.door_w, p.door_h) - lights
+    # the clip of the overhanging rim band at the outline can leave zero-area slivers
+    return Sketch() + [f for f in door.faces() if f.area >= p.min_light_area]
 
 
 @lru_cache(maxsize=4)
 def lights(p: Params) -> tuple[Face, ...]:
-    """The openings = the holes of :func:`front_elevation`, all facing +Z (a face made
-    from a hole wire can come out facing -Z and would then extrude downwards)."""
+    """The openings = the holes of :func:`front_elevation`, all facing +Z."""
     (mat,) = front_elevation(p).faces()
-    faces = (Face(w) for w in mat.inner_wires())
-    return tuple(f if f.normal_at().Z > 0 else -f for f in faces)
+    return tuple(_up(Face(w) for w in mat.inner_wires()))
 
 
 def grip_hole(p: Params) -> Sketch:
@@ -185,7 +402,7 @@ def sketches(p: Params | None = None) -> dict[str, Sketch]:
 # --------------------------------------------------------------------------------------
 @lru_cache(maxsize=4)
 def front_body(p: Params) -> Part:
-    """Frame + flat-topped relief, back on Z = 0.
+    """Frame + flat-topped relief + the crown (:func:`crown`), back on Z = 0.
 
     The motif walls are vertical for now. OCCT cannot offset the traced outline (its
     2D offset fails on the polyline's cusps), so neither a draft nor a rounded edge can
@@ -201,7 +418,23 @@ def front_body(p: Params) -> Part:
     above = Pos(0, 0, p.relief_h) * extrude(
         Rectangle(p.inner_w, p.inner_h), p.frame_h - p.relief_h + o,
         taper=-p.frame_chamfer_angle)
-    return env.cut(openings, above)
+    zone = Pos(0, 0, -o) * extrude(crown_zone(p), p.frame_h + 2 * o)
+    return env.cut(openings, above, zone).fuse(crown(p))
+
+
+@lru_cache(maxsize=4)
+def crown(p: Params) -> Part:
+    """The crown: its material extruded to the rim top; inside the rim cut down to the
+    rib tops (the cut flares outwards, so the rim's inside slopes); the grooves cut in
+    with sloping flanks (they widen upwards, so they cannot pinch off)."""
+    o = p.cut_overshoot
+    block = extrude(crown_material(p), p.rim_h)
+    t = p.rim_h - p.rib_h + o
+    ribs = Pos(0, 0, p.rib_h) * extrude(rim_inner(p), t, taper=-p.groove_angle)
+    # each groove differs in shape: swept one by one, fused once, ended by the rim
+    cuts = [_groove(p, e) for e in groove_lines(p)]
+    inside = Pos(0, 0, -o) * extrude(rim_inner(p), p.rim_h + 2 * o)
+    return block.cut(ribs, (Part() + cuts) & inside)
 
 
 def pins(p: Params) -> list:
