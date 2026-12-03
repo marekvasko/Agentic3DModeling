@@ -66,7 +66,7 @@ def insert_table(p) -> list[dict]:
         {"key": "m25", "name": "M2.5 x 4", "where": "dart mount standoffs",
              "pts": [(x, z) for x, z in M.mount_screws(p, L)],
              "hole": f"{p.mount_insert_d} x {p.mount_insert_l + p.insert_extra:.0f} deep",
-             "screw": "M2.5 x 6 (dart mount)"},
+             "screw": f"M2.5 x {p.mount_screw_len:.0f} (dart mount)"},
         {"key": "m25", "name": "M2.5 x 4", "where": "Pi standoffs (tall)",
              "pts": [(x, z) for x, _, z in M.pi_holes(p, L)],
              "hole": f"{p.pi_insert_d} x {p.pi_insert_depth:.0f} deep",
@@ -75,6 +75,10 @@ def insert_table(p) -> list[dict]:
              "pts": [(x, z) for x, _, z in M.ai_holes(p, L)],
              "hole": f"{p.ai_insert_d} x {p.ai_insert_depth} deep",
              "screw": f"M2 x {p.ai_screw_len:.0f} (AI Camera)"},
+        {"key": "m2", "name": "M2 x 3", "where": "dart_mount, from its back (dashed)",
+             "pts": list(M.dart_screws(p, L)),
+             "hole": f"{p.dart_insert_d} x {p.dart_insert_l + p.insert_extra:.0f} deep",
+             "screw": f"M2 x {p.dart_screw_len:.0f} (from the dart's front)"},
     ]
     return rows
 
@@ -88,6 +92,12 @@ def draw_inserts(p, out: Path) -> Path:
     y_cut = p.front_t + 3.0
     _draw_section(ax, body, Plane.XZ.offset(-y_cut))
     ax.invert_xaxis()                     # seen from the open back (+Y), as you press them
+    # the dart mount (its own inserts), dashed outline at its mid-plate
+    mount = M.dart_mount(p)
+    for f in section_2d(mount, Plane.XZ.offset(-(L.mount_y + p.mount_t / 2))).faces():
+        xy = _wire_pts(f.outer_wire())
+        ax.plot([q[0] for q in [*xy, xy[0]]], [q[1] for q in [*xy, xy[0]]], ls="--",
+                color="#8a5a2b", lw=0.9, zorder=4)
     rows = insert_table(p)
     n = 0
     for r in rows:
@@ -97,8 +107,8 @@ def draw_inserts(p, out: Path) -> Path:
                                 ec="black", lw=0.6, zorder=5))
             ax.text(x, z, str(n), ha="center", va="center", fontsize=6.5, color="white",
                     weight="bold", zorder=6)
-    ax.text(L.dart_x, L.lens_z, "dart\n(square cutout)", ha="center", va="center", fontsize=8,
-            color="#444")
+    ax.text(L.dart_x, L.lens_z, "dart_mount\n(behind the dart)", ha="center", va="center",
+            fontsize=7, color="#8a5a2b")
     ax.text(L.ai_x, L.lens_z, "AI Camera\nwindow", ha="center", va="center", fontsize=7,
             color="#444")
     ax.set_aspect("equal")
@@ -208,7 +218,7 @@ def draw_assembly(p, out: Path) -> Path:
          + [(Pos(0, 0, -14) * ins[-1][0], ins[-1][1], 1.0)]),
         ("2  AI Camera: 4 x M2 x 5",
          [(body, CASE, 1.0), (Pos(0, up, 0) * c["ai_camera"], NEW, 1.0)]),
-        ("3  dart on its mount, slid in: 4 x M2.5 x 6",
+        ("3  dart on its mount (4 x M2 x 16), slid in: 4 x M2.5 x 8",
          [(body, CASE, 1.0), (c["ai_camera"], DONE, 1.0),
           (Pos(0, up, 0) * c["dart"], NEW, 1.0), (Pos(0, up, 0) * mount, "#c96f2d", 1.0)]),
         ("4  Pi (ribbon first, see ribbon.png)",

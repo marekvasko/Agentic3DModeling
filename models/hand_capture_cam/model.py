@@ -22,9 +22,10 @@ Printed parts
               camera holes and standoffs are perpendicular to the bed, every side opening
               is open towards the back rim (no bridges).
     ``lid``   back plate with the intake grille, standoffs, lip. Prints outer face down.
-    ``dart_mount``  plate behind the dart: the dart's own 4 back-PCB screws (longer ones)
-              go through it into the dart's housing; it screws onto 4 standoffs on the
-              inside of the front wall (M2.5 into heat-set inserts). The dart + mount go in
+    ``dart_mount``  plate behind the dart with 4 M2 heat-set inserts pressed in from its
+              back: 4 x M2 x 16 go from the dart's front face through its corner holes
+              (not threaded) into them. The mount screws onto 4 standoffs on the inside
+              of the front wall (M2.5 into heat-set inserts). The dart + mount go in
               from the open back; the dart's square housing sits in a square cutout of the
               front wall, its front face flush with the case's. Prints flat.
 
@@ -96,17 +97,22 @@ class Params:
     dart_fit: float = 0.2        # play round the dart's housing in the front-wall cutout
     usb_side_clear: float = 0.3  # dart's USB socket to the -X inner wall (it slides in)
     # --- dart mount: behind the dart's back PCB, on its 4 screw pads
-    mount_t: float = 2.5         # plate
+    mount_t: float = 4.0         # plate: holds the M2 inserts (3 long + 1), flat back
     mount_gap: float = 0.3       # plate to the parts on the dart's back PCB
     post_d: float = 4.0          # posts on the PCB pads (pads are 4.2)
-    dart_screw_d: float = 2.4    # clearance for the dart's back screws (holes are 2.08)
+    dart_screw_d: float = 2.4    # clearance for the dart screws in the posts
+    dart_insert_d: float = 3.2   # CNC Kitchen M2 x 3 insert in the mount (from its back):
+    dart_insert_l: float = 3.0   # hole 3.2, blind >= L + 1 = the plate, wall >= 1.3
+    dart_insert_wall: float = 1.3
+    dart_screw_len: float = 16.0 # M2 x 16 from the dart's front face into the inserts
     io_clear: float = 0.5        # window round the dart's I/O socket
     mount_dz: float = 19.5       # mount screws above / below the dart's axis ...
     mount_dx: float = 19.5       # ... and beside it (+X side), at +-mount_side_dz; their
                                  # standoffs keep 1.2 mm of front wall to the cutout
     mount_side_dz: float = 12.0
     mount_arm: float = 7.0       # width of the arms from the plate to the screw pads
-    mount_screw_d: float = 2.9   # M2.5 clearance (mount screws, M2.5 x 6)
+    mount_screw_d: float = 2.9   # M2.5 clearance ...
+    mount_screw_len: float = 8.0 # ... mount screws M2.5 x 8: 4 mm into the case's insert
     mount_insert_d: float = 4.0  # CNC Kitchen M2.5 x 4 heat-set insert: hole ...
     mount_insert_l: float = 4.0  # ... insert length (blind hole >= L + 1)
     mount_insert_wall: float = 1.6
@@ -587,19 +593,24 @@ def dart_mount(p: Params | None = None) -> Part:
     arms = [Pos((L.dart_x + x) / 2, (L.lens_z + z) / 2) * Rectangle(
         abs(x - L.dart_x) or p.mount_arm, abs(z - L.lens_z) or p.mount_arm) for x, z in pts]
     pads = Locations(*pts) * Circle(p.mount_arm / 2 + 0.5)
-    outline = Sketch() + [centre * Rectangle(d.back_w, d.back_l), *arms, *pads]
+    ins_pads = Locations(*dart_screws(p, L)) * Circle(p.dart_insert_d / 2 + p.dart_insert_wall)
+    outline = Sketch() + [centre * Rectangle(d.back_w, d.back_l), *arms, *pads, *ins_pads]
     plate = Pos(0, L.mount_y, 0) * Rot(90, 0, 0) * extrude(outline, -p.mount_t)
     pcb_back = L.dart_y + d.body_len + d.pcb_t
     posts = Pos(0, pcb_back, 0) * Locations(*[(x, 0, z) for x, z in dart_screws(p, L)]) \
         * (along_y * Cylinder(p.post_d / 2, L.mount_y - pcb_back + fo, align=UP))
     t = L.mount_y + p.mount_t - pcb_back + 2 * os
     through = Pos(0, pcb_back - os, 0) * along_y
+    back = L.mount_y + p.mount_t
+    ins = Pos(0, back + os, 0) * Rot(90, 0, 0) * Cylinder(
+        p.dart_insert_d / 2, p.dart_insert_l + p.insert_extra + os, align=UP)
     io = Pos(L.dart_x, L.mount_y + p.mount_t / 2, L.lens_z + d.io_cy) * Box(
         d.io_w + 2 * p.io_clear, p.mount_t + 2 * os, d.io_l + 2 * p.io_clear)
     return plate + posts - [
         io,
         *(Locations(*[(x, 0, z) for x, z in dart_screws(p, L)])
           * (through * Cylinder(p.dart_screw_d / 2, t, align=UP))),
+        *(Locations(*[(x, 0, z) for x, z in dart_screws(p, L)]) * ins),
         *(Locations(*[(x, 0, z) for x, z in pts])
           * (through * Cylinder(p.mount_screw_d / 2, t, align=UP))),
     ]

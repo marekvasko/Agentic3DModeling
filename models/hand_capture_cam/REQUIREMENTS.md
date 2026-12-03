@@ -27,7 +27,7 @@ Guidelines* poster: 1/4"-20 × 12.7, hole 8.1, wall ≥ 3.3, blind hole ≥ L + 
 | ID | Requirement | Verified by |
 |----|-------------|-------------|
 | R1 | Holds the Pi 5 + cooler, AI Camera and dart (with its mated USB plug) without collisions; body and lid do not overlap; the Pi is clamped between front and lid standoffs | `test_r1_*` |
-| R2 | Optical axes are parallel (−Y), at the same height and `baseline` (48 mm) apart. The dart is held from behind: a printed mount on its back PCB (the dart's own 4 back screws, longer), screwed onto 4 standoffs of the front wall; dart + mount slide in from the open back; the dart's square housing sits in a square cutout of the front wall, front faces flush, so only the collar sticks out and any lens (the user's is Ø 30.5) seats on it | `test_r2_*` |
+| R2 | Optical axes are parallel (−Y), at the same height and `baseline` (48 mm) apart. The dart is held from behind: a printed mount on its back PCB with 4 M2 inserts (M2 × 16 from the dart's front through its unthreaded corner holes), screwed onto 4 standoffs of the front wall; dart + mount slide in from the open back; the dart's square housing sits in a square cutout of the front wall, front faces flush, so only the collar sticks out and any lens (the user's is Ø 30.5) seats on it | `test_r2_*` |
 | R3 | Unobstructed views: nothing of the case is inside the AI Camera's widest field of view (66.3° + 3° tolerance + 1°), as a pyramid from the lens aperture; neither are the dart's lens and the power bank; the AI lens is recessed 1 mm; nothing is in front of the dart's lens | `test_r3_*` |
 | R4 | Pi cooling: ≥ 4 mm intake gap over the cooler; the lid grille covers the blower and has ≥ the fan's area open; exhaust slots in the +X wall beside the cooler fins; camera bay vented top and bottom | `test_r4_*`; airflow / temperature under load: **print-only** (run `stress` + `vcgencmd measure_temp`) |
 | R5 | Tripod: CNC Kitchen 1/4"-20 insert in a blind round Ø 8.1 hole ≥ 13.7 deep from the bottom face, wall ≥ 3.3 all round, axis vertical, between the cameras | `test_r5_*` |
@@ -53,15 +53,16 @@ Guidelines* poster: 1/4"-20 × 12.7, hole 8.1, wall ≥ 3.3, blind hole ≥ L + 
   towards them. Its USB / Ethernet ports face −X (the same side as the dart's USB
   socket), USB-C points down (power from below), and the Active Cooler faces the back
   lid (the intake).
-- **A3 Dart retention (user, 2026-12-03):** the dart is held from behind. A printed
-  mount sits on its back PCB: 4 posts on the 4 screw pads in the PCB's corners (Ø 2.08
-  holes on the same 22.4 mm square as the front holes, pads Ø 4.2; scaled from Basler's
-  drawing) and a window for the I/O socket. The dart's own 4 back screws are replaced by
-  ones 4.8 mm longer (plate + post) and go through the mount, the PCB and into the
-  housing as before. The mount screws onto 4 standoffs on the inside of the front wall
-  (M2.5 into CNC Kitchen M2.5 × 4 inserts): above and below the dart and on its +X side
-  (its −X side is the case wall). The housing sits in a square cutout of the front wall
-  (0.2 mm play), its front face flush with the case's front face (user, 2026-12-03).
+- **A3 Dart retention (user, 2026-12-03):** the dart is held from behind by a printed
+  mount on its back PCB: 4 posts on the 4 pads in the PCB's corners (Ø 2.08 holes on the
+  22.4 mm square of the front holes, pads Ø 4.2; Basler's drawing) and a window for the
+  I/O socket. The dart's holes are **not threaded** (user checked), so the mount carries
+  4 CNC Kitchen M2 × 3 inserts, pressed in from its flat back (4 mm plate). 4 × M2 × 16
+  go from the dart's front face through its corner holes into them. **This assumes the
+  corner holes run right through the dart, front to back; to confirm on the camera.**
+  The mount screws onto 4 standoffs on the inside of the front wall (M2.5 × 8 into
+  M2.5 × 4 inserts). The housing sits in a square cutout of the front wall (0.2 mm
+  play), its front face flush with the case's (user, 2026-12-03).
 - **A4 dart USB:** the plug goes in through the −X wall. A short USB 3 Micro-B → A cable
   (ideally with an angled Micro-B) loops outside to the Pi's USB 3 port on the same side.
 - **A5 Lens:** the Tamron M117FM series is, as far as known, **C-mount**. On the CS-mount
@@ -97,8 +98,8 @@ Guidelines* poster: 1/4"-20 × 12.7, hole 8.1, wall ≥ 3.3, blind hole ≥ L + 
 ## Open questions
 - [ ] Lens: confirm the mount type (C → needs the 5 mm spacer), length and weight. A
       longer lens may need a larger `baseline` (R3 test).
-- [ ] Thread and length of the dart's 4 back screws (A3): the mount needs ones 4.8 mm
-      longer.
+- [ ] Do the dart's 4 corner holes run right through it (A3)? The M2 × 16 screws need
+      that.
 - [ ] dart USB cable routed outside (A4), or inside (+ ~30 mm width)?
 - [ ] Which 1/4"-20 insert (12.7 or 6.4)?
 - [ ] Power bank size?

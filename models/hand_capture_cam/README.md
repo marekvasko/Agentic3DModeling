@@ -60,7 +60,7 @@ support, which is what Orca would add under those bridges if supports were turne
 |---|---|---|---|
 | `body` | front face down | ≈ 5 h 30 min, 52 g | camera holes and all standoffs (with the dart mount's insert holes) are perpendicular to the bed; the 1/4"-20 hole and rounded slots lying sideways are bridged |
 | `lid` | outer face down | ≈ 1 h 47 min, 19 g | intake grille over the cooler; 4 snap arms |
-| `dart_mount` | back face down, posts up | ≈ 23 min, 3.5 g | plate behind the dart: its back screws go through it, it screws onto the front-wall standoffs |
+| `dart_mount` | back face down, posts up | ≈ 30 min, 4.3 g | plate behind the dart with 4 M2 inserts (from its back); it screws onto the front-wall standoffs |
 
 ## Shopping list (BOM)
 **Electronics:** Raspberry Pi 5 + official Active Cooler; Raspberry Pi AI Camera with its
@@ -75,7 +75,7 @@ enough for the dart's ≈ 2 W); optional power bank + 2 zip ties ≤ 5 mm wide.
 | Insert | Qty | Goes into | Hole in the print |
 |---|---|---|---|
 | M2.5 × 4 | 8 | 4 dart-mount standoffs + 4 Pi standoffs | Ø 4.0 × 5 deep |
-| M2 × 3 | 4 | AI Camera standoffs | Ø 3.2 × 4.5 deep |
+| M2 × 3 | 8 | 4 AI Camera standoffs + 4 in the `dart_mount` (from its back) | Ø 3.2 × 4.5 / × 4 deep |
 | 1/4"-20 × 12.7 (or × 6.4) | 1 | tripod boss, from the bottom face | Ø 8.1 × 13.7 deep |
 
 **Screws**
@@ -83,14 +83,15 @@ enough for the dart's ≈ 2 W); optional power bank + 2 zip ties ≤ 5 mm wide.
 | Screw | Qty | Holds |
 |---|---|---|
 | M2.5 × 25 | 4 | lid → Pi → inserts in the Pi standoffs (4.4 mm into the insert) |
-| M2.5 × 6 | 4 | dart mount → its inserts |
+| M2.5 × 8 | 4 | dart mount → the case's inserts |
 | M2 × 5 | 4 | AI Camera → its inserts |
-| the dart's own back-screw thread (probably M2), ~5 mm longer than its originals | 4 | dart → mount (the mount adds 4.8 mm) |
+| M2 × 16 | 4 | dart → mount: from the dart's front face through its corner holes (not threaded) into the mount's inserts |
 
 ## Where the heat-set inserts go
 Press them in first, with the case empty, from the open back (and the tripod insert
-from below). Numbers and colours match the table in the figure: orange = M2.5 × 4,
-blue = M2 × 3, red = 1/4"-20.
+from below); the 4 M2 inserts of the `dart_mount` (13–16, dashed outline) go into the
+mount from its flat back. Numbers and colours match the table in the figure: orange =
+M2.5 × 4, blue = M2 × 3, red = 1/4"-20.
 
 ![inserts](docs/inserts.png)
 
@@ -102,11 +103,12 @@ blue = M2 × 3, red = 1/4"-20.
    the 15-pin end of the ribbon into it (contacts towards the board). Screw it onto the 4
    short standoffs with 4 × M2 × 5: lens in the small front hole, ribbon socket at the
    bottom.
-3. **dart.** Take out its 4 back screws, put the `dart_mount` on its back (posts on the
-   corner pads, the I/O socket in the window) and screw it on with the 4 longer screws.
-   Slide dart + mount in from the open back until the housing sits in the front wall's
-   square cutout (front faces flush), USB socket towards the left wall. Screw the mount
-   to its 4 standoffs with 4 × M2.5 × 6.
+3. **dart.** Put the `dart_mount` on the dart's back (posts on the 4 corner pads, the
+   I/O socket in its window) and screw them together with 4 × M2 × 16 from the dart's
+   front face, through its corner holes, into the mount's inserts. Slide dart + mount in
+   from the open back until the housing sits in the front wall's square cutout (front
+   faces flush), USB socket towards the left wall. Screw the mount to its 4 standoffs
+   with 4 × M2.5 × 8.
 4. **Pi.** Route the ribbon as in the figure below: down from the camera, along the
    floor, under the Pi's lower edge, up its back, into the CAM/DISP socket nearer the
    micro-HDMI ports (22-pin end, contacts towards the board). Do this before the Pi

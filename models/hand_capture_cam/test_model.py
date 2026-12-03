@@ -105,6 +105,19 @@ def test_r2_dart_held_by_its_rear_mount(printed, comps):
         for dx, dz in ((r, 0), (-r, 0), (0, r), (0, -r)):
             assert _ivol(body, _probe(x + dx, L.mount_y - 2.0, z + dz, 0.2)) > 0
     assert _ivol(body, comps["dart"]) < EPS and _ivol(mount, comps["dart"]) < EPS
+    # M2 inserts in the mount, pressed in from its flat back: hole 3.2, blind = plate,
+    # wall >= 1.3; the M2 x 16 from the dart's front face ends inside the insert
+    back = L.mount_y + P.mount_t
+    assert P.mount_t >= P.dart_insert_l + 1.0
+    for x, z in M.dart_screws(P, L):
+        assert _ivol(mount, _probe(x + 1.4, back - 1.0, z, 0.1)) == 0      # insert hole
+        assert _ivol(mount, _probe(x + 1.75, back - 1.0, z, 0.1)) > 0      # its wall
+        for dx, dz in ((2.8, 0), (-2.8, 0), (0, 2.8), (0, -2.8)):
+            assert _ivol(mount, _probe(x + dx, back - 1.0, z + dz, 0.1)) > 0
+    tip = L.dart_y + P.dart_screw_len
+    assert back - P.dart_insert_l + 2.0 <= tip <= back
+    reach = P.mount_screw_len - P.mount_t                     # into the case's M2.5 insert
+    assert 3.0 <= reach <= P.mount_insert_l + P.insert_extra - 0.5
     # the housing sits in the front wall's square cutout, flush with the front face
     assert comps["dart"].bounding_box().max.Y > P.front_t
     assert (M.dart_loc(P, L) * Pos(0, 0, 0)).position.Y == pytest.approx(0.0)
@@ -581,10 +594,11 @@ def test_r15_insert_illustration_matches_the_model():
     D = pytest.importorskip("models.hand_capture_cam.drawings")
     rows = D.insert_table(P)
     pts = [pt for r in rows for pt in r["pts"]]
-    assert len(pts) == 12
+    assert len(pts) == 16
     assert sum(len(r["pts"]) for r in rows if r["key"] == "m25") == 8
-    assert sum(len(r["pts"]) for r in rows if r["key"] == "m2") == 4
+    assert sum(len(r["pts"]) for r in rows if r["key"] == "m2") == 8
     model = ([(x, z) for x, z in M.mount_screws(P, L)]
              + [(x, z) for x, _, z in M.pi_holes(P, L)]
-             + [(x, z) for x, _, z in M.ai_holes(P, L)])
+             + [(x, z) for x, _, z in M.ai_holes(P, L)]
+             + list(M.dart_screws(P, L)))
     assert pts == model
