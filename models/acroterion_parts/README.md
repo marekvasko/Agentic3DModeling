@@ -5,11 +5,13 @@ into simple parametric parts that are modelled alone and then stitched together:
 
 | Part | Shape |
 |---|---|
-| `stem` | band, both halves: seamless from the acanthus up through the sheath zone and on as the diagonal, crossing at the X |
+| `lower_stem` | band, from the acanthus up to the ring under the sheath |
+| `sheath` | stem-like band where the side stems branch off: it continues the lower stem into the diagonal in their directions and widths, so the stem looks seamless |
+| `diagonal` | band, both halves, crossing at the X |
 | `top_arc` | band across the axis, the loop's top arc |
 | `upper_volute` | volute with a run-in from under the calyx, and the stalk |
-| `outer_volute` | volute, growing sideways out of the stem's flank |
-| `inner_volute` | the inner arm, out of the stem's flank, and the volute that branches off it |
+| `outer_volute` | volute, growing sideways out of the sheath's flank |
+| `inner_volute` | the inner arm, out of the sheath's flank, and the volute that branches off it |
 | `arch` | band, the small arch over the sheath |
 
 A **band** has a U section on a flat back: vertical sides up to 5.5 mm, a rounded top

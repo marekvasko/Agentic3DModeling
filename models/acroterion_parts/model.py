@@ -9,12 +9,13 @@ numbers are fitted to the bands measured in the door's traced outline
 =============  =====================================================================
 part           shape
 =============  =====================================================================
-stem           band, both halves: one seamless stem from the acanthus up through
-               the sheath (where the side stems branch off) and on as the diagonal,
-               across the X into the calyx
+lower_stem     band: from the acanthus up to the ring under the sheath
+sheath         band: the stem-like piece where the side stems branch off; it
+               continues the lower stem into the diagonal seamlessly
+diagonal       band, both halves: from the sheath across the X into the calyx
 top_arc        band across the axis: the loop's free top arc
 upper_volute   volute with a run-in from under the calyx, and the stalk under it
-outer_volute   volute, growing sideways out of the stem's flank
+outer_volute   volute, growing sideways out of the sheath's flank
 inner_volute   volute, branching off the inner arm, which runs to the axis
 arch           band: the small arch over the sheath, outer volute to diagonal
 =============  =====================================================================
@@ -148,12 +149,14 @@ def _shares(pts: list[XY]) -> list[float]:
     return [c / chord[-1] for c in chord]
 
 
-def u_band(p: Params, pts: list[XY], widths: list[float]) -> Part:
+def u_band(p: Params, pts: list[XY], widths: list[float],
+           tangents: tuple[XY, XY] | None = None) -> Part:
     """The U lofted through sections along a smooth curve through `pts`, at most
     `station` apart and at every point; widths[i] at pts[i], linear between them by
     length. A loft, not a sweep along the curve: OCCT's multisection sweep ignores
-    the sections between its ends, or fails, when the width varies."""
-    path = Spline(*pts)
+    the sections between its ends, or fails, when the width varies. `tangents` fix the
+    curve's direction at its ends (to continue a neighbouring part seamlessly)."""
+    path = Spline(*pts, tangents=tangents) if tangents else Spline(*pts)
     at = _shares(pts)
     n = max(len(pts), math.ceil(path.length / p.station) + 1)
     sections = []
@@ -214,24 +217,48 @@ def volute(p: Params, v: Volute) -> Part:
 
 
 # --------------------------------------------------------------------------------------
-# Parts (left half; the stem and the top arc span the axis)
+# Parts (left half; the diagonal and the top arc span the axis)
 # --------------------------------------------------------------------------------------
-def stem_band(p: Params) -> tuple[list[XY], list[float]]:
-    """The left stem's path and widths: the fitted lower stem, then the fitted diagonal.
-    The stem is seamless (user): it runs on through the sheath zone between them,
-    narrowing from the stem's width to the diagonal's, and the curve between the two
-    fitted pieces is the spline's own smooth join."""
+def lower_stem(p: Params) -> Part:
+    return band(p, p.lower_stem)
+
+
+def _end_tangents(b: Band) -> tuple[XY, XY]:
+    """A band's direction at its first and its last point."""
+    path = Spline(*b.pts)
+    t0, t1 = path % 0, path % 1
+    return (t0.X, t0.Y), (t1.X, t1.Y)
+
+
+def sheath_band(p: Params) -> tuple[list[XY], list[float], tuple[XY, XY]]:
+    """The sheath piece's path: from the lower stem's top to the diagonal's foot,
+    leaving and arriving in their directions, its width going from the stem's to the
+    diagonal's. Not fitted: in the trace this zone merges with the side stems' roots.
+    Returns points along it (every sheath_step of its length), their widths, and the
+    end tangents."""
     a, b = p.lower_stem, p.diagonal
-    pts = list(a.pts) + list(b.pts)
-    widths = ([a.w[0] + (a.w[1] - a.w[0]) * s for s in _shares(a.pts)]
-              + [b.w[0] + (b.w[1] - b.w[0]) * s for s in _shares(b.pts)])
-    return pts, widths
+    tangents = (_end_tangents(a)[1], _end_tangents(b)[0])
+    path = Spline(a.pts[-1], b.pts[0], tangents=tangents)
+    n = max(2, math.ceil(path.length / p.station) + 1)
+    pts = [(q.X, q.Y) for q in (path.position_at(i / (n - 1) * path.length,
+                                                 position_mode=PositionMode.LENGTH)
+                                for i in range(n))]
+    widths = [a.w[1] + (b.w[0] - a.w[1]) * u for u in _shares(pts)]
+    return pts, widths, tangents
 
 
-def stem(p: Params) -> Part:
-    """Both stems: they cross at the X with their crests level, which OCCT's exact
+def sheath(p: Params) -> Part:
+    """The stem-like piece where the side stems branch off (the photo's leafy sheath;
+    the stem looks seamless): a band continuing the lower stem into the diagonal, in
+    their directions and at their widths at the joins."""
+    pts, widths, tangents = sheath_band(p)
+    return u_band(p, pts, widths, tangents)
+
+
+def diagonal(p: Params) -> Part:
+    """Both diagonals: they cross at the X with their crests level, which OCCT's exact
     fuse loses (tangent crests); fused with a fuzzy tolerance."""
-    left = u_band(p, *stem_band(p))
+    left = band(p, p.diagonal)
     return left.fuse(mirror(left, Plane.YZ), tol=p.cross_tol)
 
 
@@ -263,9 +290,9 @@ def branch_root(p: Params, parent: tuple[list[XY], list[float]], start: XY) -> X
 
 
 def inner_arm(p: Params) -> tuple[list[XY], list[float]]:
-    """The inner arm's path and widths, from a root on the stem's flank."""
+    """The inner arm's path and widths, from a root on the sheath piece's flank."""
     arm = p.inner_arm
-    root = branch_root(p, stem_band(p), arm.pts[0])
+    root = branch_root(p, sheath_band(p)[:2], arm.pts[0])
     pts = [root, *arm.pts]
     return pts, [arm.w[0] + (arm.w[1] - arm.w[0]) * a for a in _shares(pts)]
 
@@ -281,10 +308,9 @@ def inner_volute(p: Params) -> Part:
 
 
 def outer_volute(p: Params) -> Part:
-    """The volute that grows sideways out of the stem's flank (the photo's leafy
-    sheath; the stem itself runs on seamless)."""
+    """The volute that grows sideways out of the sheath piece's flank."""
     v = p.outer_volute
-    root = branch_root(p, stem_band(p), spiral_path(p, v)[0][0])
+    root = branch_root(p, sheath_band(p)[:2], spiral_path(p, v)[0][0])
     return volute(p, replace(v, run_in=(root,), run_in_w=v.w_k * v.r0 + v.w_0))
 
 
@@ -293,12 +319,12 @@ def arch(p: Params) -> Part:
 
 
 PARTS = {
-    "stem": stem, "top_arc": top_arc,
+    "lower_stem": lower_stem, "sheath": sheath, "diagonal": diagonal, "top_arc": top_arc,
     "upper_volute": upper_volute, "outer_volute": outer_volute,
     "inner_volute": inner_volute, "arch": arch,
 }
 #: parts that span the axis: placed once, not mirrored
-WHOLE = {"stem", "top_arc"}
+WHOLE = {"diagonal", "top_arc"}
 
 
 def parts(p: Params | None = None) -> dict[str, Part]:
