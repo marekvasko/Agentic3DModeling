@@ -9,12 +9,12 @@ numbers are fitted to the bands measured in the door's traced outline
 =============  =====================================================================
 part           shape
 =============  =====================================================================
-lower_stem     band: from the acanthus up to the ring under the sheath
-sheath         dome: the leaf collar that hides where the side stems branch off
-diagonal       band, both halves: from the sheath across the X into the calyx
+stem           band, both halves: one seamless stem from the acanthus up through
+               the sheath (where the side stems branch off) and on as the diagonal,
+               across the X into the calyx
 top_arc        band across the axis: the loop's free top arc
 upper_volute   volute with a run-in from under the calyx, and the stalk under it
-outer_volute   volute, out of the sheath sideways
+outer_volute   volute, growing sideways out of the stem's flank
 inner_volute   volute, branching off the inner arm, which runs to the axis
 arch           band: the small arch over the sheath, outer volute to diagonal
 =============  =====================================================================
@@ -22,8 +22,7 @@ arch           band: the small arch over the sheath, outer volute to diagonal
 A **band** has a U section on a flat back (user: rounded, U-shaped since the back is
 flat): vertical sides up to ``wall_h``, a half-ellipse top up to ``top_h``, swept along
 a smooth curve, its width tapering from end to end. A **volute** is such a band along a
-log spiral, its end rounded by a domed eye; a **dome** has the U's profile all round, on an ellipse (the eyes,
-the sheath).
+log spiral, its end rounded by a domed eye; a **dome** has the U's profile all round, on an ellipse (the eyes).
 
 Coordinates: outline mm, the 300 mm motif with its axis at x = 0 (as the door's trace);
 parts are given for the left half, ``assembly()`` mirrors them. Back on Z = 0.
@@ -84,15 +83,6 @@ class Volute:
 
 
 @dataclass(frozen=True)
-class Dome:
-    """A domed ellipse: the U profile all round (see dome())."""
-
-    centre: XY                     # outline mm
-    rx: float                      # mm, semi-axis along x
-    ry: float                      # mm, semi-axis along y
-
-
-@dataclass(frozen=True)
 class Params:
     # --- the U section (user: rounded bands, U-shaped on the flat back)
     wall_h: float = 5.5            # mm, vertical sides up to here
@@ -137,8 +127,6 @@ class Params:
     top_arc: Band = Band(
         pts=((-20.5, 66.3), (-10.29, 68.05), (-0.18, 70.88), (10.19, 69.08), (20.3, 66.1)),
         w=(4.02, 4.02))
-    # --- the sheath: read off the photo (not fitted; see REQUIREMENTS A2)
-    sheath: Dome = Dome(centre=(-43.0, -47.0), rx=12.5, ry=13.5)
 
 
 # --------------------------------------------------------------------------------------
@@ -226,20 +214,24 @@ def volute(p: Params, v: Volute) -> Part:
 
 
 # --------------------------------------------------------------------------------------
-# Parts (left half; the diagonal and the top arc span the axis)
+# Parts (left half; the stem and the top arc span the axis)
 # --------------------------------------------------------------------------------------
-def lower_stem(p: Params) -> Part:
-    return band(p, p.lower_stem)
+def stem_band(p: Params) -> tuple[list[XY], list[float]]:
+    """The left stem's path and widths: the fitted lower stem, then the fitted diagonal.
+    The stem is seamless (user): it runs on through the sheath zone between them,
+    narrowing from the stem's width to the diagonal's, and the curve between the two
+    fitted pieces is the spline's own smooth join."""
+    a, b = p.lower_stem, p.diagonal
+    pts = list(a.pts) + list(b.pts)
+    widths = ([a.w[0] + (a.w[1] - a.w[0]) * s for s in _shares(a.pts)]
+              + [b.w[0] + (b.w[1] - b.w[0]) * s for s in _shares(b.pts)])
+    return pts, widths
 
 
-def sheath(p: Params) -> Part:
-    return dome(p, p.sheath.centre, p.sheath.rx, p.sheath.ry)
-
-
-def diagonal(p: Params) -> Part:
-    """Both diagonals: they cross at the X with their crests level, which OCCT's exact
+def stem(p: Params) -> Part:
+    """Both stems: they cross at the X with their crests level, which OCCT's exact
     fuse loses (tangent crests); fused with a fuzzy tolerance."""
-    left = band(p, p.diagonal)
+    left = u_band(p, *stem_band(p))
     return left.fuse(mirror(left, Plane.YZ), tol=p.cross_tol)
 
 
@@ -251,34 +243,49 @@ def upper_volute(p: Params) -> Part:
     return volute(p, p.upper_volute) + band(p, p.stalk)
 
 
-def outer_volute(p: Params) -> Part:
-    return volute(p, p.outer_volute)
-
-
-def branch_root(p: Params, parent: Band, start: XY) -> XY:
-    """Where a branch whose path begins at `start` leaves its parent band: on the
-    parent's flank, branch_start x its half-width from its centre line, towards
-    `start`."""
-    path = Spline(*parent.pts)
+def branch_root(p: Params, parent: tuple[list[XY], list[float]], start: XY) -> XY:
+    """Where a branch whose path begins at `start` leaves its parent band (points and
+    widths): on the parent's flank, branch_start x its half-width from its centre
+    line, towards `start`."""
+    pts, widths = parent
+    path = Spline(*pts)
     # nearest point of the parent's centre line, to 1/400 of its length
     k = min((i / 400 for i in range(401)),
             key=lambda u: (path.position_at(u * path.length, position_mode=PositionMode.LENGTH)
                            - Vector(*start, 0)).length)
     c = path.position_at(k * path.length, position_mode=PositionMode.LENGTH)
-    half = (parent.w[0] + (parent.w[1] - parent.w[0]) * k) / 2
+    at = _shares(pts)
+    j = min(bisect.bisect_right(at, k) - 1, len(pts) - 2)
+    half = (widths[j] + (widths[j + 1] - widths[j]) * (k - at[j]) / (at[j + 1] - at[j])) / 2
     d = math.dist((c.X, c.Y), start)
     return (c.X + (start[0] - c.X) * p.branch_start * half / d,
             c.Y + (start[1] - c.Y) * p.branch_start * half / d)
 
 
+def inner_arm(p: Params) -> tuple[list[XY], list[float]]:
+    """The inner arm's path and widths, from a root on the stem's flank."""
+    arm = p.inner_arm
+    root = branch_root(p, stem_band(p), arm.pts[0])
+    pts = [root, *arm.pts]
+    return pts, [arm.w[0] + (arm.w[1] - arm.w[0]) * a for a in _shares(pts)]
+
+
 def inner_volute(p: Params) -> Part:
-    """The inner arm (sheath to the axis) and the volute that branches off it, from
-    the arm's flank."""
+    """The inner arm (out of the stem's flank, to the axis) and the volute that
+    branches off it, from the arm's flank."""
     v = p.inner_volute
-    start = spiral_path(p, v)[0][0]
-    root = branch_root(p, p.inner_arm, start)
+    arm = inner_arm(p)
+    root = branch_root(p, arm, spiral_path(p, v)[0][0])
     v = replace(v, run_in=(root,), run_in_w=v.w_k * v.r0 + v.w_0)
-    return band(p, p.inner_arm) + volute(p, v)
+    return u_band(p, *arm) + volute(p, v)
+
+
+def outer_volute(p: Params) -> Part:
+    """The volute that grows sideways out of the stem's flank (the photo's leafy
+    sheath; the stem itself runs on seamless)."""
+    v = p.outer_volute
+    root = branch_root(p, stem_band(p), spiral_path(p, v)[0][0])
+    return volute(p, replace(v, run_in=(root,), run_in_w=v.w_k * v.r0 + v.w_0))
 
 
 def arch(p: Params) -> Part:
@@ -286,12 +293,12 @@ def arch(p: Params) -> Part:
 
 
 PARTS = {
-    "lower_stem": lower_stem, "sheath": sheath, "diagonal": diagonal, "top_arc": top_arc,
+    "stem": stem, "top_arc": top_arc,
     "upper_volute": upper_volute, "outer_volute": outer_volute,
     "inner_volute": inner_volute, "arch": arch,
 }
 #: parts that span the axis: placed once, not mirrored
-WHOLE = {"diagonal", "top_arc"}
+WHOLE = {"stem", "top_arc"}
 
 
 def parts(p: Params | None = None) -> dict[str, Part]:

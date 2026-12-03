@@ -7,10 +7,11 @@ model is those parts. The door loads it (`load_model("acroterion_parts")`) and s
 the parts into its front; that step is in the door's REQUIREMENTS.
 
 User decisions (in conversation):
-- The split: lower stem, upper stem (diagonal + the loop's top arc), sheath (where the
-  side stems branch off, hiding the joins), stalk + upper volute, outer volute, inner
-  arm + inner volute, the small arch, calyx + crown (in the door), acanthus (in the door,
+- The split: stem, the loop's top arc, stalk + upper volute, outer volute, inner arm +
+  inner volute, the small arch, calyx + crown (in the door), acanthus (in the door,
   traced, flat for now).
+- The stem is seamless: no round sheath. It runs from the acanthus up through the
+  sheath zone and on as the diagonal; the side stems grow out of its flanks.
 - Each part is a clean parametric shape (a volute is a true spiral), its few numbers
   fitted to the measured trace.
 - The parts live in a library model of their own (this one).
@@ -25,11 +26,11 @@ User decisions (in conversation):
 
 ## Assumptions
 - **A1** Each part is fitted to both halves of the trace and averaged (the right half mirrored), so it is symmetric. The trace is not: the upper volutes' eye centres differ by 3 mm between the halves, probably the photo's perspective. So the footprint test checks against the trace and its mirror image.
-- **A2** The sheath is a domed ellipse read off the photo by eye (centre (−43, −47), semi-axes 12.5 × 13.5 mm). It is not fitted: in the trace it merges with everything around it. The real sheath is a leafy cup.
+- **A2** The stem is the fitted lower stem and the fitted diagonal joined by the spline's own smooth curve through the sheath zone (nothing is fitted there: in the trace it merges with the side stems' roots). Its width changes from the stem's 15.8 mm to the diagonal's 11.7 mm across that join.
 - **A3** A band has one width, the median over the middle half of its length. At its ends it runs into other elements, which inflate the measured width, and a slope fitted on the middle alone was noise. The model can taper a band.
 - **A4** A volute's eye is the coil's rounded end (a dome as wide as the band), not a boss at the spiral's centre. The centre is open in the trace.
 - **A5** The U section (sides 5.5 mm, crest 10 mm) is a design choice, as in the door.
-- **A6** A branch (the inner volute) starts on its parent's flank, 0.6 × the parent's half-width out, so their crests cross instead of touching.
+- **A6** A branch starts on its parent's flank, 0.6 × the parent's half-width out, so their crests cross instead of touching: the outer volute and the inner arm on the stem, the inner volute on the inner arm.
 
 ## Modelling notes (OCCT)
 - Bands are lofted through U sections placed along the curve, not swept. OCCT's multisection sweep ignores the sections between its ends, or fails, when the width varies.
@@ -38,6 +39,5 @@ User decisions (in conversation):
 
 ## Open questions
 - [ ] Approve the parts against the photo (`docs/parts_over_photo.png`).
-- [ ] Sheath: model the leafy cup (its outline from the photo) instead of the disc?
 - [ ] Still to add: the bridge between the inner arms across the axis (about y −45), the small leaves at the stalks' foot, and the calyx leaves above the X.
 - [ ] Stitching into the door: the parts replace the traced relief between the acanthus and the calyx.
