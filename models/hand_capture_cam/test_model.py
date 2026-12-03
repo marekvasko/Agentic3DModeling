@@ -550,3 +550,27 @@ def test_r14_arms_have_room_to_flex_and_do_not_overstrain(comps):
 def test_r14_screws_still_hold_the_lid(printed):
     for x, _, z in M.pi_holes(P, L):
         assert _ivol(printed["lid"], _probe(x, L.D + P.lid_t / 2, z, 0.3)) == 0
+
+
+def test_r9_pcb_contact_only_on_the_datasheet_pads(printed):
+    """Every standoff that touches a PCB does so inside that PCB's bare pad (Pi 5: 5.8,
+    measured on the drawing; AI Camera: 4.75, brief; dart back PCB: 4.2) and keeps
+    pad_step clear of the board just outside the pad."""
+    body = printed["body"]
+    pi, ai, d = CP.pi5, CP.ai_camera, CP.dart
+    cases = [(M.pi_holes(P, L), pi.pad_d, -1)]                    # Pi underside, from front
+    ai_face = L.ai_back_y - ai.t
+    cases.append(([(x, ai_face, z) for x, _, z in M.ai_holes(P, L)], ai.pad_d, -1))
+    for holes, pad, side in cases:
+        for x, y, z in holes:
+            inside = pad / 2 - P.pad_margin - 0.15
+            outside = pad / 2 + 0.05
+            for ang in (0, 90, 180, 270):
+                c, s = math.cos(math.radians(ang)), math.sin(math.radians(ang))
+                assert _ivol(body, _probe(x + inside * c, y - 0.3, z + inside * s, 0.1)) > 0
+                for depth in (0.3, P.pad_step - 0.2):           # clear outside the pad
+                    assert _ivol(body, _probe(x + outside * c, y + side * depth,
+                                              z + outside * s, 0.1)) == 0
+    assert P.lid_standoff_d <= pi.pad_d - 2 * P.pad_margin        # Pi top side
+    assert P.post_d <= d.back_pad_d                               # dart back PCB
+    assert P.pad_step >= 1.0

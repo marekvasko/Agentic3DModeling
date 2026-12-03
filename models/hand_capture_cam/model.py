@@ -116,16 +116,17 @@ class Params:
     # wall >= 1.3, blind >= L + 1) at the tops of its 4 standoffs
     ai_insert_d: float = 3.2
     ai_insert_l: float = 3.0
-    ai_insert_wall: float = 1.3  # -> standoff 5.8 (the PCB's pads are 4.75; the sensor
-                                 # housing is 1.2 mm away)
+    ai_insert_wall: float = 1.3  # -> standoff 5.8, with a collar inside the PCB's 4.75 pad
+                                 # (pad_step high); the sensor housing is 1.2 mm away
     ai_insert_depth: float = 4.5 # blind hole: >= L + 1, and the M2 x 5 (4 past the PCB)
                                  # does not bottom out
     ai_screw_len: float = 5.0
 
     # --- Pi screws: M2.5 x screw_len, lid -> lid standoff -> Pi -> CNC Kitchen M2.5 x 4
     #     insert at the top of a front standoff (holds the Pi and the lid)
-    pi_standoff_d: float = 6.4   # front standoffs: insert wall 1.2 (poster 1.6); the Pi's
-                                 # bare pads are 6.0, so they reach 0.2 mm past them
+    pi_standoff_d: float = 6.4   # front standoffs: insert wall 1.2 (poster 1.6) ...
+    pad_margin: float = 0.1      # ... their top collar is the PCB's pad less this per side
+    pad_step: float = 1.0        # collar height: room for the parts round the pad
     pi_insert_d: float = 4.0     # hole for the M2.5 x 4 insert ...
     pi_insert_l: float = 4.0
     pi_insert_depth: float = 5.0 # ... blind hole >= L + 1
@@ -419,6 +420,16 @@ def strap_locs(p: Params, L: Layout) -> list[Location]:
 
 
 # ------------------------------------------------------------------------ helpers
+def _standoff(d: float, length: float, pad_d: float, p: Params) -> Part:
+    """Standoff along +Y from Y = 0, ``length`` long: diameter ``d``, its last
+    ``pad_step`` a collar that fits the PCB's bare pad (pad_d - 2 pad_margin)."""
+    along_y = Rot(-90, 0, 0)
+    body = along_y * Cylinder(d / 2, length - p.pad_step, align=UP)
+    collar = Pos(0, length - p.pad_step - p.fuse_overlap, 0) * along_y * Cylinder(
+        min(d, pad_d - 2 * p.pad_margin) / 2, p.pad_step + p.fuse_overlap, align=UP)
+    return body + collar
+
+
 def _box(x0, x1, y0, y1, z0, z1) -> Part:
     """Axis-aligned box between layout coordinates (one-off openings only)."""
     return Pos(x0, y0, z0) * Box(x1 - x0, y1 - y0, z1 - z0, align=(Align.MIN,) * 3)
@@ -484,11 +495,10 @@ def body(p: Params | None = None) -> Part:
             p.mount_insert_d / 2 + p.mount_insert_wall, L.mount_y - p.front_t + fo, align=UP))
     ai_len = L.ai_back_y - ai.t - p.front_t
     ai_posts = Pos(0, p.front_t - fo, 0) * Locations(*[(x, 0, z) for x, _, z in ai_holes(p, L)]) \
-        * (Rot(-90, 0, 0) * Cylinder(p.ai_insert_d / 2 + p.ai_insert_wall, ai_len + fo,
-                                     align=UP))
+        * _standoff(p.ai_insert_d + 2 * p.ai_insert_wall, ai_len + fo, ai.pad_d, p)
     pi_len = L.pi_y - p.front_t
     pi_posts = Pos(0, p.front_t - fo, 0) * Locations(*[(x, 0, z) for x, _, z in pi_holes(p, L)]) \
-        * (Rot(-90, 0, 0) * Cylinder(p.pi_standoff_d / 2, pi_len + fo, align=UP))
+        * _standoff(p.pi_standoff_d, pi_len + fo, p.parts.pi5.pad_d, p)
     tx, ty = tripod_axis(p)
     r = boss_r(p)
     boss_h = p.insert_len + p.insert_extra + p.boss_cap

@@ -428,6 +428,8 @@ class RaspberryPi5:
     t: float = 1.6             # PCB thickness (estimate, not on the drawing)
     corner_r: float = 3.0      # PCB corner radius (estimate)
     hole_d: float = 2.7        # 4 mounting holes
+    pad_d: float = 5.8         # bare pad round each, both sides (ring on the drawing,
+                               # measured at 1200 dpi): only this may touch a standoff
     hole_inset: float = 3.5    # hole centre from the -X edge and from both Y edges
     hole_pitch_x: float = 58.0
     hole_pitch_y: float = 49.0
@@ -602,6 +604,7 @@ class AiCamera:
     t: float = 1.0
     corner_r: float = 1.0      # (estimate)
     hole_d: float = 2.2
+    pad_d: float = 4.75        # pad round each hole (brief: "ø4.75")
     hole_pitch_x: float = 21.0
     hole_pitch_y: float = 12.5
     hole_top_inset: float = 2.0
