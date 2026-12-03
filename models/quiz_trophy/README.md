@@ -19,7 +19,15 @@ waist and widens again into a cup that the two strands climb to the rim.
 
 ## Print
 
-- PLA, 0.4 mm nozzle, 0.2 mm layers, 3 perimeters, 10–15 % infill. About 160 g.
+- PLA, 0.4 mm nozzle, 0.2 mm layers, 3 perimeters, 10–15 % infill.
+- **Print time: about 13 h, 146 g of PLA** (OrcaSlicer 2.5.3 estimate for the Ender 3 S1,
+  no supports, `uv run python -m tools.slice_check quiz_trophy`). Orca reports no floating
+  regions without supports. Turning on auto supports everywhere would add towers up to
+  the rungs and the rim balls: 16 h 21 min, 165 g, and support to break out of the helix,
+  so leave them off.
+- It is tall (235 mm) and the helix is slender: print the helix and cup a bit slower
+  (outer walls ≈ 60 mm/s) to avoid shaking the strands, and keep the default minimum
+  layer time (the strand layers are small).
 - The base and its plaque need no support. The strands climb at 50° on the stem and
   ≥ 46° everywhere else (also where they leave the base's top edge); the cup's outside is
   never more than 25° from vertical and the cone under the cup ends on a rung, so none

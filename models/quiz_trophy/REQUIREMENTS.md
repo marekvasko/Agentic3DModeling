@@ -57,8 +57,8 @@ the flat top with a fillet, so it is smooth and has no sharp edge."
 - **A2 Helix angle 50°** (`helix_angle`): the strands print without support. 46–52° work
   with these shapes (lower: refused, too flat where base and cup lean; above 52° the
   swept surface's facets twist at the waist).
-- **A3 Wording** "QUIZ 2026" / "ORGANIZERS" (`title`, `awarded_to`) until the names are
-  known.
+- **A3 Wording** "QUIZ 2026" / "ORGANIZERS" (`title`, `awarded_to`): the user decided to
+  keep it so, without names.
 - **A4 Logo on the plaque**, above the names.
 - **A5 Size**: 235 mm high, base Ø 112 mm (user: narrower than the Ø 132 before), cup
   Ø 80 mm, waist Ø 16 (strand centres; the user asked for a thicker waist than the Ø 12
@@ -86,6 +86,14 @@ the flat top with a fillet, so it is smooth and has no sharp edge."
   edge, where the cone is narrowest; `helix_phase` sets strand A's angle there, and
   `plaque_gap()` checks the clearance over the plaque's whole height (and the bottom
   balls). `Params` refuses a layout where a strand would run over the plaque.
+- **Slice check** (`uv run python -m tools.slice_check quiz_trophy`, OrcaSlicer 2.5.3,
+  Ender 3 S1, PLA, 0.20 mm, `slice.json`):
+  `PASS quiz_trophy/trophy`. Without supports (as designed): **12 h 58 min, 146 g**,
+  1177 layers, no Orca warnings (no floating cantilevers or regions). With Orca's auto
+  supports at 45° everywhere: 16 h 21 min, 165 g, 15 cm³ of support, mostly towers up to
+  the rungs and to the two balls under the rim; not needed, see README "Print".
+  Overhang walls (small, 43 mm³): the undersides of the plaque's relief and the bottom
+  balls (Z 10–48), each rung (Z 83–147, the bridges of R5) and the top balls (Z 223).
 - The balls' poles and the cone tips are cut flat by 0.05 mm (`pole_flat`): OCCT meshes a
   point there as an open edge, and the STL would not be watertight.
 - Above `helix_angle` ≈ 52° the swept strand stays round (sections checked) and
@@ -93,7 +101,7 @@ the flat top with a fillet, so it is smooth and has no sharp edge."
   frame turns fast there. Not a geometric overhang, but outside what the tests accept.
 
 ## Open questions
-1. Who is it awarded to (names)? Is "QUIZ 2026" the right title line?
+1. ~~Who is it awarded to?~~ The user keeps "ORGANIZERS" / "QUIZ 2026", no names.
 2. Size OK (235 mm high, base Ø 112)? Waist thick enough (Ø 16)? Names up to ≈ 12 capitals enough (else: two lines for the names)?
 3. Rungs as bridges (up to 21 mm) OK, or a central spindle?
 4. ~~Two parts or one piece?~~ One piece, now that the helix runs into the base.
