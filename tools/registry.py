@@ -11,12 +11,15 @@ Optionally it may expose ``ASSEMBLY`` -> callable returning a dict of
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 from types import ModuleType
 
 ROOT = Path(__file__).resolve().parent.parent
-MODELS_DIR = ROOT / "models"
+# MODELS_DIR in the environment points the tools at another checkout's models: the model
+# registry builds every commit's models with its own copy of these tools.
+MODELS_DIR = Path(os.environ.get("MODELS_DIR") or ROOT / "models")
 
 
 def model_names() -> list[str]:

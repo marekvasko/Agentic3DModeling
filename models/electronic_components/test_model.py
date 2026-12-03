@@ -14,6 +14,11 @@ MODULES = [P.xiao, P.radar, P.display, P.bme]
 DOCS = Path(__file__).parent / "docs"
 
 
+def _r(xy):
+    """A point rounded for set comparison."""
+    return (round(xy[0], 6), round(xy[1], 6))
+
+
 @pytest.fixture(scope="module")
 def cat():
     return M.catalogue(P)
@@ -51,6 +56,17 @@ def test_r3_pins_on_a_2p54_grid_inside_the_pcb(c):
 def test_r3_pin_counts_and_positions():
     assert len(P.xiao.pins()) == 14 and len(P.radar.pins()) == 5
     assert len(P.display.pins()) == 7 and len(P.bme.pins()) == 4
+    # order (enclosures index pins()): rows run from -X; the XIAO lists its -X row first,
+    # each row from -Y upwards
+    for c in (P.radar, P.display, P.bme, P.battery_header):
+        row = [x for x, _ in c.pins()]
+        assert row == sorted(row) and len(set(row)) == len(row), c.name
+    xp = P.xiao.pins()
+    left, right = xp[:7], xp[7:]
+    assert all(x < 0 for x, _ in left) and all(x > 0 for x, _ in right)
+    for side in (left, right):
+        ys = [y for _, y in side]
+        assert ys == sorted(ys) and len(set(ys)) == 7
     xs = sorted({round(x, 3) for x, _ in P.xiao.pins()})
     assert xs[1] - xs[0] == pytest.approx(15.24)
     top = max(y for _, y in P.xiao.pins())
@@ -60,6 +76,17 @@ def test_r3_pin_counts_and_positions():
     assert P.radar.w / 2 - rx[-1] == pytest.approx(8.22)
     dx = sorted(x for x, _ in P.display.pins())
     assert dx[0] + P.display.w / 2 == pytest.approx(6.27)
+
+
+def test_r3_a_module_without_pins_still_builds():
+    for c in (dataclasses.replace(P.xiao, pins_per_side=0), dataclasses.replace(P.radar, n_pins=0),
+              dataclasses.replace(P.display, n_pins=0), dataclasses.replace(P.bme, n_pins=0)):
+        assert c.pins() == []
+        assert bbox(M.module(c)) == pytest.approx(bbox(M.module(c, header=False)))
+        assert len(M.outline(c).faces()[0].inner_wires()) == len(c.holes())
+    j = dataclasses.replace(P.battery_header, n_pins=0)
+    assert j.pins() == []
+    assert bbox(M.jst_header(j)) == pytest.approx((j.w, j.l, j.h))
 
 
 def test_r4_display_window_geometry():
@@ -88,6 +115,13 @@ def test_r6_perfboard_grid(cat):
     x0, y0 = b.hole_xy(0, 0)
     x1, y1 = b.hole_xy(b.cols - 1, b.rows - 1)
     assert (x0, y0) == pytest.approx((-x1, -y1))                 # centred grid
+    grid = [(loc.position.X, loc.position.Y) for loc in b.grid_holes()]   # as modelled
+    assert len(grid) == b.cols * b.rows
+    assert set(map(_r, grid)) == {_r(b.hole_xy(c, r)) for c in range(b.cols) for r in range(b.rows)}
+    mounts = [(loc.position.X, loc.position.Y) for loc in b.mount_holes()]
+    assert len(mounts) == 4
+    assert all(b.w / 2 - abs(x) == pytest.approx(b.mount_inset)
+               and b.l / 2 - abs(y) == pytest.approx(b.mount_inset) for x, y in mounts)
     full = cat["perfboard_40x60"]
     assert len(full.faces().sort_by()[0].inner_wires()) == 14 * 20 + 4
     snapped = M.perfboard(b, snap_rows=(0, 18))
@@ -109,17 +143,31 @@ def test_r7_bodies_are_valid_and_sized_from_params(cat):
         assert bbox(bare)[2] == pytest.approx(c.top_h)
     assert bbox(cat["lipo_104050"]) == pytest.approx(
         (P.battery.w, P.battery.l_total, P.battery.t), abs=0.01)
+    for t in (4.0, 12.0):    # the protection PCB scales with the cell, never pokes out
+        thin = M.battery(dataclasses.replace(P.battery, t=t))
+        assert thin.bounding_box().min.Z == pytest.approx(0) and bbox(thin)[2] == pytest.approx(t)
 
 
 def test_r7_antenna_and_bme_follow_the_users_ruler_photos(cat):
     a = P.antenna
     assert (a.w, a.l) == pytest.approx((20.0, 42.0))                 # photo 08
+    assert a.cable_l == pytest.approx(70.0)                          # user measured
     assert bbox(cat["fpc_antenna"]) == pytest.approx((a.w, a.l, a.t + a.feed_h), abs=0.01)
     assert abs(a.feed_cx) + a.feed_w / 2 < a.w / 2 and abs(a.feed_cy) + a.feed_l / 2 < a.l / 2
     b = P.bme
     assert (b.w, b.l) == pytest.approx((10.5, 13.0))                 # photo 09
     assert b.hole_cx > 0 > b.sensor_cx      # VIN-side hole, SDA-side sensor (parts up)
     assert b.hole_cy == pytest.approx(b.sensor_cy)                   # side by side
+
+
+def test_r7_battery_header_is_the_jst_ph_side_entry(cat):
+    j = P.battery_header
+    assert (j.w, j.l, j.h, j.pitch) == pytest.approx((5.9, 7.6, 4.8, 2.0))   # JST PH sheet
+    x, y, z = bbox(M.jst_header(j))
+    assert (x, y, z) == pytest.approx((j.w, j.l, j.h + j.pin_len), abs=0.01)
+    assert bbox(cat["jst_ph_s2b"])[1] == pytest.approx(j.l + j.plug_out, abs=0.01)
+    (x0, _), (x1, _) = j.pins()
+    assert x1 - x0 == pytest.approx(2.0) and j.pitch != P.board.pitch       # off the grid
 
 
 def test_r8_outline_sketches():
@@ -130,6 +178,9 @@ def test_r8_outline_sketches():
         assert bbox2d(sk[c.name]) == pytest.approx((c.w, c.l), abs=0.01)
         holes = sk[c.name].faces()[0].inner_wires()
         assert len(holes) == len(c.pins()) + len(c.holes())
+    # the exported board outline is the sketch the 3D board is extruded from
+    assert sk["perfboard_40x60"].area * P.board.t == pytest.approx(
+        M.perfboard(P.board).volume, rel=1e-9)
 
 
 def test_r9_every_component_is_sourced_and_drawn(cat):

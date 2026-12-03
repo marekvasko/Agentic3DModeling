@@ -565,3 +565,49 @@ def test_r16_legacy_tongue_mount_still_builds():
         assert_single_body(part)
     with pytest.raises(ValueError):
         M.tongue_t(M.Params(mount="magnet_holders"))
+
+
+# --- modelling hygiene (AGENTS.md 3a) --------------------------------------------------
+def _sym_diff(a, b) -> float:
+    """Area (sketches) or volume (solids) of the symmetric difference of two shapes."""
+    def measure(s):
+        if s is None:
+            return 0.0
+        return s.area if isinstance(a, Sketch) else sum(x.volume for x in s.solids())
+    return measure(a - b) + measure(b - a)
+
+
+def test_r3_foils_stay_symmetric_for_any_count_and_phase():
+    """The left oculus / roundel is the mirror image of the right one, not a translated
+    copy: a foil count or phase without left-right symmetry keeps the door symmetric."""
+    v = M.Params(oculus_foils=5, oculus_foil_phase=30.0, roundel_foils=4,
+                 roundel_foil_phase=20.0)
+    fe = M.front_elevation(v)
+    assert _sym_diff(mirror(fe, Plane.YZ), fe) < 1.0   # mm2; translated copies: > 300
+
+
+@pytest.mark.parametrize("change", [{"cut_overshoot": 0.3}, {"cut_overshoot": 3.0},
+                                    {"fuse_overlap": 0.001}, {"fuse_overlap": 0.05}])
+def test_modelling_params_do_not_change_the_shape(change):
+    """cut_overshoot and fuse_overlap only say how far boolean operands reach past /
+    into what they meet: the sketches and the parts must not depend on them. (Checked on
+    the sketches and the cheap solids: holders of both mounts, door back with its
+    pockets; the moulded front is built from the checked front elevation.)"""
+    def shapes(p):
+        legacy = M.Params(gap_tb=4.5, mount="magnet_holders",
+                          cut_overshoot=p.cut_overshoot, fuse_overlap=p.fuse_overlap)
+        out = dict(M.sketches(p))
+        for tag, q in (("ledge", p), ("tongue", legacy)):
+            out.update({f"{tag}/{k}": h for k, h in M.mount(q).parts.items()})
+            out[f"{tag}/door_back"] = M._envelope(q).cut(*M.mount(q).door_cuts)
+        return out
+
+    ref, got = shapes(P), shapes(M.Params(**change))
+    assert set(ref) == set(got)
+    for name, a in ref.items():
+        b = got[name]
+        size = a.area if isinstance(a, Sketch) else a.volume
+        # boolean noise is ~1e-7 relative; a real dependence moves at least 1e-4
+        assert _sym_diff(a, b) <= 1e-6 * size, (name, change)
+        assert a.bounding_box().min == b.bounding_box().min, (name, change)
+        assert a.bounding_box().max == b.bounding_box().max, (name, change)

@@ -41,6 +41,37 @@ def test_thin_regions():
     assert thin_regions(sharp, 1.2)
 
 
+def test_thin_regions_at_placed_circles():
+    """A circle placed with a Location is checked where it is (its offset used to land
+    at twice its centre, so webs next to round holes were never seen)."""
+    from build123d import Ellipse, GridLocations, Rot
+
+    from tools.sketch import _offset_wire
+
+    for hole in (Pos(-45, -30) * Circle(1.7), Rot(0, 0, 30) * Pos(-45, -30) * Circle(1.7)):
+        wire = hole.faces()[0].outer_wire()
+        grown = _offset_wire(wire, 0.6, arc=False)[0]
+        assert tuple(grown.bounding_box().center()) == pytest.approx(
+            tuple(wire.bounding_box().center()), abs=1e-6)
+        assert grown.bounding_box().size.X == pytest.approx(2 * (1.7 + 0.6), abs=1e-6)
+
+    tiny = (Pos(3, 2) * Circle(0.5)).faces()[0].outer_wire()
+    assert _offset_wire(tiny, -0.6, arc=True) == []      # vanishes (OCCT itself crashes here)
+    oval = (Pos(10, 3) * Rot(0, 0, 30) * Ellipse(3, 2)).faces()[0].outer_wire()
+    assert tuple(_offset_wire(oval, 0.5, arc=False)[0].center()) == pytest.approx((10, 3, 0), abs=1e-3)
+
+    plate = Sketch() + Rectangle(100, 70)
+    assert_min_feature_width(plate - Pos(-24, 0) * Circle(1.7), 1.2)
+    assert_min_feature_width(plate - GridLocations(30, 20, 2, 2) * Circle(1.7), 1.2)
+    with pytest.raises(AssertionError):             # 0.5 mm web to the edge
+        assert_min_feature_width(plate - Pos(-47.8, 0) * Circle(1.7), 1.2)
+    # 0.6 mm web between two holes: a neck shorter than the default extent (2 * w), so
+    # it is only reported when asked for short regions - and then between the holes
+    close = plate - GridLocations(4, 0, 2, 1) * Circle(1.7)
+    lost = thin_regions(close, 1.2, min_extent=0.3)
+    assert any(abs(f.center().X) < 0.1 and abs(f.center().Y) < 0.1 for f in lost)
+
+
 def test_section_2d():
     box = Box(10, 20, 30, align=Align.MIN)
     sec = section_2d(box, Plane.YZ.offset(5))
