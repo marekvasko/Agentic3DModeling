@@ -126,8 +126,8 @@ class Params:
     usbc_plug_w: float = 12.5    # USB-C plug overmold (typical)
     usbc_plug_t: float = 7.0
     usbc_plug_len: float = 25.0  # ... length below the receptacle mouth (reference)
-    sd_window_w: float = 16.0    # microSD access window along the card edge (Z)
-    sd_clear: float = 1.0        # round the card (Y)
+    sd_margin: float = 2.0       # microSD / power-button opening beyond the parts (Z)
+    sd_clear: float = 1.0        # ... in front of the card (Y)
 
     # --- vents
     vent_w: float = 2.0          # slot width (bridged when printed: keep small)
@@ -293,13 +293,14 @@ def usbc_window(p: Params, L: Layout) -> tuple[float, float, float, float]:
 
 
 def sd_window(p: Params, L: Layout) -> tuple[float, float, float, float]:
-    """(y0, y1, z0, z1) of the +X wall opening at the microSD card. It runs out to the
-    back rim: the card (sticking out of the board) slides in with the Pi, and the opening
-    needs no bridge when printed."""
-    b = p.parts.pi5.block("micro_sd")
-    zc = L.pi_z + b.cy
-    return (L.pi_y + b.z0 - p.sd_clear, L.D,
-            zc - p.sd_window_w / 2, zc + p.sd_window_w / 2)
+    """(y0, y1, z0, z1) of the +X wall opening at the microSD card and the power button.
+    It runs out to the back rim: the card (sticking out of the board) slides in with the
+    Pi, and the opening needs no bridge when printed."""
+    pi = p.parts.pi5
+    bs = [pi.block("micro_sd"), pi.block("power_button")]
+    return (L.pi_y + pi.block("micro_sd").z0 - p.sd_clear, L.D,
+            L.pi_z + min(b.y0 for b in bs) - p.sd_margin,
+            L.pi_z + max(b.y1 for b in bs) + p.sd_margin)
 
 
 def side_vent_zs(p: Params, L: Layout) -> list[float]:

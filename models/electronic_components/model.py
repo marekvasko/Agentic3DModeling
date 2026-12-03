@@ -468,6 +468,16 @@ class RaspberryPi5:
     pcie_y0: float = 24.8
     pcie_y1: float = 35.4
     pcie_h: float = 2.0        # (estimate)
+    poe_x0: float = 58.9       # 2 x 2 PoE header (scaled from the drawing) ...
+    poe_x1: float = 64.0
+    poe_y0: float = 6.8
+    poe_y1: float = 11.9
+    poe_h: float = 8.5         # ... with pins (estimate)
+    button_y0: float = 17.0    # power button on the -X edge (centre 18.4 on the drawing)
+    button_y1: float = 19.8
+    button_x1: float = 2.4     # ... reaches this far in from the edge (estimate)
+    button_out: float = 0.6    # ... and sticks out of the edge (estimate)
+    button_h: float = 2.0      # (estimate; under the cooler edge)
     sd_out: float = 2.5        # microSD card beyond the -X edge (underside; estimate)
     sd_x1: float = 14.0        # socket inner end from the -X edge (estimate)
     sd_y: float = 28.0         # card centre from the -Y edge (estimate)
@@ -514,6 +524,10 @@ class RaspberryPi5:
                  self.mount_holes()[1][1] + self.gpio_w / 2, t, self.gpio_h),
             span("pcie_ffc", -self.w / 2, self._x(self.pcie_x1), self._y(self.pcie_y0),
                  self._y(self.pcie_y1), t, self.pcie_h),
+            span("poe", self._x(self.poe_x0), self._x(self.poe_x1), self._y(self.poe_y0),
+                 self._y(self.poe_y1), t, self.poe_h),
+            span("power_button", -self.w / 2 - self.button_out, self._x(self.button_x1),
+                 self._y(self.button_y0), self._y(self.button_y1), t, self.button_h),
             span("micro_sd", -self.w / 2 - self.sd_out, self._x(self.sd_x1),
                  self._y(self.sd_y) - self.sd_w / 2, self._y(self.sd_y) + self.sd_w / 2,
                  -self.under_h, self.under_h),

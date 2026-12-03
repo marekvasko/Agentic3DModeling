@@ -167,7 +167,7 @@ def test_r4_grille_is_open_through_the_lid(printed):
 
 def test_r4_exhaust_slots_beside_the_cooler_fins(printed):
     zs = M.side_vent_zs(P, L)
-    assert len(zs) >= 6
+    assert len(zs) >= 5
     y = (P.side_vent_y0 + P.side_vent_y1) / 2
     for z in zs:
         assert _ivol(printed["body"], _probe(L.x1 + P.wall / 2, y, z, 0.3)) == 0
@@ -233,10 +233,13 @@ def test_r6_usb_c_power_from_below(printed):
     assert _ivol(printed["body"], plug) < EPS   # ... without touching the case
 
 
-def test_r6_microsd_card_reachable(printed):
+def test_r6_microsd_card_and_power_button_reachable(printed):
     b = CP.pi5.block("micro_sd")
     x, y, z = M.pi_pt(L, b.x0, b.cy, b.z0 + b.h / 2)
     assert x > L.x1                                       # the card reaches into the wall
+    assert _ivol(printed["body"], _probe(L.x1 + P.wall / 2, y, z)) == 0
+    btn = CP.pi5.block("power_button")                    # safe shutdown: button reachable
+    _, y, z = M.pi_pt(L, btn.x0, btn.cy, btn.z0 + btn.h / 2)
     assert _ivol(printed["body"], _probe(L.x1 + P.wall / 2, y, z)) == 0
 
 
