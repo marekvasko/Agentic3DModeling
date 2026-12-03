@@ -22,16 +22,22 @@ a:hover { text-decoration: underline; }
 .muted { color: var(--muted); }
 code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .92em; }
 
+/* The top bar is one flow: every crumb, chip, link and button is an item of the same
+   wrapping flex row (the group wrappers are display: contents), in document order. Items
+   never overlap; when the row is too narrow the next item moves to a new line, at every
+   width the same way. The buttons stay together and keep to the right of their line. */
 .top {
   position: sticky; top: 0; z-index: 2000; min-height: 52px;
-  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 6px 20px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
   padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line);
 }
-.bar-left, .bar-center, .bar-right, #crumbs, #bar-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.bar-center { justify-content: center; flex-wrap: wrap; gap: 6px 14px; font-size: 14px; }
-.bar-right { justify-content: flex-end; }
+.bar-left, .bar-center, #crumbs { display: contents; }
+.top > * > *, .top #crumbs > * { flex: none; white-space: nowrap; }
+.bar-center { font-size: 14px; }
+.bar-right { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
+#bar-actions { display: contents; }
 .top .brand { font-weight: 650; color: var(--text); white-space: nowrap; }
-.top .sep { color: var(--muted); opacity: .6; }
+.top .sep { color: var(--muted); opacity: .6; margin: 0 -4px; }   /* "a / b": closer than the gap between items */
 .top .model { color: var(--text); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
 .icon { display: inline-flex; flex: none; }
 .icon svg { width: 1.050em; height: 1.050em; }
@@ -57,11 +63,6 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monosp
 .menu-row .mono, .menu-row .chips { display: inline-flex; align-items: center; gap: 6px; }
 .menu-row .msg { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 900px) {
-  .top { display: flex; flex-wrap: wrap; }
-  .bar-left { flex: 1 1 0; flex-wrap: wrap; }
-  #crumbs { flex-wrap: wrap; }
-  .bar-right { flex: 0 0 auto; margin-left: auto; }
-  .bar-center { order: 3; flex: 1 1 100%; justify-content: flex-start; }
   /* version menu: as wide as the screen instead of hanging off the picker */
   .pickwrap { position: static; }
   .menu { left: 16px; right: 16px; top: calc(100% + 6px); width: auto; max-width: none; }
@@ -305,7 +306,6 @@ body.fixed .viewer { min-height: 0; overflow: hidden; }
 @media (max-width: 600px) {
   .bar-left:has(#crumbs:not(:empty)) .brand { display: none; }   /* model page: room for the model name */
   .top #crumbs > .sep { display: none; }
-  #crumbs { flex-wrap: nowrap; }
   .picker { padding: 4px 6px; }
   .morebar .sec { padding: 0 8px; }
   .morebar .sec .label { display: none; }
@@ -317,7 +317,7 @@ body.fixed .viewer { min-height: 0; overflow: hidden; }
   .top { padding: 6px 12px; gap: 6px 8px; }
   .top .btn .label { display: none; }           /* icon-only Download / API */
   .top .btn { padding: 7px 9px; }
-  .bar-center { font-size: 13px; gap: 4px 10px; }
+  .bar-center { font-size: 13px; }
   main { padding: 10px 8px 64px; }
   .drawer { left: 8px; right: 8px; }
 }
