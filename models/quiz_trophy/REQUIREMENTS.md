@@ -31,7 +31,7 @@ the flat top with a fillet, so it is smooth and has no sharp edge."
 | Helix | two round strands (Ø 6), each **one circle swept along one path** (`strand_path()`, Frenet frame); the second is the first turned 180°. The path starts in a Ø 8 ball low on the base cone, runs **up the cone 1.8 mm proud of it**, leaves it where the cone turns into the top's fillet (55 mm; the fillet falls away under it) and curves in (40 mm, slope continuous) to the **waist, Ø 16 at 99 mm**, **widens along the stem** (8 → 15 mm radius over 60 mm) and runs **up the cup 1.8 mm proud of it** to a Ø 8 ball 7 mm under the rim. The strand turns at the stem's rate (r·dθ/dz = cot 50°) except where base or cup lean so far that it would climb flatter than 46°; there it turns just slowly enough to keep 46°. ≈ 0.5 turns from the base to the waist, 0.72 on the stem, 0.36 on the cup. At the plaque's top edge strand A is at +16° (the sides), so both strands and their balls stay ≥ 7 mm clear of the plaque |
 | Rungs | 10, horizontal through the axis every 7 mm (one at the waist), wherever the strands are ≤ 22 mm apart, as in DNA: a revolved Ø 3 rod whose ends **flare smoothly** (S-curve, tangent at both ends) to Ø 5.2 at the strand's centre line; the flare ends 2.5 mm outside the strand's surface on every rung, leaving ≥ 1.5 mm of straight rod on the shortest. Free spans 10–21 mm |
 | Cup | a **revolve**: an 18 mm neck that continues the stem's cone (same radius and slope) and opens out, then a rounded (convex) bowl up to the rim (Ø 80, slightly flared); slope continuous, at most 25° from vertical. Wall 2.8 mm (≥ 2.0 mm normal to the surface), round rim, floor 20 mm above its foot, holds ≈ 150 ml. Under it a cone (36°) from its foot down to its tip on a rung |
-| Print | PLA, 0.2 mm layers, standing on the base, no supports except under the rungs (bridges, R5). 376 cm³ (the base is solid: with 15 % infill ≈ 160 g) |
+| Print | **PETG** (user), 0.2 mm layers, standing on the base, no supports except under the rungs if they do not bridge (R5). 376 cm³; with 15 % infill ≈ 154 g, about 13 h 20 min (slice check) |
 
 ![preview](docs/preview.png)
 ![plaque](docs/plaque.png)
@@ -70,7 +70,7 @@ the flat top with a fillet, so it is smooth and has no sharp edge."
   guard allows (35 mm is refused).
 - **A6 Rungs as bridges**, between the strands wherever they are ≤ 22 mm apart (not
   low over the base, where they spread wider).
-- **A7 PLA**, 0.4 mm nozzle, 0.2 mm layers.
+- **A7 PETG** (user's material), 0.4 mm nozzle, 0.2 mm layers.
 
 ## Notes
 - **Fold guard.** The strands are Frenet sweeps: the round section follows the path's
@@ -87,10 +87,10 @@ the flat top with a fillet, so it is smooth and has no sharp edge."
   `plaque_gap()` checks the clearance over the plaque's whole height (and the bottom
   balls). `Params` refuses a layout where a strand would run over the plaque.
 - **Slice check** (`uv run python -m tools.slice_check quiz_trophy`, OrcaSlicer 2.5.3,
-  Ender 3 S1, PLA, 0.20 mm, `slice.json`):
-  `PASS quiz_trophy/trophy`. Without supports (as designed): **12 h 58 min, 146 g**,
+  Ender 3 S1, PETG, 0.20 mm, `slice.json`):
+  `PASS quiz_trophy/trophy`. Without supports (as designed): **13 h 20 min, 154 g**,
   1177 layers, no Orca warnings (no floating cantilevers or regions). With Orca's auto
-  supports at 45° everywhere: 16 h 21 min, 165 g, 15 cm³ of support, mostly towers up to
+  supports at 45° everywhere: 16 h 31 min, 173 g, 15 cm³ of support, mostly towers up to
   the rungs and to the two balls under the rim; not needed, see README "Print".
   Overhang walls (small, 43 mm³): the undersides of the plaque's relief and the bottom
   balls (Z 10–48), each rung (Z 83–147, the bridges of R5) and the top balls (Z 223).
