@@ -25,7 +25,8 @@ Printed parts
     ``dart_mount``  plate behind the dart: the dart's own 4 back-PCB screws (longer ones)
               go through it into the dart's housing; it screws onto 4 standoffs on the
               inside of the front wall (M2.5 into heat-set inserts). The dart + mount go in
-              from the open back, the collar through the front wall. Prints flat.
+              from the open back; the dart's square housing sits in a square cutout of the
+              front wall, its front face flush with the case's. Prints flat.
 
 Frame (assembly): X = width (centred), Y = depth (front face at 0, +Y backwards),
 Z = up (bottom face at 0). ``build()`` turns each part onto the bed.
@@ -90,8 +91,7 @@ class Params:
     baseline: float = 48.0       # optical axis of the dart to that of the AI Camera (X):
                                  # keeps the dart's lens out of the AI Camera's view
     lens_dz: float = 0.0         # lens line above the middle of the inner height
-    collar_fit: float = 0.25     # play round the dart's CS collar in the front wall
-    dart_gap: float = 0.2        # dart's front face to the front wall's inner face
+    dart_fit: float = 0.2        # play round the dart's housing in the front-wall cutout
     usb_side_clear: float = 0.3  # dart's USB socket to the -X inner wall (it slides in)
     # --- dart mount: behind the dart's back PCB, on its 4 screw pads
     mount_t: float = 2.5         # plate
@@ -99,8 +99,9 @@ class Params:
     post_d: float = 4.0          # posts on the PCB pads (pads are 4.2)
     dart_screw_d: float = 2.4    # clearance for the dart's back screws (holes are 2.08)
     io_clear: float = 0.5        # window round the dart's I/O socket
-    mount_dz: float = 18.5       # mount screws above / below the dart's axis ...
-    mount_dx: float = 18.8       # ... and beside it (+X side), at +-mount_side_dz
+    mount_dz: float = 19.5       # mount screws above / below the dart's axis ...
+    mount_dx: float = 19.5       # ... and beside it (+X side), at +-mount_side_dz; their
+                                 # standoffs keep 1.2 mm of front wall to the cutout
     mount_side_dz: float = 12.0
     mount_arm: float = 7.0       # width of the arms from the plate to the screw pads
     mount_screw_d: float = 2.9   # M2.5 clearance (mount screws, M2.5 x 6)
@@ -217,7 +218,7 @@ def layout(p: Params = Params()) -> Layout:
     inner_h = p.pi_bottom_gap + pi.l + p.pi_top_gap
     x0 = -inner_w / 2
     z0 = p.wall
-    dart_y = p.front_t + p.dart_gap
+    dart_y = 0.0                     # housing front face flush with the case's front face
     mount_y = dart_y + dart.body_len + dart.back_len + p.mount_gap
     pi_y = max(mount_y + p.mount_t + p.bay_gap + pi.under_h,
                p.front_t + 2 * boss_r(p) + p.bay_gap)           # Pi clear of the tripod boss
@@ -455,8 +456,10 @@ def body(p: Params | None = None) -> Part:
 
     # --- cutters (one cut)
     along_y = Rot(-90, 0, 0)                  # Cylinder axis Z -> +Y
-    collar = Pos(L.dart_x, -os, L.lens_z) * along_y * Cylinder(
-        p.parts.dart.collar_d / 2 + p.collar_fit, p.front_t + 2 * os, align=UP)
+    hw = p.parts.dart.w / 2 + p.dart_fit
+    hh = p.parts.dart.l / 2 + p.dart_fit
+    cutout = _box(L.dart_x - hw, L.dart_x + hw, -os, p.front_t + os, L.lens_z - hh,
+                  L.lens_z + hh)
     ins_depth = p.mount_insert_l + p.insert_extra            # blind, from the post's top
     mount_ins = Pos(0, L.mount_y - ins_depth, 0) * Locations(
         *[(x, 0, z) for x, z in mount_screws(p, L)]) * (along_y * Cylinder(
@@ -484,7 +487,7 @@ def body(p: Params | None = None) -> Part:
     side_vents = Pos(L.x1 + p.wall / 2, (p.side_vent_y0 + p.side_vent_y1) / 2, 0) \
         * Locations(*[(0, 0, z) for z in side_vent_zs(p, L)]) * side_slot
     cutters = [
-        collar, *mount_ins, window, insert,
+        cutout, *mount_ins, window, insert,
         # a loop, not a pattern: the port slots differ in size
         *[_box(xw0, xw1, y0, y1 + os, z0, z1) for y0, y1, z0, z1 in port_windows(p, L)],
         _slot_in(xw0, xw1, dy0, dy1, dz0, dz1, "x"),
@@ -708,7 +711,7 @@ def sketches(p: Params | None = None) -> dict[str, Sketch]:
     d = p.parts.dart
     front = Sketch() + RectangleRounded(L.W, L.H, p.corner_r)
     front = Pos(0, L.H / 2) * front
-    front -= [Pos(L.dart_x, L.lens_z) * Circle(d.collar_d / 2 + p.collar_fit),
+    front -= [Pos(L.dart_x, L.lens_z) * Rectangle(d.w + 2 * p.dart_fit, d.l + 2 * p.dart_fit),
               Pos(L.ai_x, L.lens_z) * Circle(p.ai_window_d / 2)]
     tx, ty = tripod_axis(p)
     bottom = Sketch() + Pos(0, L.D / 2) * Rectangle(L.W, L.D)

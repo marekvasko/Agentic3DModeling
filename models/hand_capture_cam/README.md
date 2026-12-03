@@ -1,6 +1,6 @@
 # hand_capture_cam
 
-A compact case (91.5 × 41.5 × 66 mm) for a hand-capture camera at a door handle. The
+A compact case (91.5 × 39.8 × 66 mm) for a hand-capture camera at a door handle. The
 **Raspberry Pi AI Camera** detects hands and triggers the **Basler dart daA2448-70uc**
 (CS-mount, Tamron 8 mm lens). The **Raspberry Pi 5** with the **Active Cooler** sends the
 image to a server. The case sits on a **1/4"-20 tripod screw**, and a power bank can be
@@ -19,8 +19,9 @@ right. `sketches()["front_elevation"]` (DXF/SVG) has both axes as hole centres.
 | AI Camera optical axis | +20.25 | 33.0 |
 | tripod thread axis (vertical, 10.35 behind the front face) | −10.0 | — |
 
-The AI Camera's lens tip is 1 mm behind the front face. The dart sits 0.2 mm behind the
-front wall; its collar comes through the wall's round hole and sticks out 2.3 mm. With the 8 mm lens the dart sees about 46 × 39°; the AI Camera sees
+The AI Camera's lens tip is 1 mm behind the front face. The dart's square housing sits
+in a square cutout of the front wall, its front face flush with the case's; only its
+collar (5.5 mm) and the lens stick out. With the 8 mm lens the dart sees about 46 × 39°; the AI Camera sees
 66 × 52°, so it covers everything the dart sees. The lens must stay out of the AI
 Camera's view. At 48 mm baseline that holds for a lens up to ~31 mm long (spacer not
 included). For a longer lens, raise `baseline` by ~0.75 mm per extra mm; the R3 test
@@ -38,9 +39,9 @@ the target looking at the case: +X is on the right, the dots are the optical axe
 | at 500 mm | horizontal × vertical angle | footprint W × H |
 |---|---|---|
 | AI Camera (datasheet) | 66.3 × 52.3° (± 3°) | 657 × 495 mm |
-| dart, IMX548 behind the 8 mm lens | 45.9 × 39.0° | 395 × 331 mm |
+| dart, IMX548 behind the 8 mm lens | 45.9 × 39.0° | 392 × 328 mm |
 
-The AI Camera sees **everything the dart sees from 139 mm in front of the case on**
+The AI Camera sees **everything the dart sees from 133 mm in front of the case on**
 (`full_overlap_dist()`). Closer than that, the 48 mm baseline shifts the dart's view past
 the edge of the AI Camera's. The AI Camera focuses from 200 mm.
 
@@ -57,9 +58,9 @@ support, which is what Orca would add under those bridges if supports were turne
 
 | Part | Orientation | Time / filament (Orca, Ender 3 S1) | Notes |
 |---|---|---|---|
-| `body` | front face down | ≈ 5 h 44 min, 54 g | camera holes and all standoffs (with the dart mount's insert holes) are perpendicular to the bed; the 1/4"-20 hole and rounded slots lying sideways are bridged |
+| `body` | front face down | ≈ 5 h 30 min, 52 g | camera holes and all standoffs (with the dart mount's insert holes) are perpendicular to the bed; the 1/4"-20 hole and rounded slots lying sideways are bridged |
 | `lid` | outer face down | ≈ 1 h 41 min, 18 g | intake grille over the cooler |
-| `dart_mount` | back face down, posts up | ≈ 22 min, 3.4 g | plate behind the dart: its back screws go through it, it screws onto the front-wall standoffs |
+| `dart_mount` | back face down, posts up | ≈ 23 min, 3.5 g | plate behind the dart: its back screws go through it, it screws onto the front-wall standoffs |
 
 ## Non-printed parts (BOM)
 - Raspberry Pi 5 + official Active Cooler
@@ -89,9 +90,9 @@ support, which is what Orca would add under those bridges if supports were turne
    connector at the bottom. Plug in the 15-pin end of the ribbon.
 3. **dart.** Take out the dart's 4 back screws, put the mount on its back (posts on the
    corner pads, the I/O socket in the window) and screw it on with the 4 longer screws.
-   Slide the dart + mount in from the open back, collar through the front wall's round
-   hole, USB socket towards the left wall, and screw the mount onto the 4 standoffs with
-   4 × M2.5 × 6. Screw on the lens (with the spacer) from the front.
+   Slide the dart + mount in from the open back until the housing sits in the front
+   wall's square cutout (front faces flush), USB socket towards the left wall, and screw
+   the mount onto the 4 standoffs with 4 × M2.5 × 6. Screw on the lens (with the spacer) from the front.
 4. **Pi.** Route the ribbon down from the AI Camera, along the floor under the Pi's lower
    edge and up its back. Plug it into the CAM/DISP connector nearer the micro-HDMI ports.
    Fold any excess ribbon flat. Lay the Pi on the 4 front standoffs: cooler towards the

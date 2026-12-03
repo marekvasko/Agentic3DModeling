@@ -105,9 +105,13 @@ def test_r2_dart_held_by_its_rear_mount(printed, comps):
         for dx, dz in ((r, 0), (-r, 0), (0, r), (0, -r)):
             assert _ivol(body, _probe(x + dx, L.mount_y - 2.0, z + dz, 0.2)) > 0
     assert _ivol(body, comps["dart"]) < EPS and _ivol(mount, comps["dart"]) < EPS
-    assert L.dart_y - P.front_t == pytest.approx(P.dart_gap)
-    # nothing but the collar in front: the wall's hole is round, collar-sized
-    assert _ivol(body, _probe(L.dart_x + d.w / 2 - 1.0, P.front_t / 2, L.lens_z + d.l / 2 - 1.0)) > 0
+    # the housing sits in the front wall's square cutout, flush with the front face
+    assert comps["dart"].bounding_box().max.Y > P.front_t
+    assert (M.dart_loc(P, L) * Pos(0, 0, 0)).position.Y == pytest.approx(0.0)
+    for dx, dz in ((d.w / 2 + P.dart_fit + 0.6, 0), (0, d.l / 2 + P.dart_fit + 0.6),
+                   (0, -(d.l / 2 + P.dart_fit + 0.6)), (-(d.w / 2 + P.dart_fit + 0.6), 0)):
+        assert _ivol(body, _probe(L.dart_x + dx, P.front_t / 2, L.lens_z + dz)) > 0  # frame
+    assert _ivol(body, _probe(L.dart_x + d.w / 2 - 0.5, P.front_t / 2, L.lens_z)) == 0
 
 
 def test_r2_dart_and_mount_slide_in_from_the_back(printed):
@@ -120,7 +124,7 @@ def test_r2_dart_and_mount_slide_in_from_the_back(printed):
 
 def test_r2_any_lens_fits_the_collar_sticks_out_of_the_front(printed, comps):
     d = CP.dart
-    assert d.collar_len - P.front_t - P.dart_gap >= 2.0   # lens seats on the collar, clear
+    assert d.collar_len >= 2.0               # collar in front of the flush front face
     assert _ivol(printed["body"], comps["lens"]) < EPS
     assert P.lens_d > d.collar_d                   # the user's lens is wider than the collar
 
@@ -420,7 +424,7 @@ def test_r11_bottom_sketch_shows_the_tripod_axis():
 
 # ------------------------------------------------------------------ R12 compact
 def test_r12_envelope():
-    assert (L.W, L.D + P.lid_t, L.H) == pytest.approx((91.5, 41.5, 66.0), abs=0.5)
+    assert (L.W, L.D + P.lid_t, L.H) == pytest.approx((91.5, 39.8, 66.0), abs=0.5)
     # the case is no wider than the Pi (+ walls, gaps) and no taller than it needs
     assert L.W <= CP.pi5.w + CP.pi5.port_overhang + 2 * P.wall + 1.5
     assert L.H <= CP.pi5.l + 2 * P.wall + P.pi_bottom_gap + P.pi_top_gap + 1e-6
