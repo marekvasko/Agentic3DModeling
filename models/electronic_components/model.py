@@ -652,7 +652,11 @@ class BaslerDartCs:
     hole_depth: float = 3.2    # max. thread depth
     back_w: float = 28.3       # board + parts behind the housing (bare board 28.3 x 27)
     back_l: float = 27.0
-    back_len: float = 3.0      # 17.4 - 14.4
+    back_len: float = 3.0      # 17.4 - 14.4: PCB + parts on its back
+    pcb_t: float = 1.0         # back PCB, right behind the housing (estimate)
+    back_hole_d: float = 2.08  # 4 screw holes through the back PCB into the housing, on
+                               # the same 22.4 square as the front holes (drawing)
+    back_pad_d: float = 4.2    # bare pad round each (scaled from the drawing): no parts
     io_w: float = 6.0          # 6-pin I/O socket on the back, at the top (estimate) ...
     io_l: float = 4.0
     io_len: float = 2.0        # ... sticks out to 19.4
@@ -858,7 +862,13 @@ def dart(c: BaslerDartCs | None = None, plug: bool = False) -> Part:
     housing = Box(c.w, c.l, c.body_len, align=down)
     housing -= Pos(0, 0, -c.hole_depth) * c.front_holes() * Cylinder(
         c.hole_d / 2, c.hole_depth, align=up)
-    back = Pos(0, 0, -c.body_len) * Box(c.back_w, c.back_l, c.back_len, align=down)
+    pcb = Pos(0, 0, -c.body_len) * Box(c.back_w, c.back_l, c.pcb_t, align=down)
+    parts_h = c.back_len - c.pcb_t
+    parts = Pos(0, 0, -c.body_len - c.pcb_t) * (
+        Box(c.back_w, c.back_l, parts_h, align=down)
+        - c.front_holes() * Cylinder(c.back_pad_d / 2, parts_h, align=down))
+    back = (pcb - c.front_holes() * (Pos(0, 0, -c.body_len) * Cylinder(
+        c.back_hole_d / 2, c.pcb_t, align=down))) + parts
     io = Pos(0, c.io_cy, -c.body_len - c.back_len) * Box(c.io_w, c.io_l, c.io_len, align=down)
     usb = Pos(-c.w / 2 - c.usb_out, 0, c.usb_z) * Box(
         c.usb_d, c.usb_w, c.usb_t, align=(Align.MIN, Align.CENTER, Align.CENTER))

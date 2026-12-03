@@ -1,6 +1,6 @@
 # hand_capture_cam
 
-A compact case (91.5 × 39.8 × 66 mm, plus the 3 mm dart plate on the front) for a hand-capture camera at a door handle. The
+A compact case (91.5 × 41.5 × 66 mm) for a hand-capture camera at a door handle. The
 **Raspberry Pi AI Camera** detects hands and triggers the **Basler dart daA2448-70uc**
 (CS-mount, Tamron 8 mm lens). The **Raspberry Pi 5** with the **Active Cooler** sends the
 image to a server. The case sits on a **1/4"-20 tripod screw**, and a power bank can be
@@ -15,12 +15,12 @@ right. `sketches()["front_elevation"]` (DXF/SVG) has both axes as hole centres.
 
 | | X (from case centre) | Z (from bottom face) |
 |---|---|---|
-| dart optical axis | −22.75 | 33.0 |
-| AI Camera optical axis | +25.25 | 33.0 |
-| tripod thread axis (vertical, 10.35 behind the front face) | −11.5 | — |
+| dart optical axis | −27.75 | 33.0 |
+| AI Camera optical axis | +20.25 | 33.0 |
+| tripod thread axis (vertical, 10.35 behind the front face) | −10.0 | — |
 
-The AI Camera's lens tip is 1 mm behind the front face. The dart's housing face is on
-the front face, behind the 3 mm dart plate; its collar sticks 2.5 mm out of the plate. With the 8 mm lens the dart sees about 46 × 39°; the AI Camera sees
+The AI Camera's lens tip is 1 mm behind the front face. The dart sits 0.2 mm behind the
+front wall; its collar comes through the wall's round hole and sticks out 2.3 mm. With the 8 mm lens the dart sees about 46 × 39°; the AI Camera sees
 66 × 52°, so it covers everything the dart sees. The lens must stay out of the AI
 Camera's view. At 48 mm baseline that holds for a lens up to ~31 mm long (spacer not
 included). For a longer lens, raise `baseline` by ~0.75 mm per extra mm; the R3 test
@@ -38,9 +38,9 @@ the target looking at the case: +X is on the right, the dots are the optical axe
 | at 500 mm | horizontal × vertical angle | footprint W × H |
 |---|---|---|
 | AI Camera (datasheet) | 66.3 × 52.3° (± 3°) | 657 × 495 mm |
-| dart, IMX548 behind the 8 mm lens | 45.9 × 39.0° | 392 × 328 mm |
+| dart, IMX548 behind the 8 mm lens | 45.9 × 39.0° | 395 × 331 mm |
 
-The AI Camera sees **everything the dart sees from 133 mm in front of the case on**
+The AI Camera sees **everything the dart sees from 139 mm in front of the case on**
 (`full_overlap_dist()`). Closer than that, the 48 mm baseline shifts the dart's view past
 the edge of the AI Camera's. The AI Camera focuses from 200 mm.
 
@@ -57,9 +57,9 @@ support, which is what Orca would add under those bridges if supports were turne
 
 | Part | Orientation | Time / filament (Orca, Ender 3 S1) | Notes |
 |---|---|---|---|
-| `body` | front face down | ≈ 5 h 28 min, 51 g | camera openings, standoffs and the dart plate's insert holes are perpendicular to the bed; the 1/4"-20 hole and rounded slots lying sideways are bridged |
+| `body` | front face down | ≈ 5 h 44 min, 54 g | camera holes and all standoffs (with the dart mount's insert holes) are perpendicular to the bed; the 1/4"-20 hole and rounded slots lying sideways are bridged |
 | `lid` | outer face down | ≈ 1 h 41 min, 18 g | intake grille over the cooler |
-| `dart_plate` | front face down | ≈ 28 min, 5 g | the dart screws to it, it screws to the front face |
+| `dart_mount` | back face down, posts up | ≈ 22 min, 3.4 g | plate behind the dart: its back screws go through it, it screws onto the front-wall standoffs |
 
 ## Non-printed parts (BOM)
 - Raspberry Pi 5 + official Active Cooler
@@ -71,9 +71,10 @@ support, which is what Orca would add under those bridges if supports were turne
   angled Micro-B plug
 - 4 × M2.5 × 30 screws (Pi + lid; self-tapping into the printed standoffs)
 - 4 × M2 × 6 self-tapping screws (AI Camera)
-- 4 × M2 × 6 screws, small heads (dart → dart plate, into Basler's front holes; ≤ 3.2 mm
-  of thread in the camera). ISO 7380 button heads (Ø 3.5) are the smallest common ones
-- 4 × M2.5 × 6 screws + 4 × CNC Kitchen M2.5 × 4 heat-set inserts (dart plate → case)
+- 4 longer screws for the dart's back PCB: the same thread as the dart's own 4 back
+  screws (probably M2; check), **about 5 mm longer** than them (the mount adds 4.8 mm:
+  plate 2.5 + post 2.3)
+- 4 × M2.5 × 6 screws + 4 × CNC Kitchen M2.5 × 4 heat-set inserts (dart mount → case)
 - 1 × CNC Kitchen 1/4"-20 × 12.7 heat-set insert (the 6.4 short one also fits)
 - 2 zip ties ≤ 5 mm wide (power bank)
 - Power: USB-C from below. 5 V / 5 A recommended. On a 3 A supply the Pi limits USB to
@@ -81,14 +82,16 @@ support, which is what Orca would add under those bridges if supports were turne
 
 ## Assembly
 1. **Inserts.** Press the 1/4"-20 insert into the boss from the bottom face, and the 4
-   M2.5 inserts into the front face around the dart opening.
+   M2.5 inserts into the tops of the 4 standoffs round the dart's place (from the open
+   back).
 2. **AI Camera.** Set its focus for your working distance first (rotate the lens).
    Screw it onto the 4 standoffs with the lens in the small front hole and the ribbon
    connector at the bottom. Plug in the 15-pin end of the ribbon.
-3. **dart.** Screw the dart to the dart plate with 4 × M2 × 6 (collar through the plate's
-   round hole). Push the camera through the front opening, USB socket towards the left
-   wall, and screw the plate to the front face with 4 × M2.5 × 6. Screw on the lens
-   (with the spacer). The camera can come out from the front without opening the case.
+3. **dart.** Take out the dart's 4 back screws, put the mount on its back (posts on the
+   corner pads, the I/O socket in the window) and screw it on with the 4 longer screws.
+   Slide the dart + mount in from the open back, collar through the front wall's round
+   hole, USB socket towards the left wall, and screw the mount onto the 4 standoffs with
+   4 × M2.5 × 6. Screw on the lens (with the spacer) from the front.
 4. **Pi.** Route the ribbon down from the AI Camera, along the floor under the Pi's lower
    edge and up its back. Plug it into the CAM/DISP connector nearer the micro-HDMI ports.
    Fold any excess ribbon flat. Lay the Pi on the 4 front standoffs: cooler towards the
@@ -102,7 +105,7 @@ support, which is what Orca would add under those bridges if supports were turne
    pulled out by accident; take it out with tweezers. Put the Pi in *without* the card.
 
 The left wall has a slot per Pi port, running to the lid (the ports sit flush with the
-wall), and a closed window for the dart's USB plug. The USB-C plug's nearest edge is about 32 mm from the tripod axis,
+wall), and a closed window for the dart's USB plug. The USB-C plug's nearest edge is about 30 mm from the tripod axis,
 which clears a typical 38–50 mm quick-release plate.
 8. **Mount.** Screw it onto the tripod. Optionally strap a power bank on top with two
    zip ties through the tunnels. Keep the back (fan intake) uncovered.

@@ -17,24 +17,24 @@ Guidelines* poster: 1/4"-20 × 12.7, hole 8.1, wall ≥ 3.3, blind hole ≥ L + 
 - **Function:** hold the Pi 5 + Active Cooler, the AI Camera and the dart with its lens;
   both cameras look the same way from a known position; cool the Pi; mount on a tripod;
   optionally carry a power bank.
-- **Envelope:** 91.5 × 39.8 × 66 mm (+ 3 mm dart plate in front, 4.5 mm zip-tie tunnels on top; the dart's collar
+- **Envelope:** 91.5 × 41.5 × 66 mm (+ 4.5 mm zip-tie tunnels on top; the dart's collar
   and lens stick out of the front).
 - **Interfaces:** see the BOM in [README.md](README.md).
 - **Printer:** Ender 3 S1, 0.4 nozzle, PETG, 0.2 mm layers.
-- **Split:** `body` (prints front face down) + `lid` (prints outer face down) + `dart_plate` (prints flat).
+- **Split:** `body` (prints front face down) + `lid` (prints outer face down) + `dart_mount` (prints flat).
 
 ## Requirements
 | ID | Requirement | Verified by |
 |----|-------------|-------------|
 | R1 | Holds the Pi 5 + cooler, AI Camera and dart (with its mated USB plug) without collisions; body and lid do not overlap; the Pi is clamped between front and lid standoffs | `test_r1_*` |
-| R2 | Optical axes are parallel (−Y), at the same height and `baseline` (48 mm) apart. The dart screws to a printed plate (its own M2 front holes), the plate to the front face (M2.5 into heat-set inserts); the dart goes in from the front through an opening. The CS collar sticks out 2.5 mm beyond the plate and the M2 heads end below the collar's face, so any lens (the user's is Ø 30.5) seats on the collar | `test_r2_*` |
+| R2 | Optical axes are parallel (−Y), at the same height and `baseline` (48 mm) apart. The dart is held from behind: a printed mount on its back PCB (the dart's own 4 back screws, longer), screwed onto 4 standoffs of the front wall; dart + mount slide in from the open back, the collar through a round hole in the front wall and sticking out 2.3 mm, so any lens (the user's is Ø 30.5) seats on the collar | `test_r2_*` |
 | R3 | Unobstructed views: nothing of the case is inside the AI Camera's widest field of view (66.3° + 3° tolerance + 1°), as a pyramid from the lens aperture; neither are the dart's lens and the power bank; the AI lens is recessed 1 mm; nothing is in front of the dart's lens | `test_r3_*` |
 | R4 | Pi cooling: ≥ 4 mm intake gap over the cooler; the lid grille covers the blower and has ≥ the fan's area open; exhaust slots in the +X wall beside the cooler fins; camera bay vented top and bottom | `test_r4_*`; airflow / temperature under load: **print-only** (run `stress` + `vcgencmd measure_temp`) |
 | R5 | Tripod: CNC Kitchen 1/4"-20 insert in a blind round Ø 8.1 hole ≥ 13.7 deep from the bottom face, wall ≥ 3.3 all round, axis vertical, between the cameras | `test_r5_*` |
 | R6 | Reachable: USB / Ethernet ports through per-port slots and the dart's USB plug through a closed window in the left (−X) wall, USB-C power through a closed plug-sized hole in the floor (plug envelope tested), the microSD card through a card-sized slot in the otherwise closed right wall (the Pi goes in without the card, the card is pushed in afterwards and ends recessed); the AI Camera ribbon has a clear path (slabs: down from the camera, under the Pi's edge, up its back past the micro-HDMI sockets) | `test_r6_*` |
 | R7 | Power bank: two zip-tie tunnels (≥ 5 × 2 mm) on the top face, 40 mm apart; the bank rests on them, clear of the top vents | `test_r7_*` |
 | R8 | Printability: each part one valid watertight solid, fits the bed, flat face on the bed; walls ≥ 1.2 (incl. standoff walls), insert wall ≥ 3.3, all openings are rounded slots, bridged where they lie sideways (≤ 10 mm except the microSD slot, the USB-C hole and the dart USB window, up to 23 mm: see A9); front elevation has no feature < 1.2 mm | `test_r8_*`; supports / overhangs: slice check (supports-off pass clean in strict mode; `slice.json` allows the ≈ 2.2 cm³ Orca *would* add under the bridges with supports on) |
-| R9 | Screws: the M2.5 × 30 screw engages ≥ 5 mm in the front standoff without the pilot breaking through; AI Camera pilots do not pierce the front face; the dart plate's M2.5 inserts sit in blind holes ≥ L + 1 with ≥ 1.6 wall; the M2 × 6 dart screws reach ≤ 3.2 into the camera | `test_r9_*` |
+| R9 | Screws: the M2.5 × 30 screw engages ≥ 5 mm in the front standoff without the pilot breaking through; AI Camera pilots do not pierce the front face; the dart mount's M2.5 inserts sit in blind holes ≥ L + 1 with ≥ 1.6 wall | `test_r9_*` |
 | R10 | Modelling hygiene: overshoot / overlap do not change the solids; the layout follows the bought parts' dimensions | `test_r10_*` |
 | R11 | 2D deliverables: `front_elevation` (both optical axes = hole centres) and `bottom_tripod` (tripod axis) | `test_r11_*` |
 | R13 | Fields of view shown in the assembly: a cone per camera from its lens to the target surface `view_dist` (AI Camera from the datasheet; dart from the IMX548 sensor and the 8 mm lens); footprints exported as a sketch; the AI Camera covers the dart's whole view at `view_dist` and the distance from which it does is computed; the case blocks neither | `test_r13_*` |
@@ -51,13 +51,15 @@ Guidelines* poster: 1/4"-20 × 12.7, hole 8.1, wall ≥ 3.3, blind hole ≥ L + 
   towards them. Its USB / Ethernet ports face −X (the same side as the dart's USB
   socket), USB-C points down (power from below), and the Active Cooler faces the back
   lid (the intake).
-- **A3 Dart retention (user, 2026-12-03):** no sleeve or grub screw. The dart screws to
-  a separate printed plate with its own 4 × M2 front holes, and the plate screws to the
-  front face with 4 × M2.5 into CNC Kitchen M2.5 × 4 inserts. The dart goes in from the
-  front through an opening that passes the housing and its USB socket. Note: the holes
-  are 15.8 mm from the axis and the collar is Ø 28.3, so an M2 head of Ø 3.5 (ISO 7380)
-  comes within ~0.1 mm of the collar's side (Ø 3.8 heads touch it). Check with the real
-  camera; the heads end 0.5 mm below the collar's face, so the lens is not affected.
+- **A3 Dart retention (user, 2026-12-03):** the dart is held from behind. A printed
+  mount sits on its back PCB: 4 posts on the 4 screw pads in the PCB's corners (Ø 2.08
+  holes on the same 22.4 mm square as the front holes, pads Ø 4.2; scaled from Basler's
+  drawing) and a window for the I/O socket. The dart's own 4 back screws are replaced by
+  ones 4.8 mm longer (plate + post) and go through the mount, the PCB and into the
+  housing as before. The mount screws onto 4 standoffs on the inside of the front wall
+  (M2.5 into CNC Kitchen M2.5 × 4 inserts): above and below the dart and on its +X side
+  (its −X side is the case wall). Nothing is in front of the dart but the front wall
+  with a round hole for the collar.
 - **A4 dart USB:** the plug goes in through the −X wall. A short USB 3 Micro-B → A cable
   (ideally with an angled Micro-B) loops outside to the Pi's USB 3 port on the same side.
 - **A5 Lens:** the Tamron M117FM series is, as far as known, **C-mount**. On the CS-mount
@@ -82,8 +84,8 @@ Guidelines* poster: 1/4"-20 × 12.7, hole 8.1, wall ≥ 3.3, blind hole ≥ L + 
 ## Open questions
 - [ ] Lens: confirm the mount type (C → needs the 5 mm spacer), length and weight. A
       longer lens may need a larger `baseline` (R3 test).
-- [ ] Do M2 button heads (Ø 3.5) clear the dart's collar (A3), or do you have M2 screws
-      with heads ≤ 3.3 mm? (A3)
+- [ ] Thread and length of the dart's 4 back screws (A3): the mount needs ones 4.8 mm
+      longer.
 - [ ] dart USB cable routed outside (A4), or inside (+ ~30 mm width)?
 - [ ] Which 1/4"-20 insert (12.7 or 6.4)?
 - [ ] Power bank size?
