@@ -27,7 +27,7 @@ EPS = 0.02  # mm3, boolean noise
 
 @pytest.fixture(scope="module")
 def printed():
-    return {"body": M.body(P), "lid": M.lid(P)}
+    return {"body": M.body(P), "lid": M.lid(P), "dart_plate": M.dart_plate(P)}
 
 
 @pytest.fixture(scope="module")
@@ -87,19 +87,34 @@ def test_r2_optical_axes_parallel_same_height_baseline_apart():
     assert M.dart_loc(P, L).position.Z == pytest.approx(L.lens_z)
 
 
-def test_r2_dart_located_by_sleeve_and_front_wall(printed, comps):
-    body, d = printed["body"], CP.dart
-    # the housing front face bears on the front wall (corners outside the collar bore)
-    corner = (L.dart_x + d.w / 2 - 1.0, P.front_t - 0.3, L.lens_z + d.l / 2 - 1.0)
-    assert _ivol(body, _probe(*corner)) > 0
-    # sleeve walls hug the housing on +X, top and bottom within dart_fit
-    for dx, dz in ((d.w / 2 + P.dart_fit + 0.3, 0), (5.0, d.l / 2 + P.dart_fit + 0.3),
-                   (0, -(d.l / 2 + P.dart_fit + 0.3))):
-        assert _ivol(body, _probe(L.dart_x + dx, P.front_t + 2, L.lens_z + dz)) > 0
-    # the grub screw hole comes down onto the top of the housing
-    top = L.lens_z + d.l / 2
-    assert _ivol(body, _probe(L.dart_x, M.grub_axis_y(P), top + 1.0)) == 0
-    assert P.front_t + P.sleeve_depth < P.front_t + d.body_len      # sleeve shorter than housing
+def test_r2_dart_held_by_its_plate(printed, comps):
+    """The dart's front face bears on the plate's back; its M2 holes line up with the
+    plate's; the plate's screws line up with inserts in the front wall."""
+    plate, body, d = printed["dart_plate"], printed["body"], CP.dart
+    corner = (L.dart_x + d.w / 2 - 1.0, -0.3, L.lens_z + d.l / 2 - 1.0)
+    assert _ivol(plate, _probe(*corner)) > 0                 # plate right in front of it
+    for x, z in M.dart_holes(P, L):                           # M2 through the plate ...
+        assert _ivol(plate, _probe(x, -P.plate_t / 2, z, 0.3)) == 0
+        hole = comps["dart"] & _probe(x, 1.0, z, 0.3)         # ... into the camera's hole
+        assert hole is None or hole.volume < 1e-6
+    for x, z in M.plate_screws(P, L):                         # M2.5 through the plate ...
+        assert _ivol(plate, _probe(x, -P.plate_t / 2, z, 0.3)) == 0
+        assert _ivol(body, _probe(x, P.plate_insert_l, z, 0.3)) == 0   # ... into an insert
+        assert _ivol(body, _probe(x, P.plate_insert_l + P.insert_extra + 0.5, z, 0.3)) > 0
+        r = P.plate_insert_d / 2 + P.plate_insert_wall - 0.2  # insert wall all round
+        assert _ivol(body, _probe(x + r, 2.0, z, 0.2)) > 0 and _ivol(body, _probe(x - r, 2.0, z, 0.2)) > 0
+
+
+def test_r2_dart_goes_in_from_the_front(printed):
+    """The whole camera (housing, back board, USB socket) passes the front-wall opening;
+    the plate covers the opening and stays on the front face."""
+    cam = M.dart_loc(P, L) * load_model("electronic_components").dart(CP.dart)
+    for dy in (-3.0, -8.0, -16.0):
+        assert _ivol(printed["body"], Pos(0, dy, 0) * cam) < EPS
+    pb = printed["dart_plate"].bounding_box()
+    ox0, ox1, oz0, oz1 = M.dart_opening(P, L)
+    assert pb.min.X < ox0 and pb.max.X > ox1 and pb.min.Z < oz0 and pb.max.Z > oz1
+    assert pb.min.X >= -L.W / 2 and pb.min.Z >= 0 and pb.max.Z <= L.H
 
 
 def test_r2_any_lens_fits_the_collar_sticks_out_of_the_front(printed, comps):
@@ -109,12 +124,14 @@ def test_r2_any_lens_fits_the_collar_sticks_out_of_the_front(printed, comps):
     assert P.lens_d > d.collar_d                   # the user's lens is wider than the collar
 
 
-def test_r2_dart_m2_holes_unusable_documented():
-    """The 4 x M2 front holes are only ~0.7 mm outside the collar: an M2 head (>= 3.5)
-    would sit on the collar, hence the sleeve + grub screw (REQUIREMENTS assumption A3)."""
+def test_r2_dart_screw_heads_stay_behind_the_collar_face():
+    """M2 heads on the plate's front end before the collar's face, so the lens seats on
+    the collar; M2 x 6 reaches <= 3.2 into the camera. (Radially the heads come within
+    ~0.1 mm of the collar - see REQUIREMENTS A3.)"""
     d = CP.dart
-    r_hole = d.hole_pitch / 2 * math.sqrt(2)
-    assert r_hole - 3.5 / 2 < d.collar_d / 2
+    head_k = 2.0                                     # tallest M2 head (DIN 912)
+    assert P.plate_t + head_k < d.collar_len
+    assert 6.0 - P.plate_t <= d.hole_depth
 
 
 # ------------------------------------------------------ R3 unobstructed fields of view
@@ -326,7 +343,7 @@ def test_r7_power_bank_clear_of_the_case_and_the_lid(printed):
 
 
 # ------------------------------------------------------------------ R8 printability
-@pytest.mark.parametrize("name", ["body", "lid"])
+@pytest.mark.parametrize("name", ["body", "lid", "dart_plate"])
 def test_r8_valid_watertight_single_body_on_the_bed(parts, name):
     part = parts[name]
     assert_valid_solid(part)
@@ -343,12 +360,11 @@ def test_r8_valid_watertight_single_body_on_the_bed(parts, name):
 
 
 def test_r8_walls_and_features_thick_enough():
-    for w in (P.wall, P.front_t, P.lid_t, P.sleeve_t, P.strap_side, P.strap_roof, P.lip_t,
-              P.grub_wall):
+    for w in (P.wall, P.front_t, P.lid_t, P.plate_t, P.strap_side, P.strap_roof, P.lip_t,
+              P.plate_insert_wall):
         assert w >= 1.2
     for d, hole in ((P.lid_standoff_d, P.screw_clear_d), (P.pi_standoff_d, P.pi_pilot_d),
-                    (P.ai_standoff_d, P.ai_pilot_d), (P.grub_insert_d + 2 * P.grub_wall,
-                                                      P.grub_insert_d)):
+                    (P.ai_standoff_d, P.ai_pilot_d)):
         assert (d - hole) / 2 >= 1.2                       # standoff / boss walls
     assert P.insert_wall >= 3.3
     assert P.vent_w <= 10 and P.lid_vent_w <= 10            # bridges when printed
@@ -366,17 +382,12 @@ def test_r9_pi_screw_engages_and_does_not_break_through():
     assert P.pi_pilot_d < 2.5 < P.screw_clear_d
 
 
-def test_r9_ai_pilot_and_grub_insert_stay_inside(printed):
+def test_r9_ai_pilots_stay_inside(printed):
     body = printed["body"]
     for x, _, z in M.ai_holes(P, L):
         assert _ivol(body, _probe(x, 0.3, z, 0.3)) > 0         # front face not pierced
     assert P.ai_pilot_extra < P.front_t
-    # M3 insert flush with the top face; the grub screw touching the dart housing stays
-    # below the top face and has >= 3 mm of thread in the insert
-    tip = L.lens_z + CP.dart.l / 2
-    top = tip + P.grub_len
-    assert top <= L.H
-    assert top - (L.H - P.grub_insert_l) >= 3.0
+
 
 
 # ----------------------------------------------------------------- R10 idioms / hygiene
@@ -392,9 +403,10 @@ def test_r10_layout_follows_the_parts():
     # wider ports gap -> wider case; a longer dart pushes the Pi back
     q = dataclasses.replace(P, port_gap=P.port_gap + 2)
     assert M.layout(q).W == pytest.approx(L.W + 2)
-    d2 = dataclasses.replace(CP.dart, io_len=CP.dart.io_len + 3)
-    assert M.layout(dataclasses.replace(P, parts=dataclasses.replace(CP, dart=d2))).pi_y \
-        == pytest.approx(L.pi_y + 3)
+    d2 = dataclasses.replace(CP.dart, io_len=CP.dart.io_len + 8)
+    q = dataclasses.replace(P, parts=dataclasses.replace(CP, dart=d2))
+    assert M.layout(q).pi_y == pytest.approx(-d2.back_end + P.bay_gap + CP.pi5.under_h)
+    assert M.layout(q).pi_y > L.pi_y
 
 
 # ---------------------------------------------------------- R11 2D deliverables
@@ -416,7 +428,7 @@ def test_r11_bottom_sketch_shows_the_tripod_axis():
 
 # ------------------------------------------------------------------ R12 compact
 def test_r12_envelope():
-    assert (L.W, L.D + P.lid_t, L.H) == pytest.approx((91.5, 40.5, 66.0), abs=0.5)
+    assert (L.W, L.D + P.lid_t, L.H) == pytest.approx((91.5, 39.8, 66.0), abs=0.5)
     # the case is no wider than the Pi (+ walls, gaps) and no taller than it needs
     assert L.W <= CP.pi5.w + CP.pi5.port_overhang + 2 * P.wall + 1.5
     assert L.H <= CP.pi5.l + 2 * P.wall + P.pi_bottom_gap + P.pi_top_gap + 1e-6

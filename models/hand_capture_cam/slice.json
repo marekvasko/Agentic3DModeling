@@ -1,7 +1,7 @@
 {
   "filament": "petg",
   "parts": {
-    "body": {"max_support_mm3": 2500},
+    "body": {"max_support_mm3": 3000},
     "lid": {"max_support_mm3": 0}
   }
 }

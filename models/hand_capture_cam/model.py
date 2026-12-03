@@ -6,7 +6,8 @@ in the front wall and look along -Y, their lenses at the same height, ``baseline
 The bought parts come from ``models/electronic_components``.
 
 Stack, front (Y = 0) to back:
-    front wall - camera bay (dart in a sleeve, AI Camera on standoffs, tripod boss) -
+    front wall (dart plate screwed on) - camera bay (dart, AI Camera on standoffs, tripod
+    boss) -
     Pi 5 standing upright, underside towards the cameras, held on 4 standoffs -
     Active Cooler - intake gap - back lid with the intake grille.
 Four M2.5 x 30 screws run from the lid through lid standoffs, the Pi's mounting holes and
@@ -16,10 +17,14 @@ Pi orientation: USB / Ethernet towards -X (left seen from the front, where the d
 socket also is), USB-C and micro-HDMI edge down (power from below), GPIO edge up.
 
 Printed parts
-    ``body``  front wall, walls, sleeve, standoffs, tripod boss. Prints front face down:
+    ``body``  front wall, walls, standoffs, inserts' bosses, tripod boss. Prints front
+              face down:
               camera holes and standoffs are perpendicular to the bed, every side opening
               is open towards the back rim (no bridges).
     ``lid``   back plate with the intake grille, standoffs, lip. Prints outer face down.
+    ``dart_plate``  the dart screws to it (its own 4 x M2 front holes); it screws to the
+              front face (4 x M2.5 into heat-set inserts). The dart goes in from the front
+              through an opening in the front wall. Prints front face down.
 
 Frame (assembly): X = width (centred), Y = depth (front face at 0, +Y backwards),
 Z = up (bottom face at 0). ``build()`` turns each part onto the bed.
@@ -40,7 +45,6 @@ from build123d import (
     Location,
     Locations,
     Part,
-    Polygon,
     Pos,
     Rectangle,
     RectangleRounded,
@@ -67,15 +71,11 @@ class Params:
 
     # --- shell
     wall: float = 2.5            # side, top and bottom walls
-    front_t: float = 3.0         # front wall: dart collar (5.5) still sticks out 2.5
+    front_t: float = 3.0         # front wall
     lid_t: float = 2.5           # back lid plate
     corner_r: float = 4.0        # outer radius of the four edges along Y
     edge_chamfer: float = 0.5    # front / back outline: on the bed face ...
     edge_chamfer_up: float = 0.8 # ... and up the walls (32 deg from vertical: no support)
-    roof_angle: float = 55.0     # pointed tops of the insert holes printed sideways (deg from
-                                 # horizontal); 45 is the slicer's support threshold
-    tripod_cap: float = 1.15     # tripod hole's teardrop cut flat at this x its radius
-    grub_cap: float = 1.3        # ... and the M3 insert's (keeps 1 mm to the column back)
 
     # --- Pi 5 placement (see the module docstring for the orientation)
     port_gap: float = 0.5        # Pi edge (USB / Ethernet side) to the -X inner wall
@@ -89,15 +89,19 @@ class Params:
     baseline: float = 48.0       # optical axis of the dart to that of the AI Camera (X):
                                  # keeps the dart's lens out of the AI Camera's view
     lens_dz: float = 0.0         # lens line above the middle of the inner height
-    dart_fit: float = 0.2        # play round the dart housing in its sleeve, per side
-    collar_fit: float = 0.25     # play round the dart's CS collar in the front wall
-    sleeve_depth: float = 7.2    # sleeve length along the housing (housing is 8.9)
-    sleeve_t: float = 2.0        # sleeve wall
-    grub_insert_d: float = 4.0   # M3 heat-set insert hole (CNC Kitchen M3 x 5.7) ...
-    grub_insert_l: float = 5.7   # ... insert length
-    grub_wall: float = 1.6       # ... min. wall round it
-    grub_clear_d: float = 3.4    # M3 grub screw clearance below the insert
-    grub_len: float = 18.0       # M3 grub screw length (DIN 913 flat point)
+    collar_fit: float = 0.25     # play round the dart's CS collar in the dart plate
+    dart_clear: float = 0.3      # front-wall opening round the dart (housing + USB socket)
+    plate_t: float = 3.0         # dart plate: the collar (5.5) sticks out 2.5 beyond it
+    plate_screw_dx: float = 19.0 # plate screws at (+-dx, +-dz) from the dart's axis: clear
+    plate_screw_dz: float = 21.0 # of the opening, the dart's USB window and the tripod hole
+    plate_margin: float = 3.5    # plate edge beyond the plate screws
+    plate_edge_gap: float = 0.5  # plate edge to the case's -X edge
+    plate_corner_r: float = 3.0
+    dart_hole_d: float = 2.4     # M2 clearance (dart screws, M2 x 6: 3 mm into the camera)
+    plate_screw_d: float = 2.9   # M2.5 clearance (plate screws, M2.5 x 6)
+    plate_insert_d: float = 4.0  # CNC Kitchen M2.5 x 4 heat-set insert: hole ...
+    plate_insert_l: float = 4.0  # ... insert length (blind hole >= L + 1)
+    plate_insert_wall: float = 1.6
     ai_recess: float = 1.0       # AI Camera lens tip behind the front face
     ai_window_d: float = 11.0    # hole in front of the AI Camera lens (focus tool fits)
     ai_standoff_d: float = 4.5   # AI Camera standoffs (pads are 4.75)
@@ -115,7 +119,8 @@ class Params:
     min_engage: float = 5.0      # thread length the screw must have in the front standoff
 
     # --- tripod: CNC Kitchen 1/4"-20 heat-set insert (poster: hole 8.1, wall >= 3.3)
-    tripod_x: float = -10.0      # between the cameras, nearer the (heavier) dart side
+    tripod_x: float = -11.5      # between the cameras, nearer the (heavier) dart side,
+                                 # clear of the Pi standoff and the plate's lower insert
     insert_hole_d: float = 8.1
     insert_len: float = 12.7     # long version; the short one (6.4) fits the same hole
     insert_extra: float = 1.0    # blind hole at least insert length + 1
@@ -206,11 +211,14 @@ def layout(p: Params = Params()) -> Layout:
     inner_h = p.pi_bottom_gap + pi.l + p.pi_top_gap
     x0 = -inner_w / 2
     z0 = p.wall
-    pi_y = p.front_t - dart.back_end + p.bay_gap + pi.under_h
+    # the dart's front face is on the case's front plane (the plate is in front of it)
+    pi_y = max(-dart.back_end + p.bay_gap + pi.under_h,
+               p.front_t + 2 * boss_r(p) + p.bay_gap)           # Pi clear of the tripod boss
     behind = max(pi.usb_h, cool.top(pi) - pi.t + p.intake_gap)
     D = pi_y + pi.t + behind
     lens_z = z0 + inner_h / 2 + p.lens_dz
-    dart_x = x0 + p.dart_fit + dart.w / 2
+    plate_w = 2 * (p.plate_screw_dx + p.plate_margin)
+    dart_x = x0 - p.wall + p.plate_edge_gap + plate_w / 2   # plate inside the front face
     ai = p.parts.ai_camera
     return Layout(
         W=inner_w + 2 * p.wall, H=inner_h + 2 * p.wall, D=D,
@@ -237,7 +245,8 @@ def pi_pt(L: Layout, x: float, y: float, z: float = 0.0) -> XYZ:
 
 
 def dart_loc(p: Params, L: Layout) -> Location:
-    return Pos(L.dart_x, p.front_t, L.lens_z) * CAM_ROT
+    """dart frame: housing front face on the case's front plane (Y = 0)."""
+    return Pos(L.dart_x, 0.0, L.lens_z) * CAM_ROT
 
 
 def ai_loc(p: Params, L: Layout) -> Location:
@@ -262,9 +271,18 @@ def tripod_axis(p: Params) -> tuple[float, float]:
     return (p.tripod_x, p.front_t + boss_r(p))
 
 
-def grub_axis_y(p: Params) -> float:
-    """Y of the grub screw: its column ends flush with the back of the sleeve."""
-    return p.front_t + p.sleeve_depth - (p.grub_insert_d + 2 * p.grub_wall) / 2
+def plate_screws(p: Params, L: Layout) -> list[tuple[float, float]]:
+    """(X, Z) of the 4 plate screws / inserts."""
+    return [(L.dart_x + loc.position.X, L.lens_z + loc.position.Y)
+            for loc in GridLocations(2 * p.plate_screw_dx, 2 * p.plate_screw_dz, 2, 2)]
+
+
+def dart_opening(p: Params, L: Layout) -> tuple[float, float, float, float]:
+    """(x0, x1, z0, z1) of the front-wall opening the dart goes through (from the front)."""
+    d = p.parts.dart
+    c = p.dart_clear
+    return (L.dart_x - d.w / 2 - d.usb_out - c, L.dart_x + d.w / 2 + c,
+            L.lens_z - d.l / 2 - c, L.lens_z + d.l / 2 + c)
 
 
 def boss_r(p: Params) -> float:
@@ -290,7 +308,7 @@ def dart_usb_window(p: Params, L: Layout) -> tuple[float, float, float, float]:
     """(y0, y1, z0, z1) of the closed -X wall window for the dart's USB plug (plugged in
     after assembly; its top is bridged when printed)."""
     d = p.parts.dart
-    y = p.front_t - d.usb_z
+    y = -d.usb_z
     w, t = d.plug_w + 2 * p.plug_clear, d.plug_t + 2 * p.plug_clear
     half = _around(w, t) / 2                   # rounded ends clear the plug's corners
     return (y - t / 2, y + t / 2, L.lens_z - half, L.lens_z + half)
@@ -393,25 +411,12 @@ def _slot_in(x0, x1, y0, y1, z0, z1, through: str) -> Part:
         size[a], size[b], size[through], (a, b, through))
 
 
-def _teardrop(p: Params, r: float, depth: float, cap: float | None = None) -> Part:
-    """Hole of radius r along +Z from Z = 0, with a pointed top towards +Y so it prints
-    without support lying sideways; ``cap`` cuts the point flat at cap x r."""
-    phi = math.radians(p.roof_angle)              # tangent points of the roof lines
-    d = r / math.cos(phi)                         # apex distance from the centre
-    tx, ty = r * math.sin(phi), r * math.cos(phi)
-    prof = Sketch() + [Circle(r), Polygon((0, 0), (tx, ty), (0, d), (-tx, ty), align=None)]
-    if cap is not None:
-        prof &= Pos(0, cap * r - 2 * d) * Rectangle(4 * d, 4 * d,
-                                                    align=(Align.CENTER, Align.MIN))
-    return extrude(prof, depth)
-
-
 # --------------------------------------------------------------------------- parts
 @lru_cache(maxsize=8)
 def body(p: Params | None = None) -> Part:
     p = p or Params()
     L = layout(p)
-    dart, ai = p.parts.dart, p.parts.ai_camera
+    ai = p.parts.ai_camera
     os, fo = p.cut_overshoot, p.fuse_overlap
 
     # zip-tie tunnels are part of the outline, so the front chamfer runs round them too
@@ -427,14 +432,11 @@ def body(p: Params | None = None) -> Part:
     shell = outer - _box(L.x0, L.x1, p.front_t, L.D + os, L.z0, L.z1)
 
     # --- added features (one fuse)
-    sleeve_w = dart.w + 2 * p.dart_fit + 2 * p.sleeve_t
-    sleeve_top = L.lens_z + dart.l / 2 + p.dart_fit + p.sleeve_t
-    sleeve = Pos(L.dart_x, p.front_t - fo, L.lens_z) * Box(
-        sleeve_w, p.sleeve_depth + fo, sleeve_w, align=(Align.CENTER, Align.MIN, Align.CENTER))
-    grub_boss = p.grub_insert_d + 2 * p.grub_wall
-    grub_y = grub_axis_y(p)
-    column = _box(L.dart_x - grub_boss / 2, L.dart_x + grub_boss / 2, p.front_t - fo,
-                  grub_y + grub_boss / 2, sleeve_top - fo, L.z1 + fo)
+    ins_depth = p.plate_insert_l + p.insert_extra           # blind, from the front face
+    ins_boss = Pos(0, p.front_t - fo, 0) * Locations(
+        *[(x, 0, z) for x, z in plate_screws(p, L)]) * (Rot(-90, 0, 0) * Cylinder(
+            p.plate_insert_d / 2 + p.plate_insert_wall, ins_depth + p.boss_cap - p.front_t + fo,
+            align=UP))
     ai_len = L.ai_back_y - ai.t - p.front_t
     ai_posts = Pos(0, p.front_t - fo, 0) * Locations(*[(x, 0, z) for x, _, z in ai_holes(p, L)]) \
         * (Rot(-90, 0, 0) * Cylinder(p.ai_standoff_d / 2, ai_len + fo, align=UP))
@@ -446,28 +448,23 @@ def body(p: Params | None = None) -> Part:
     boss_h = p.insert_len + p.insert_extra + p.boss_cap
     boss = [Pos(tx, ty, L.z0 - fo) * Cylinder(r, boss_h - L.z0 + fo, align=UP),
             _box(tx - r, tx + r, p.front_t - fo, ty, L.z0 - fo, boss_h)]
-    part = shell + [sleeve, column, *ai_posts, *pi_posts, *boss]
+    part = shell + [*ins_boss, *ai_posts, *pi_posts, *boss]
 
     # --- cutters (one cut)
-    pocket = Pos(L.dart_x, p.front_t, L.lens_z) * Box(
-        dart.w + 2 * p.dart_fit, p.sleeve_depth + os, dart.l + 2 * p.dart_fit,
-        align=(Align.CENTER, Align.MIN, Align.CENTER))
     along_y = Rot(-90, 0, 0)                  # Cylinder axis Z -> +Y
-    collar = Pos(L.dart_x, -os, L.lens_z) * along_y * Cylinder(
-        dart.collar_d / 2 + p.collar_fit, p.front_t + 2 * os, align=UP)
+    ox0, ox1, oz0, oz1 = dart_opening(p, L)
+    opening = _box(ox0, ox1, -os, p.front_t + os, oz0, oz1)
+    plate_ins = Pos(0, -os, 0) * Locations(*[(x, 0, z) for x, z in plate_screws(p, L)]) \
+        * (along_y * Cylinder(p.plate_insert_d / 2, ins_depth + os, align=UP))
     window = Pos(L.ai_x, -os, L.lens_z) * along_y * Cylinder(
         p.ai_window_d / 2, p.front_t + 2 * os, align=UP)
     ai_pilot = Pos(0, p.front_t - p.ai_pilot_extra, 0) * along_y * Cylinder(
         p.ai_pilot_d / 2, ai_len + p.ai_pilot_extra + os, align=UP)
     pi_pilot = Pos(0, L.pi_y - pilot_depth(p, L), 0) * along_y * Cylinder(
         p.pi_pilot_d / 2, pilot_depth(p, L) + os, align=UP)
-    # holes along Z print sideways: teardrops pointing +Y (up on the bed)
-    grub_ins = Pos(L.dart_x, grub_y, L.H - p.grub_insert_l - p.insert_extra) * _teardrop(
-        p, p.grub_insert_d / 2, p.grub_insert_l + p.insert_extra + os, cap=p.grub_cap)
-    grub_clear = Pos(L.dart_x, grub_y, sleeve_top - p.sleeve_t - os) * _teardrop(
-        p, p.grub_clear_d / 2, L.H - sleeve_top + p.sleeve_t + os)
-    insert = Pos(tx, ty, -os) * _teardrop(
-        p, p.insert_hole_d / 2, p.insert_len + p.insert_extra + os, cap=p.tripod_cap)
+    # round: it prints lying sideways, the insert is pressed in hot anyway (user)
+    insert = Pos(tx, ty, -os) * Cylinder(
+        p.insert_hole_d / 2, p.insert_len + p.insert_extra + os, align=UP)
     xw0, xw1 = L.x0 - p.wall - os, L.x0 + os
     dy0, dy1, dz0, dz1 = dart_usb_window(p, L)
     # plain slots: their 2 mm tops bridge when printed (supports off)
@@ -482,10 +479,10 @@ def body(p: Params | None = None) -> Part:
     side_vents = Pos(L.x1 + p.wall / 2, (p.side_vent_y0 + p.side_vent_y1) / 2, 0) \
         * Locations(*[(0, 0, z) for z in side_vent_zs(p, L)]) * side_slot
     cutters = [
-        pocket, collar, window, insert, grub_ins, grub_clear,
+        opening, *plate_ins, window, insert,
         # a loop, not a pattern: the port slots differ in size
         *[_box(xw0, xw1, y0, y1 + os, z0, z1) for y0, y1, z0, z1 in port_windows(p, L)],
-        _slot_in(xw0, L.x0, dy0, dy1, dz0, dz1, "x"),     # flush inside: the sleeve is there
+        _slot_in(xw0, xw1, dy0, dy1, dz0, dz1, "x"),
         _slot_in(*usbc_window(p, L), -os, L.z0 + os, "z"),
         _slot_in(L.x1 - os, L.x1 + p.wall + os, *card_slot(p, L), "x"),
         *(Locations(*[(x, 0, z) for x, _, z in ai_holes(p, L)]) * ai_pilot),
@@ -493,6 +490,36 @@ def body(p: Params | None = None) -> Part:
         *top_vents, *bottom_vents, *side_vents,
     ]
     return part - cutters
+
+
+@lru_cache(maxsize=8)
+def dart_plate(p: Params | None = None) -> Part:
+    """Plate in front of the case's front face (Y from -plate_t to 0); the dart's front
+    face bears on its back, the collar passes through it."""
+    p = p or Params()
+    L = layout(p)
+    d = p.parts.dart
+    os = p.cut_overshoot
+    w = 2 * (p.plate_screw_dx + p.plate_margin)
+    h = 2 * (p.plate_screw_dz + p.plate_margin)
+    along_y = Rot(-90, 0, 0)
+    plate = Pos(L.dart_x, -p.plate_t, L.lens_z) * along_y * extrude(
+        RectangleRounded(w, h, p.plate_corner_r), p.plate_t)
+    t = p.plate_t + 2 * os
+    hole = Pos(0, -p.plate_t - os, 0) * along_y
+    return plate - [
+        Pos(L.dart_x, 0, L.lens_z) * hole * Cylinder(d.collar_d / 2 + p.collar_fit, t, align=UP),
+        *(Locations(*[(x, 0, z) for x, z in dart_holes(p, L)])
+          * (hole * Cylinder(p.dart_hole_d / 2, t, align=UP))),
+        *(Locations(*[(x, 0, z) for x, z in plate_screws(p, L)])
+          * (hole * Cylinder(p.plate_screw_d / 2, t, align=UP))),
+    ]
+
+
+def dart_holes(p: Params, L: Layout) -> list[tuple[float, float]]:
+    """(X, Z) of the dart's 4 x M2 front holes."""
+    return [(L.dart_x + loc.position.X, L.lens_z + loc.position.Y)
+            for loc in p.parts.dart.front_holes()]
 
 
 def pilot_depth(p: Params, L: Layout) -> float:
@@ -548,7 +575,7 @@ def components(p: Params | None = None, plug: bool = True) -> dict[str, Part]:
     L = layout(p)
     cp = p.parts
     d = cp.dart
-    lens_y = p.front_t - d.collar_len - p.lens_spacer - p.lens_len
+    lens_y = -d.collar_len - p.lens_spacer - p.lens_len
     tx, ty = tripod_axis(p)
     return {
         "pi5": pi_loc(p, L) * C.module(cp.pi5, header=False),
@@ -591,7 +618,7 @@ def dart_fov(p: Params) -> tuple[float, float]:
 
 def views(p: Params, L: Layout) -> dict[str, View]:
     ai, d = p.parts.ai_camera, p.parts.dart
-    lens_front = p.front_t - d.collar_len - p.lens_spacer - p.lens_len
+    lens_front = -d.collar_len - p.lens_spacer - p.lens_len
     return {
         "ai_camera": View((L.ai_x, p.ai_recess, L.lens_z), ai.hfov, ai.vfov, ai.aperture_d),
         "dart": View((L.dart_x, lens_front, L.lens_z), *dart_fov(p),
@@ -651,13 +678,15 @@ def build(p: Params | None = None) -> dict[str, Part]:
     return {
         "body": Rot(90, 0, 0) * body(p),
         "lid": Pos(0, 0, L.D + p.lid_t) * Rot(-90, 0, 0) * lid(p),
+        # dart plate: front face (Y = -plate_t) onto the bed
+        "dart_plate": Pos(0, 0, p.plate_t) * Rot(90, 0, 0) * dart_plate(p),
     }
 
 
 def assembly(p: Params | None = None) -> dict[str, Part]:
     p = p or Params()
     L = layout(p)
-    out = {"body": body(p), "lid": lid(p)}
+    out = {"body": body(p), "lid": lid(p), "dart_plate": dart_plate(p)}
     out.update({f"ref_{k}": v for k, v in components(p).items()})
     out["ref_power_bank"] = power_bank(p, L)
     out.update({f"ref_view_{k}": view_cone(v, p.view_dist) for k, v in views(p, L).items()})
