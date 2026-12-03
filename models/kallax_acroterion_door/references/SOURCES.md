@@ -1,5 +1,10 @@
 # References
 
+**Images are not committed** (the photo, figures and renders stay local; see
+`../.gitignore`). To rebuild the tracing, download the photo from the Wikimedia
+link below and crop it as described into `references/acroterion_photo.jpg`. The model
+itself needs only `acroterion_outline.dxf`.
+
 | File | What | Source / licence |
 |---|---|---|
 | `acroterion_photo.jpg` | Plaster reconstruction (1990) of the floral central akroterion of the Parthenon, with the original marble fragments set in (tinted). Acropolis Museum, Athens. Cropped to the akroterion at full resolution: x 1000–3010, y 180–3520 of the 3970 × 5225 px original (2010 × 3340 px) | [Wikimedia Commons: Marble Acroterion of the Parthenon, Acropolis Museum, Athens, Greece.jpg](https://commons.wikimedia.org/wiki/File:Marble_Acroterion_of_the_Parthenon,_Acropolis_Museum,_Athens,_Greece.jpg), CC0 |

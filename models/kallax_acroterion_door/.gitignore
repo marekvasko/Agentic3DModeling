@@ -1,0 +1,6 @@
+# Images stay local (user decision): figures, renders and reference photos are not
+# committed. Regenerate them with docs/make_figures.py, references/crown_layout.py,
+# references/trace_crown.py and tools.render; the photo source is in references/SOURCES.md.
+*.png
+*.jpg
+*.jpeg
