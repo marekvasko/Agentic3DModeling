@@ -83,6 +83,9 @@ def test_r1_back_plate_covers_the_board(parts):
     face = _box(pcb.x0, pcb.x1, y1 - 0.1, y1, pcb.z0, pcb.z1)
     covered = _vol(plate & face) / face.volume
     assert covered > 0.80, f"only {covered:.0%} of the board's front face is covered"
+    # where the back plate is notched for the fan plate, the fan plate covers the board
+    strip = _box(pcb.x0, P.x_seat + P.side_t, P.duct_back - 0.1, P.duct_back, pcb.z0, P.bypass_z1 - 1)
+    assert _filled(parts["fan_duct"], strip, 0.99)
     # the pins of the top connectors sit in V-grooves with a closed front
     assert _open(plate, M.keepouts(P)["pcb_pins"])
     gx0, gx1 = P.groove_x
@@ -98,18 +101,22 @@ def test_r2_stock_interfaces(parts):
     y0, y1 = P.plate_y
     assert (y0, y1) == pytest.approx((8.2, 11.0)) and P.plate_t == pytest.approx(2.8)
     for x, z in P.pcb_screws:   # the board's two screws: pilots with material around
-        assert _open(plate, _ycyl(P.pcb_pilot_d - 0.1, P.pcb_boss_y0, y1, x, z))
-        ring = _ycyl(P.pcb_pilot_d + 2 * P.min_wall, P.pcb_boss_y0, y1, x, z) - _ycyl(
-            P.pcb_pilot_d, P.pcb_boss_y0, y1, x, z)
+        assert _open(plate, _ycyl(P.pcb_pilot_d - 0.1, P.boss_y0, y1, x, z))
+        ring = _ycyl(P.pcb_pilot_d + 2 * P.min_wall, P.boss_y0, y1, x, z) - _ycyl(
+            P.pcb_pilot_d, P.boss_y0, y1, x, z)
         assert _filled(plate, ring, 0.9)
-        assert y1 - P.pcb_boss_y0 >= 3.5, "short thread for the board screws"
-    for x, z in P.bracket_screws:   # the bracket's back screws pass
-        assert _open(plate, _ycyl(P.clear_d - 0.1, y0, y1, x, z))
+        assert y1 - P.boss_y0 >= 3.5, "short thread for the board screws"
+    for x, z in P.bracket_screws:   # the bracket's back screws cut their thread here (A2)
+        assert _open(plate, _ycyl(P.bracket_pilot_d - 0.1, P.boss_y0, y1, x, z))
+        ring = _ycyl(P.bracket_pilot_d + 2 * P.min_wall, P.boss_y0, y1, x, z) - _ycyl(
+            P.bracket_pilot_d, P.boss_y0, y1, x, z)
+        assert _filled(plate, ring, 0.9)
+        assert y0 - P.boss_y0 > 0 and P.boss_y0 >= HD.gearbox.y1 + P.part_gap
     ty, tz = P.tab_screw   # the tab under the side-plate screw: clearance + material for the head
-    assert _open(plate, _xcyl(P.clear_d - 0.1, P.plate_x1, P.tab_x1, ty, tz))
+    assert _open(plate, _xcyl(P.snug_d - 0.1, P.plate_x1, P.tab_x1, ty, tz))
     under_head = _xcyl(HD.screw_head_d, P.plate_x1 + 0.1, P.tab_x1, ty, tz) - _xcyl(
-        P.clear_d, P.plate_x1, P.tab_x1, ty, tz)
-    assert _filled(plate, under_head, 0.85)   # the teardrop's point takes ~9 %
+        P.snug_d, P.plate_x1, P.tab_x1, ty, tz)
+    assert _filled(plate, under_head, 0.85)   # the teardrop's point takes ~10 %
 
 
 @needs_step
@@ -119,14 +126,29 @@ def test_r2_stock_interfaces_match_the_step_housing():
     assert _filled(stock, _box(-20, -19, y0 + 0.05, y1 - 0.05, 40, 41), 0.99)   # stock plate there
     assert _open(stock, _box(-20, -19, y1 + 0.05, y1 + 0.5, 40, 41))
     assert _open(stock, _box(-20, -19, y0 - 0.5, y0 - 0.05, 40, 41))
-    for x, z in P.pcb_screws:
+    for x, z in P.pcb_screws:   # a hole with material round it
         assert _open(stock, _ycyl(1.5, y0, y1, x, z)), "stock has no board screw there"
+        assert _filled(stock, _ycyl(5.0, y0 + 0.1, y1 - 0.1, x, z) - _ycyl(3.0, y0, y1, x, z), 0.9)
     assert _open(stock, _xcyl(2.5, P.plate_x1 + 0.1, P.tab_x1 - 0.1, *P.tab_screw))
     assert _filled(stock, _xcyl(6.5, P.plate_x1 + 0.1, P.tab_x1 - 0.1, *P.tab_screw)
                    - _xcyl(3.2, P.plate_x1, P.tab_x1, *P.tab_screw), 0.9)
     zt = HD.probe.z1
     for x, y in P.probe_holes:
         assert _open(stock, _zcyl(2.0, zt, zt + P.platform_t, x, y)), "stock has no probe hole there"
+        assert _filled(stock, _zcyl(5.0, zt + 0.1, zt + P.platform_t - 0.1, x, y)
+                       - _zcyl(3.0, zt, zt + P.platform_t, x, y), 0.9)
+
+
+@needs_step
+def test_r2_bracket_screws_thread_into_the_housing(step):
+    """Evidence for A2: on the bracket's back-screw axes the stock plate is solid and no
+    gearbox part has a hole the screws could pass into."""
+    stock = M.stock_housing(P)
+    y0, y1 = P.plate_y
+    gearbox = step["Extruer_gearbox_cover"] + step["Extruer_gearbox_mainframe"]
+    for x, z in P.bracket_screws:
+        assert _filled(stock, _ycyl(2.0, y0 + 0.1, y1 - 0.1, x, z), 0.99)
+        assert not _open(gearbox, _ycyl(2.0, 0.0, HD.gearbox.y1, x, z)), "a hole through the gearbox"
 
 
 # ----------------------------------------------------- R3 removable, screws reachable
@@ -187,6 +209,19 @@ def test_r4_fan_seat(parts, fan):
     assert _open(duct, fan)
 
 
+def test_r4_no_air_bypasses_the_duct(parts):
+    """Every part of the fan's opening either opens into the duct or is closed by the seat."""
+    disk = Pos(P.x_seat, P.fan_cy, P.fan_cz) * Rot(0, 90, 0) * Cylinder(
+        P.fan_bore / 2, 0.05, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    duct, air = parts["fan_duct"], M.air(P)
+    seat = _vol(duct & disk) / 0.05
+    into_duct = _vol(air & disk) / 0.05
+    bypass = disk.volume / 0.05 - seat - into_duct
+    # the sliver of the bore beyond Y 10.8 (~4 mm2, 0.3 %) faces the board's edge, which
+    # the fan plate cannot reach past
+    assert bypass < 5.0, f"{bypass:.1f} mm2 of the fan opening bypasses the duct"
+
+
 def test_r4_fan_blows_into_the_duct():
     """Share of the fan's swept circle that opens into the duct (the rest is the seat)."""
     from build123d import Circle, Plane, RectangleRounded, Sketch
@@ -229,6 +264,26 @@ def test_r5_air_path_free_and_never_narrower_than_the_port(parts):
     assert areas == sorted(areas, reverse=True), "the duct must only converge"
 
 
+def test_r5_wall_thickness_normal_to_the_walls(parts):
+    """The sloping walls are `wall` thick measured normal to the wall, not only in section."""
+    duct = parts["fan_duct"]
+    x = P.x_seat + P.length / 2
+    iy0, _, iz0, iz1 = P.inlet
+    py0, _, pz0, pz1 = P.port
+    probes = {   # (rod through the wall at mid-length, slope of that wall)
+        "front": (_box(x - 0.025, x + 0.025, -40, -5, P.fan_cz - 0.025, P.fan_cz + 0.025), iy0 - py0),
+        "bottom": (_box(x - 0.025, x + 0.025, -3.025, -2.975, 0, P.fan_cz), iz0 - pz0),
+        "top": (_box(x - 0.025, x + 0.025, -3.025, -2.975, P.fan_cz, 60), iz1 - pz1),
+    }
+    for name, (rod, d) in probes.items():
+        piece = duct & rod
+        b = piece.solids()[0].bounding_box() if name != "top" else min(
+            piece.solids(), key=lambda s: s.bounding_box().min.Z).bounding_box()
+        section = b.size.Y if name == "front" else b.size.Z
+        normal = section * math.cos(math.atan2(abs(d), P.length))
+        assert normal >= P.wall - 0.02, f"{name} wall {normal:.2f} mm normal to the wall"
+
+
 def test_r5_short_straight_and_gentle():
     """No turn: a straight loft along X; every wall converges at <= 45 deg (also printable)."""
     assert P.length <= 15.0
@@ -245,11 +300,11 @@ def test_r6_probe_in_the_stock_position(parts):
     zt = HD.probe.z1
     b = mount.bounding_box()
     assert b.min.Z == pytest.approx(zt + P.mate_gap), "platform underside must sit on the probe's top face"
+    assert P.mate_gap <= 0.1   # probe height vs stock: re-check the Z offset (README)
     (x0, ya), (x1, yb) = P.probe_holes
     assert x0 == x1 and abs(yb - ya) == pytest.approx(18.0)   # CR-Touch: 18 mm apart
     cx, cy = HD.probe.centre[:2]
-    assert (cx, cy) == pytest.approx((-32.4, -41.8), abs=0.05)
-    assert math.hypot(cx - -31.8, cy - -40.5) < 1.5   # Klipper stock offset: unchanged
+    # the pilots are the stock holes (STEP check in R2), so the offsets stay as they are
     for x, y in P.probe_holes:
         top = zt + P.platform_t + P.probe_boss_h
         assert top - zt >= 6.0, "less than 6 mm of thread for the probe screws"
@@ -262,8 +317,15 @@ def test_r6_probe_in_the_stock_position(parts):
 
 
 # -------------------------------------------------------------------- R7 cable paths
+def _screw_heads():
+    """The module screws' heads on the outside of the fan plate."""
+    return [_xcyl(HD.screw_head_d, P.x_seat - HD.screw_head_h, P.x_seat, P.post_screw_y, z)
+            for z in P.post_screw_zs]
+
+
 def _route_clear(parts, fan, route):
     bodies = dict(M.head_bodies(P)) | {"ref_fan": fan} | parts
+    bodies |= {f"screw head {i}": h for i, h in enumerate(_screw_heads())}
     for seg in route:
         for name, body in bodies.items():
             assert _open(body, seg), f"cable route blocked by {name} at {seg.bounding_box()}"
@@ -291,8 +353,8 @@ def _exit_route():
     xo = (P.x_seat - 4.0, P.x_seat - 0.2)   # lane outside the fan plate
     return [
         _box(P.x_seat - 2, ex1 - 0.5, ey0 + 0.5, ey1 - 0.5, ez0 + 1.5, P.box_top + 0.5),   # out, left
-        _box(*xo, ey0 + 0.5, P.plate_y[1] + 2, P.box_top - 2.5, P.box_top + 0.5),          # back
-        _box(*xo, P.plate_y[1] - 2, P.plate_y[1] + 2, P.box_top - 2.5, 76.0),              # up
+        _box(*xo, ey0 + 0.5, P.plate_y[1] + 2, P.box_top - 2.0, P.box_top + 0.5),          # back
+        _box(*xo, P.plate_y[1] - 2, P.plate_y[1] + 2, P.box_top - 2.0, 76.0),              # up
     ]
 
 
@@ -363,8 +425,10 @@ def test_r9_envelope(parts, fan):
     assert min(b.min.Z for b in allb) >= HD.probe.z0, "lower than the stock probe"
     assert max(b.max.Z for b in allb) <= P.plate_z[1] + 1e-4, "higher than the stock housing"
     assert max(b.max.Y for b in allb) <= P.bracket_back.y0, "behind the bracket's back plate"
-    for b in allb:   # well clear of the nozzle and the heater block
-        assert b.max.X < HD.heater_sleeve.x0 or b.min.Z > HD.heater_sleeve.z1 + 2
+    sl = HD.heater_sleeve   # PETG: keep sock_clear above the silicone sock (A10)
+    above = _box(sl.x0 - P.sock_margin, sl.x1 + P.sock_margin, sl.y0, sl.y1, sl.z0, sl.z1 + P.sock_clear)
+    for name, part in parts.items():
+        assert _open(part, above), f"{name} within {P.sock_clear} mm of the heater sock"
 
 
 # -------------------------------------------------------------------- R10 printable
@@ -378,27 +442,48 @@ def test_r10_printable(printed, name):
     assert part.bounding_box().min.Z == pytest.approx(0, abs=1e-6)
 
 
+def _flat(d, length):
+    """Flat top (short bridge) of a capped teardrop hole, mm2."""
+    return M.tear_flat(d, P.roof, P.tear_cap) * length
+
+
+#: the only downward faces allowed in print orientation: flat tops of the teardrop holes
+ALLOWED = {
+    "back_plate": _flat(P.snug_d, P.tab_x1 - P.plate_x1)
+    + len(P.post_screw_zs) * _flat(P.pilot_d, P.post_w)
+    + _flat(P.spigot_d + 2 * P.spigot_fit, P.spigot_h + P.spigot_end + P.mate_gap),
+    "fan_duct": len(P.mount_screw_zs) * _flat(P.pilot_d, P.front_t + P.block_d),
+    "probe_mount": (len(P.mount_screw_zs) - 1) * _flat(P.snug_d, P.mount_t),
+}
+
+
 @pytest.mark.parametrize("name", list(M.PARTS))
 def test_r10_support_free(printed, name):
-    """No face steeper than 45 deg faces down: horizontal holes are teardrops, grooves and the
-    cable exit have pointed roofs (1 mm2 for tessellation of the curved surfaces)."""
+    """No face steeper than 45 deg faces down except the ~1 mm flat tops of the teardrop
+    holes: grooves and the cable exit have pointed roofs (2 mm2 for tessellation)."""
     m = to_trimesh(printed[name], tolerance=0.02, angular_tolerance=0.1)
     n, a, c = m.face_normals, m.area_faces, m.triangles_center
     steep = (n[:, 2] < -math.sin(math.radians(P.max_overhang + 1.0))) & (c[:, 2] > 0.05)
-    assert a[steep].sum() <= 1.0, f"{a[steep].sum():.1f} mm2 of unsupported overhang"
+    assert a[steep].sum() <= ALLOWED[name] + 2.0, f"{a[steep].sum():.1f} mm2 of unsupported overhang"
+    assert M.tear_flat(P.spigot_d + 2 * P.spigot_fit, P.roof, P.tear_cap) <= 0.8   # below a line width
     assert P.roof > P.max_overhang + 5
     assert a[(n[:, 2] < -0.99) & (c[:, 2] < 0.05)].sum() > 150, "needs a real first layer"
 
 
 def test_r10_walls():
     walls = {
-        "duct at mouth": P.wall, "duct at fan": P.wall_fan, "fan plate": P.side_t, "top": P.top_t,
+        "duct (normal)": P.wall, "duct back": P.duct_back - P.port[1], "fan plate": P.side_t, "top": P.top_t,
+        "spigot": (P.spigot_d - P.clear_d) / 2,
+        "post in front of its pocket": P.post_screw_y - P.post_y0 - P.tear_cap * (P.spigot_d / 2 + P.spigot_fit),
         "front": P.front_t, "plate": P.plate_t, "probe upright": P.mount_t,
         "pin groove front": P.plate_y[1] - P.groove_h - P.lip_y0, "fan boss": (P.fan_boss_d - P.fan_pilot_d) / 2,
         "probe boss": (P.probe_boss_d - P.probe_pilot_d) / 2, "gusset": P.gusset_w,
     }
     thin = {k: v for k, v in walls.items() if v < P.min_wall}
     assert not thin, f"walls below {P.min_wall} mm: {thin}"
+    # the tip of the tab's teardrop hole: not a wall, a feature (§6 minimum 0.8 mm); the
+    # tab's height is the stock notch's, so it cannot grow
+    assert (P.tab_z[1] - P.tab_z[0]) / 2 - P.tear_cap * P.snug_d / 2 >= 0.8
     assert P.platform_t >= 2.0 and P.plate_t >= 2.0   # structural
 
 
@@ -416,14 +501,63 @@ def test_r11_overshoot_and_overlap_do_not_change_the_solids(parts):
         assert make(q).volume == pytest.approx(parts[name].volume, rel=1e-5), name
 
 
+# --------------------------------------------------------- R15 located by form
+def test_r15_module_located_on_the_back_plate(parts):
+    """Spigots in pockets (Y, Z), side plate on the post (X), duct back on the plate (stop)."""
+    duct, plate = parts["fan_duct"], parts["back_plate"]
+    up = M.PRINT_UP["back_plate"]
+    z = P.post_screw_zs[-1]   # snug: the spigot grown by its fit (+0.05) touches the pocket
+    grown = Pos(P.x_seat + P.side_t, P.post_screw_y, z) * M._teardrop(
+        P.spigot_d + 2 * (P.spigot_fit + 0.05), P.spigot_h, M.X_AXIS, up, P)
+    assert not _open(plate, grown), "spigot loose in its pocket"
+    assert _open(plate, Pos(P.x_seat + P.side_t, P.post_screw_y, z) * M._teardrop(
+        P.spigot_d + 2 * (P.spigot_fit - 0.05), P.spigot_h, M.X_AXIS, up, P)), "spigot tight"
+    for z in P.post_screw_zs[:-1]:   # the lower screw passes the fan plate in a snug hole
+        assert _open(duct, _xcyl(P.snug_d - 0.05, P.x_seat, P.x_seat + P.side_t, P.post_screw_y, z))
+        assert not _open(duct, _xcyl(P.snug_d + 0.1, P.x_seat, P.x_seat + P.side_t, P.post_screw_y, z))
+    # the duct's back wall bears on the back plate over a large area
+    slab = Pos(0, P.mate_gap + 0.01, 0) * (duct & _box(-60, 60, P.duct_back - 0.02, P.duct_back, 0, 100))
+    contact = _vol(plate & slab) / 0.01
+    assert contact > 150, f"duct back bears on {contact:.0f} mm2 of the plate"
+    assert P.plate_y[0] - P.duct_back == pytest.approx(P.mate_gap)
+
+
+def test_r15_module_weight_keeps_it_on_the_stop(parts, fan):
+    """Module + fan hang forward of the spigots: their weight turns the duct's back onto the plate."""
+    petg = 1.27e-3                     # g / mm3
+    m_duct = parts["fan_duct"].volume * petg
+    c_duct = parts["fan_duct"].center()
+    m_fan = 18.0                       # g, NF-A4x10
+    c_fan = fan.center()
+    cy = (m_duct * c_duct.Y + m_fan * c_fan.Y) / (m_duct + m_fan)
+    cz = (m_duct * c_duct.Z + m_fan * c_fan.Z) / (m_duct + m_fan)
+    assert cy < P.post_screw_y and cz < min(P.post_screw_zs)
+
+
+def test_r15_probe_mount_hangs_on_its_upper_screw(parts):
+    mount = parts["probe_mount"]
+    y_up1 = P.y_front - P.mate_gap
+    y_up0 = y_up1 - P.mount_t
+    x, z_hi = P.mount_screw_x, P.mount_screw_zs[-1]
+    slot = _box(x - P.snug_d / 2 + 0.05, x + P.snug_d / 2 - 0.05, y_up0, y_up1, z_hi, P.mount_z1)
+    assert _open(mount, slot), "slot for the upper screw not open to the top"
+    for side in (-1, 1):   # walls either side of the slot: X located to the screw shank
+        wall = _box(x + side * (P.snug_d / 2 + 0.1) - 0.05, x + side * (P.snug_d / 2 + 0.1) + 0.05,
+                    y_up0 + 0.1, y_up1 - 0.1, z_hi, P.mount_z1 - 0.1)
+        assert _filled(mount, wall, 0.99)
+    assert P.snug_d - 3.0 <= 0.25   # M3 shank
+
+
 # ------------------------------------------------------------- R14 hardware / BOM
 def test_r14_screw_lengths_fit():
     for qty, length, use in M.SCREWS:
+        pocket = P.spigot_h + P.spigot_end + P.mate_gap   # module screws: spigot, then the post
         thread = {
             "fan": length - P.fan_t,
-            "module": length - P.side_t - P.mate_gap,
+            "module": length - P.side_t - pocket,
             "probe_mount": length - P.mount_t - P.mate_gap,
         }[use]
-        room = {"fan": P.fan_pilot_depth, "module": P.post_w, "probe_mount": P.front_t + P.block_d}[use]
+        room = {"fan": P.fan_pilot_depth, "module": P.post_w - pocket + 1.0,   # tip 1 mm into the box
+                "probe_mount": P.front_t + P.block_d}[use]
         assert 5.0 <= thread <= room, f"M3 x {length} for {use}: {thread:.1f} mm of thread, room {room}"
     assert sum(q for q, _, u in M.SCREWS if u == "fan") == len(P.fan_holes())

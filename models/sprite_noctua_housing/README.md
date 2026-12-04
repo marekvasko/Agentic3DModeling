@@ -19,12 +19,13 @@ On the simplified head (`docs/assembly.png`):
 ## Parts and print settings
 PETG, 0.4 mm nozzle, 0.2 mm layers, 4 walls (the screws cut their thread into the
 walls), 30 % gyroid infill. **No supports**: horizontal holes are teardrops and roofs slope
-at 55°. Brim optional.
+at 55°. Brim optional. The back plate is the only part near the hotend (4.5 mm above the
+silicone sock): check it after a long, hot print, and print it in ASA if it deforms.
 
 | Part | Lay it on | Time / filament (Orca) |
 |---|---|---|
-| `back_plate` | its back face (the side against the board) | 53 min, 9.6 g |
-| `fan_duct` | the fan seat | 39 min, 6.3 g |
+| `back_plate` | its back face (the side against the board) | 56 min, 9.9 g |
+| `fan_duct` | the fan seat | 46 min, 7.0 g |
 | `probe_mount` | the underside of the platform | 19 min, 2.0 g |
 
 `uv run python -m tools.build sprite_noctua_housing` writes the STL/STEP files to
@@ -35,11 +36,11 @@ at 55°. Brim optional.
 |---|---|---|
 | 1 | Noctua NF-A4x10 24V PWM (40 × 40 × 10 mm), with its 2-pin adaptor / OmniJoin splices | heatsink fan |
 | 3 | M3 × 16 (socket or pan head) | fan → `fan_duct`, through the fan frame into Ø2.7 pilots (6 mm thread) |
-| 2 | M3 × 8 | `fan_duct` → post on `back_plate`, from the left |
+| 2 | M3 × 10 | `fan_duct` → post on `back_plate`, from the left (6.2 mm thread; the tip ends 0.5 mm into the open box) |
 | 2 | M3 × 10 | `probe_mount` → `fan_duct`, from the front |
 | 2 | stock CR-Touch screws (M3; use M3 × 10 if the stock ones are shorter than 9 mm) | CR-Touch → `probe_mount` (6.5 mm thread) |
 | 2 | stock board screws (M2.5 self-tapping assumed) | board → `back_plate` |
-| – | stock side-plate screw at the top-rear of the right side, stock bracket back screws | reused; the stack is as thick as stock |
+| – | stock side-plate screw at the top-rear of the right side, stock bracket back screws | reused; the stack is as thick as stock. The bracket screws cut their thread into Ø2.7 pilots in the back plate (as, by the STEP model, into the stock housing); if yours pass through into the gearbox instead, drill those two pilots out to 3.4 mm |
 | – | 2-pin pigtail matching the board's fan connector (JST ZH 1.5 mm per the 7Up-Extruder-PCB repo; check: one retailer says 1.25 mm) | fan → board |
 | 4 | small zip ties | cables |
 
@@ -56,22 +57,27 @@ screw in and out once before final assembly.
    housing, the blower and its elbow come off together.
 3. Fit `back_plate` where the stock plate was: the grooves face the board, the tab goes
    into the notch of the bracket's side plate. Put the board back on it with its two
-   screws, then refit the bracket screws and the side-plate screw through the tab.
+   screws, then refit the bracket's two back screws (they thread into the bosses of the
+   plate) and the side-plate screw through the tab.
 4. Fit the fan to `fan_duct` with 3 × M3 × 16 from the intake side. Point the cable
    to the top-back corner. Feed the cable through the slot above the fan into the box.
 5. Push `fan_duct` onto the head from the left: the mouth goes against the heatsink's left
-   end, and the post on the back plate goes into the box. Fix it with 2 × M3 × 8 from the
-   left.
+   end, the post on the back plate goes into the box, and the spigot round the upper
+   screw hole goes into the pocket of the post. Press the duct's back against the back
+   plate and fix it with 2 × M3 × 10 from the left, upper one first.
 6. Fit the CR-Touch to `probe_mount` with its two screws (from below, through its
-   ears). Plug its cable in through the notch, then fix the mount to the front of the
-   module with 2 × M3 × 10.
+   ears) and plug its cable in through the notch. Drive the upper M3 × 10 into the
+   module's front wall, leaving 2 mm under its head, hang the mount on it by the slot at
+   the top of its upright, then fit the lower screw and tighten both.
 7. Cables: probe cable over the platform, through the notch in the module's front wall,
    up through the box. Both cables leave at the top-left corner, run back along the
    outside of the fan plate, then up and over to the board's connectors. Tie them to the
    ribbon cable.
 
 Later on, the fan and the probe come off without touching the head: probe mount = 2
-screws from the front, fan module = 2 screws from the left.
+screws from the front, fan module = 2 screws from the left. Both go back in the same
+place: the module sits on its spigot and against the back plate, and the probe mount
+hangs on its upper screw. Still, re-check the Z offset after refitting the probe.
 
 ## Wiring
 - **Heatsink fan** → the board's heatsink-fan connector (24 V, switched on above 50 °C;
@@ -83,14 +89,17 @@ screws from the front, fan module = 2 screws from the left.
   right end of the heatsink.
 
 ## Probe offsets
-The CR-Touch stays where it was: **keep the probe offsets** (Klipper stock
+The CR-Touch stays where it was: **keep the X/Y probe offsets** (Klipper stock
 `x_offset: -31.8`, `y_offset: -40.5`; Marlin `M851 X-31.8 Y-40.5`). Its height can change
 by a fraction of a millimetre (a new part, platform 0.08 mm above the stock face in the
 model), so **re-calibrate the Z offset** (`PROBE_CALIBRATE` / `M851 Z`, then `M500`) and
-re-run the bed mesh.
+re-run the bed mesh. Then check that it is held firmly: `PROBE_ACCURACY` (Klipper) or
+`M48` (Marlin) should give a range like the stock housing's; remove and refit the probe
+mount and the module once and check that the probe still triggers at the same spot.
 
 ## If something does not fit
 Every fixing dimension is a `Params` field in `model.py`: plate stack (`plate_t`), tab
-(`tab_*`), board screws (`pcb_*`), fan position (`fan_cy`, `fan_cz`), probe holes
-(`probe_holes`), screw-head keep-outs (`left_heads`). Change it there, run
+(`tab_*`), board screws (`pcb_*`), bracket screws (`bracket_screws`, `bracket_pilot_d`),
+fan position (`fan_cy`, `fan_cz`), probe holes (`probe_holes`), fits (`snug_d`,
+`spigot_fit`), screw-head keep-outs (`left_heads`). Change it there, run
 `uv run pytest models/sprite_noctua_housing`, and re-export.
