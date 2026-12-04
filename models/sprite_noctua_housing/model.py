@@ -137,9 +137,11 @@ class Params:
     pcb_pilot_d: float = 2.2      # stock Ø2.25: the board's own (M2.5 self-tapping) screws, mm
     #: the bracket's two back screws (X, Z), mm. In the STEP file the gearbox has no hole on
     #: these axes and the stock plate is solid: they cut their thread into the housing
-    #: (assumption A2). Pilots; drill them out to clear_d if photos show they pass through.
+    #: (assumption A2). Pilots; drill them up once the screw size is known.
     bracket_screws: tuple[tuple[float, float], ...] = ((-6.8, 49.5), (7.2, 49.5))
-    bracket_pilot_d: float = 2.7  # M3 (STEP: Ø2.5 holes in the bracket's bosses), mm
+    #: the bracket's bosses have Ø2.5 bores, so the screws are smaller than M3: M2.5
+    #: self-tapping assumed, like the board screws (drill to 2.7 for M3, 3.4 to pass through)
+    bracket_pilot_d: float = 2.2  # mm
     boss_d: float = 6.0           # bosses in front of the plate at the board and bracket screws, mm
     boss_y0: float = 7.2          # their front face: 3.8 mm of thread, clear of the gearbox (Y 7.0), mm
     #: clearance holes of the stock plate whose use is unknown: (X, Z, d), mm

@@ -523,14 +523,19 @@ def test_r15_module_located_on_the_back_plate(parts):
 
 
 def test_r15_module_weight_keeps_it_on_the_stop(parts, fan):
-    """Module + fan hang forward of the spigots: their weight turns the duct's back onto the plate."""
+    """Module, fan, probe mount and probe hang forward of and below the module screws: their
+    weight turns the duct's back onto the back plate."""
     petg = 1.27e-3                     # g / mm3
     m_duct = parts["fan_duct"].volume * petg
     c_duct = parts["fan_duct"].center()
     m_fan = 18.0                       # g, NF-A4x10
     c_fan = fan.center()
-    cy = (m_duct * c_duct.Y + m_fan * c_fan.Y) / (m_duct + m_fan)
-    cz = (m_duct * c_duct.Z + m_fan * c_fan.Z) / (m_duct + m_fan)
+    m_mount = parts["probe_mount"].volume * petg + 10.0   # + CR-Touch, about 10 g
+    c_mount = HD.probe.solid().center()
+    masses = ((m_duct, c_duct), (m_fan, c_fan), (m_mount, c_mount))
+    total = sum(m for m, _ in masses)
+    cy = sum(m * c.Y for m, c in masses) / total
+    cz = sum(m * c.Z for m, c in masses) / total
     assert cy < P.post_screw_y and cz < min(P.post_screw_zs)
 
 
@@ -550,14 +555,15 @@ def test_r15_probe_mount_hangs_on_its_upper_screw(parts):
 
 # ------------------------------------------------------------- R14 hardware / BOM
 def test_r14_screw_lengths_fit():
+    pocket = P.spigot_h + P.spigot_end + P.mate_gap   # the upper module screw passes the spigot
     for qty, length, use in M.SCREWS:
-        pocket = P.spigot_h + P.spigot_end + P.mate_gap   # module screws: spigot, then the post
-        thread = {
-            "fan": length - P.fan_t,
-            "module": length - P.side_t - pocket,
-            "probe_mount": length - P.mount_t - P.mate_gap,
+        joints = {   # (thread, room) for each screw of the joint
+            "fan": [(length - P.fan_t, P.fan_pilot_depth)],
+            # the module screws' tips may end up to 1 mm past the post, in the open box
+            "module": [(length - P.side_t - pocket, P.post_w - pocket + 1.0),
+                       (length - P.side_t - P.mate_gap, P.post_w + 1.0)],
+            "probe_mount": [(length - P.mount_t - P.mate_gap, P.front_t + P.block_d)],
         }[use]
-        room = {"fan": P.fan_pilot_depth, "module": P.post_w - pocket + 1.0,   # tip 1 mm into the box
-                "probe_mount": P.front_t + P.block_d}[use]
-        assert 5.0 <= thread <= room, f"M3 x {length} for {use}: {thread:.1f} mm of thread, room {room}"
+        for thread, room in joints:
+            assert 5.0 <= thread <= room, f"M3 x {length} for {use}: {thread:.1f} mm of thread, room {room}"
     assert sum(q for q, _, u in M.SCREWS if u == "fan") == len(P.fan_holes())

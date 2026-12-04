@@ -59,11 +59,12 @@ Frame: origin = nozzle tip, X right, Y back (towards the gantry), Z up, mm.
   (`sprite_printhead`, A2 there). The user's photos of the right side agree with it.
 - **A2 Stock housing fixing, from the STEP only** (no photos of the head without it):
   - **the bracket's two back screws** at (X, Z) = (−6.8, 49.5) and (7.2, 49.5) come from
-    behind through the bracket's bosses (Ø2.5 holes) and the board. In the STEP file the
-    stock plate is solid on both axes and the gearbox cover and frame have no hole there,
-    so the screws can only cut their thread into the housing. The replacement has **Ø2.7
-    pilots with 3.8 mm of thread** in bosses (`bracket_pilot_d`). If photos show the
-    screws pass through into the gearbox, drill them out to 3.4 mm;
+    behind through the bracket's bosses and the board. In the STEP file the stock plate is
+    solid on both axes and the gearbox cover and frame have no hole there, so the screws
+    can only cut their thread into the housing. The bosses' bores are Ø2.5, too small for
+    an M3 to pass, so the screws are assumed **M2.5 self-tapping**: the replacement has
+    **Ø2.2 pilots with 3.8 mm of thread** in bosses (`bracket_pilot_d`), which can be
+    drilled to 2.7 (M3) or 3.4 (passing through) once the screws are known;
   - the tab under the side-plate screw at (Y 0, Z 57) is clamped by that screw;
   - the board hangs on the plate with two screws at (−27.4, 69.7) and (20.6, 69.7). Their
     Ø2.25 pilots suggest M2.5 self-tapping screws; replacement pilots Ø2.2, 3.8 mm deep
@@ -102,8 +103,9 @@ Frame: origin = nozzle tip, X right, Y back (towards the gantry), Z up, mm.
 - [ ] **Photos with the stock housing removed** (back, left, top, the housing's inside):
       do the bracket's back screws thread into the housing (A2: the STEP says so)? Which
       screw heads are on the left of the gearbox (A3)?
-- [ ] **Screw sizes and lengths:** side-plate screw at (Y 0, Z 57), bracket back screws,
-      board screws (M2.5?), CR-Touch screws.
+- [ ] **Screw sizes and lengths:** side-plate screw at (Y 0, Z 57), **bracket back screws
+      (size, and do they come from behind and thread into the housing? A2)**, board screws
+      (M2.5?), CR-Touch screws.
 - [ ] **Clearance at X home:** the fan's intake faces the left frame / X endstop. It is
       no further left than the CR-Touch, but its face is 40 × 40 mm where the stock head
       had the blower grille at X −36.9.

@@ -36,11 +36,11 @@ silicone sock): check it after a long, hot print, and print it in ASA if it defo
 |---|---|---|
 | 1 | Noctua NF-A4x10 24V PWM (40 × 40 × 10 mm), with its 2-pin adaptor / OmniJoin splices | heatsink fan |
 | 3 | M3 × 16 (socket or pan head) | fan → `fan_duct`, through the fan frame into Ø2.7 pilots (6 mm thread) |
-| 2 | M3 × 10 | `fan_duct` → post on `back_plate`, from the left (6.2 mm thread; the tip ends 0.5 mm into the open box) |
+| 2 | M3 × 10 | `fan_duct` → post on `back_plate`, from the left (upper: 6.2 mm thread past the spigot, lower: 7.9 mm; both tips end 0.5 mm into the open box) |
 | 2 | M3 × 10 | `probe_mount` → `fan_duct`, from the front |
 | 2 | stock CR-Touch screws (M3; use M3 × 10 if the stock ones are shorter than 9 mm) | CR-Touch → `probe_mount` (6.5 mm thread) |
 | 2 | stock board screws (M2.5 self-tapping assumed) | board → `back_plate` |
-| – | stock side-plate screw at the top-rear of the right side, stock bracket back screws | reused; the stack is as thick as stock. The bracket screws cut their thread into Ø2.7 pilots in the back plate (as, by the STEP model, into the stock housing); if yours pass through into the gearbox instead, drill those two pilots out to 3.4 mm |
+| – | stock side-plate screw at the top-rear of the right side, stock bracket back screws | reused; the stack is as thick as stock. The bracket screws cut their thread into Ø2.2 pilots in the back plate (as, by the STEP model, into the stock housing; M2.5 assumed, the bracket's bores are Ø2.5). If yours are M3, drill the two pilots to 2.7 mm; if they pass through into the gearbox, to 3.4 mm |
 | – | 2-pin pigtail matching the board's fan connector (JST ZH 1.5 mm per the 7Up-Extruder-PCB repo; check: one retailer says 1.25 mm) | fan → board |
 | 4 | small zip ties | cables |
 
