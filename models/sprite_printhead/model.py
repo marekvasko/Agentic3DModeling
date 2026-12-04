@@ -90,6 +90,23 @@ class Hole:
         return Pos(self.u, self.lo - extra, self.v) * Rot(-90, 0, 0) * cyl
 
 
+@dataclass(frozen=True)
+class Screw:
+    """A socket-head screw on the right side of the head (axis along X, head towards +X)."""
+
+    name: str
+    y: float           # axis Y, mm
+    z: float           # axis Z, mm
+    seat_x: float      # X of the face the head sits on, mm
+    on: str            # what the head sits on
+    checked: bool = True   # seat and hole confirmed in the STEP file (tests); False = photo only
+
+    def head(self, d: float, h: float, clear: float = 0.0) -> Part:
+        """Head as a cylinder, grown by ``clear`` all round."""
+        cyl = Cylinder(d / 2 + clear, h + clear, align=(Align.CENTER, Align.CENTER, Align.MIN))
+        return Pos(self.seat_x, self.y, self.z) * Rot(0, 90, 0) * cyl
+
+
 # ------------------------------------------------------------------------ parameters
 @dataclass(frozen=True)
 class Params:
@@ -130,11 +147,23 @@ class Params:
 
     # --- right side: the carriage bracket's plate lies on the gearbox, screws through it ---
     right_plate: Box = Box(23.5, 26.92, -22.5, 17.0, 36.0, 60.5)   # bracket plate; heatsink end is below it
-    right_top_screws: tuple[tuple[float, float], ...] = ((-11.5, 57.0), (0.0, 57.0))    # (Y, Z), STEP
-    right_low_screws: tuple[tuple[float, float], ...] = ((-11.5, 39.0), (2.0, 39.0))    # (Y, Z), STEP
-    right_mid_screw: tuple[float, float] = (-6.0, 50.0)   # (Y, Z) opening in the STEP plate; photo agrees +-1.5
+    # Nine socket-head screws on the right face, as in the user's photo 02. Position and
+    # seat from the STEP file (holes, seat faces: ray-cast, see test_r10); the user's photo
+    # shows the same nine in the same pattern.
+    right_screws: tuple[Screw, ...] = (
+        Screw("motor_top_front", -39.5, 55.5, 23.6, "motor side face"),
+        Screw("motor_top_back", -19.5, 55.5, 26.92, "bracket plate (through-bolt into the motor)"),
+        Screw("plate_top_front", -11.5, 57.0, 26.92, "bracket plate"),
+        Screw("plate_top_back", 0.0, 57.0, 26.92, "bracket plate / housing (head seat not resolved)", False),
+        Screw("plate_mid", -6.0, 50.0, 26.92, "bracket plate (position from the photo, +-1.5)", False),
+        Screw("plate_low_front", -11.5, 39.0, 26.92, "bracket plate"),
+        Screw("plate_low_back", 2.0, 39.0, 26.92, "bracket plate"),
+        Screw("sheet_front", -39.5, 30.5, 24.25, "tab of the metal part-cooling shroud"),
+        Screw("sheet_back", -19.5, 30.5, 24.25, "tab of the metal part-cooling shroud"),
+    )
     screw_head_d: float = 5.5           # socket head, M3 assumed (photo), mm
-    screw_head_h: float = 3.0           # head height above the plate, mm
+    screw_head_h: float = 3.0           # head height above its seat, mm
+    sheet_tab_top: float = 33.75        # top edge of the metal shroud's screw tabs, mm
 
     # --- STEP file -> printer frame ---------------------------------------------------
     step_nozzle_tip: tuple[float, float, float] = (2.5, -43.0, 42.0)   # tip in STEP coordinates
@@ -161,6 +190,9 @@ class Params:
 
     def holes(self) -> tuple[Hole, ...]:
         return self.gearbox_screws + self.heatsink_screws
+
+    def screw(self, name: str) -> Screw:
+        return next(s for s in self.right_screws if s.name == name)
 
 
 #: Params field -> labels of the STEP components whose joint bounding box it describes
@@ -204,6 +236,44 @@ def step_parts(p: Params | None = None) -> dict[str, Compound] | None:
     if not STEP_PATH.exists():
         return None
     return _step_parts(STEP_PATH, p.step_nozzle_tip, p.step_rot_x, p.step_rot_z)
+
+
+@lru_cache(maxsize=1)
+def _step_meshes(path: Path, tip, rx, rz):
+    from tools.mesh import to_trimesh
+
+    parts = _step_parts(path, tip, rx, rz)
+    return {k: to_trimesh(v, tolerance=0.05, angular_tolerance=0.2) for k, v in parts.items()}
+
+
+def surface_x(points, p: Params | None = None, skip: tuple[str, ...] = ("30mm_fan_ASM",)):
+    """For each (Y, Z): X where a ray from +X first meets the STEP head (-99 = no hit).
+
+    Plain numpy (no spatial index): fine for a few hundred points."""
+    import numpy as np
+
+    p = p or Params()
+    if not STEP_PATH.exists():
+        return None
+    g = np.asarray(points, float)
+    out = np.full(len(g), -99.0)
+    for name, m in _step_meshes(STEP_PATH, p.step_nozzle_tip, p.step_rot_x, p.step_rot_z).items():
+        if name in skip:
+            continue
+        tri = m.triangles
+        for k in range(0, len(tri), 4000):
+            t = tri[k:k + 4000]
+            a, v0, v1 = t[:, 0, 1:], t[:, 1, 1:] - t[:, 0, 1:], t[:, 2, 1:] - t[:, 0, 1:]
+            den = v0[:, 0] * v1[:, 1] - v0[:, 1] * v1[:, 0]
+            ok = np.abs(den) > 1e-12
+            t, a, v0, v1, den = t[ok], a[ok], v0[ok], v1[ok], den[ok]
+            w = g[:, None, :] - a[None]
+            u = (w[..., 0] * v1[None, :, 1] - w[..., 1] * v1[None, :, 0]) / den
+            v = (v0[None, :, 0] * w[..., 1] - v0[None, :, 1] * w[..., 0]) / den
+            hit = (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9)
+            x = t[None, :, 0, 0] + u * (t[None, :, 1, 0] - t[None, :, 0, 0]) + v * (t[None, :, 2, 0] - t[None, :, 0, 0])
+            out = np.maximum(out, np.where(hit, x, -99.0).max(axis=1))
+    return out
 
 
 def build(p: Params | None = None) -> dict[str, Part]:

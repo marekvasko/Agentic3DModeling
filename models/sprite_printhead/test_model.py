@@ -124,8 +124,38 @@ def test_r10_right_plate_and_its_screws(step):
     below = Pos(b.x1 - 0.5, -3.0, b.z0 - 1.0) * BBox(0.4, 16, 1.6)
     assert (asm & below) is None or (asm & below).volume < 1e-3, "plate reaches below the heatsink top"
     assert b.z0 == P.heatsink.z1
-    my, mz = P.right_mid_screw     # the plate has an opening where the photo shows a screw
-    hole = Pos(b.x1 - 0.5, my, mz) * BBox(0.4, 2, 2)
+    mid = P.screw("plate_mid")    # the plate has an opening where the photo shows a screw
+    hole = Pos(b.x1 - 0.5, mid.y, mid.z) * BBox(0.4, 2, 2)
     assert (asm & hole) is None or (asm & hole).volume < 1e-3
-    for y, z in P.right_top_screws + P.right_low_screws:
-        assert b.y0 < y < b.y1 and b.z0 < z < b.z1
+    for s in P.right_screws:
+        if s.seat_x == b.x1:
+            assert b.y0 < s.y < b.y1 and b.z0 < s.z < b.z1, f"{s.name} is not on the plate"
+
+
+@needs_step
+@pytest.mark.parametrize("s", [s for s in P.right_screws if s.checked], ids=lambda s: s.name)
+def test_r11_right_screws_have_a_hole_and_a_seat(s):
+    """A ray along the axis goes deeper than the seat (hole); a ring just inside the head
+    meets the seat face (the head rests there)."""
+    import numpy as np
+
+    r = 2.4                                   # inside the M3 head (2.75), outside the hole
+    ang = np.radians(np.arange(0, 360, 30))
+    ring = np.c_[s.y + r * np.cos(ang), s.z + r * np.sin(ang)]
+    x = M.surface_x(np.vstack([[s.y, s.z], ring]), P)
+    assert x[0] < s.seat_x - 1.0, f"{s.name}: no hole at {s.y, s.z}"
+    on_seat = np.abs(x[1:] - s.seat_x) < 0.15
+    assert on_seat.sum() >= 7, f"{s.name}: seat at X={s.seat_x} under {on_seat.sum()}/12 ring points ({x[1:].round(2)})"
+    assert not (x[1:] > s.seat_x + 0.15).any(), f"{s.name}: something stands proud of the seat inside the head"
+
+
+def test_r11_right_screws_match_the_photo_pattern():
+    """Photo 02: top row of four (two on the motor, two on the plate), one in the middle,
+    two above the heatsink, two on the metal shroud's tabs below the motor."""
+    by = {s.name: s for s in P.right_screws}
+    assert len(by) == 9
+    tops = [by[n] for n in ("motor_top_front", "motor_top_back", "plate_top_front", "plate_top_back")]
+    assert max(s.z for s in tops) - min(s.z for s in tops) <= 1.5
+    assert by["sheet_front"].y == by["motor_top_front"].y and by["sheet_back"].y == by["motor_top_back"].y
+    assert by["sheet_front"].z < P.sheet_tab_top < by["motor_top_front"].z
+    assert P.heatsink.z1 < by["plate_low_front"].z < by["plate_mid"].z < by["plate_top_front"].z

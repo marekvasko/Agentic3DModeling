@@ -1,75 +1,69 @@
 # sprite_noctua_shroud — requirements
 
-Issue: #16. Head geometry: #15 (`models/sprite_printhead`). **Draft: concept awaiting the
-user's approval and measurements; not test-printed.**
+Issue: #16. Head geometry: #15 (`models/sprite_printhead`). **Draft, version 2: not
+test-printed.** Version 1 (pulling fan, 14.5 mm funnel, flange under the plate screws) was
+printed by the user: strong back-blow at the fan, and the screws it needed were too short.
 
 A printed duct that puts a quiet Noctua NF-A4x10 (40 × 40 × 10 mm) on the Ender 3 S1
 print head in place of the noisy 30 mm heatsink blower.
 
 ![duct](docs/preview.png)
+![on the head](docs/on_head.png)
 
-## Concept
-- The fan goes on the **right** side of the head, where the end of the heatsink is open
-  (user photos `references/01`, `02`; user: "attach from the right side … it's empty
-  there"). It **pulls** air through the fins: in on the left, where the stock blower and
-  its elbow are removed, out to the right.
-- The black housing on the left stays: it carries the CR-Touch and covers the breakout
-  board.
-- One part. A rectangular neck reaches under the carriage bracket's side plate to the
-  heatsink end; a funnel widens to the fan; a flange goes under the **two upper screws**
-  of that plate (Y −11.5 and 0, 57 mm above the nozzle tip). Below the flange the body
-  stands 3.7 mm off the plate, clear of the three screw heads that stay in place.
-- Both mounting screws stay reachable with the fan fitted (they are above it).
+## Concept (v2)
+- Fan on the **right**, where the heatsink end is open; it **pushes** (label / strut side
+  of the fan towards the duct). Air leaves on the left where the stock blower and its
+  elbow are removed. The black housing stays (it carries the CR-Touch).
+- **Long, smooth contraction** (user: "a more lenient taper for the air to accelerate"):
+  26 mm instead of 14.5, cubic profile with zero slope at both ends, steepest wall 35.5°.
+- **Mount on the two front screws** the user pointed at (photo 02): motor top front
+  corner (Y −39.5, Z 55.5, head on the motor face) and the front tab of the metal
+  part-cooling shroud (Y −39.5, Z 30.5). Each sits at the end of a tube with a **0.6 mm
+  floor (3 layers)** under the head, so the **stock screws are reused**. The hex key
+  goes down the tube; both screws are in front of the fan, so they stay reachable with
+  the fan fitted.
+- The neck butts against the flat face round the heatsink end; its floor reaches 2 mm
+  under the heatsink.
 
 | Item | Value |
 |---|---|
-| Size as printed | 52.5 × 40.0 × 24.4 mm, 9.4 cm³, fan plate on the bed, no supports |
-| Port at the heatsink | 20.75 × 12.8 mm (heatsink end 20.75 × 14.0; the top 1.2 mm is the neck's wall under the plate) |
-| Fan axis | 8 mm forward of the nozzle, 28 mm above its tip; fan spans Z 8 … 48 |
-| Rightmost point with fan | **58.1 mm right of the nozzle**, 28 mm beyond the stock head (30.1) |
-| Fan screws | 4 × M3 × 20 self-threading into Ø2.7 pilots (10 mm of thread) |
-| Mount screws | the two existing upper screws, replaced by ones 2.5 mm longer (size to confirm, M3 assumed) |
+| Size as printed | 52.0 × 56.9 × 37.9 mm, 12.7 cm³, fan plate on the bed, no supports |
+| Port at the heatsink | 21.05 × 12.95 mm (273 mm²); free area between the fins 112 mm² |
+| Fan axis | Y −7.5, Z 28.4 (fan spans Z 8.4 … 48.4) |
+| Rightmost point with fan | **69.6 mm right of the nozzle** (v1: 58.1; stock head: 30.1) |
+| Fan screws | 4 × M3 × 20, self-threading into Ø2.7 pilots |
+| Mount screws | the two stock screws, 0.65 mm less thread engagement |
 
 ## Requirements
 | ID | Requirement | Verified by |
 |----|-------------|-------------|
-| R1 | Fan interface: flat 40 × 40 seat, four pilots on the 32 mm pattern with material around them, Ø37.5 opening, fan body clear of the duct | `test_r1_fan_seat` |
-| R2 | Heatsink interface: port = heatsink end in Y and at the bottom, at most 10 % covered at the top; closed tube all round; free air path; port and fan opening both larger than the free area between the fins | `test_r2_*` |
-| R3 | Mount: flange lies on the bracket plate under the two upper screws with ≥ 2 mm of material under each head; a hex key reaches both with the fan fitted; the other three screw heads stay in place with clearance (middle one ± 1.5 mm) | `test_r3_*` |
-| R4 | No collision of duct or fan with the head: simplified head always, the STEP geometry when the file is present (all 24 remaining components, stock part-cooling fan and its metal shroud included) | `test_r4_*` |
+| R1 | Fan interface: flat seat, four pilots on the 32 mm pattern with material round them, Ø37.5 opening, fan body clear | `test_r1_fan_seat` |
+| R2 | Heatsink interface: port = heatsink end + 0.15 per side, ≤ 10 % covered at the top; closed all round; floor under the heatsink; contraction ≥ 25 mm, tangential at both ends, walls ≤ 36°, area narrowing steadily; geometry follows the profile; openings larger than the fins' free area | `test_r2_*` |
+| R3 | Mount: the two front screws, in front of the fan; floor 0.6 mm (≤ 3 layers) of solid material under each head, clearance hole, room for the head; hex key reaches both with the fan on; every other screw head clear by ≥ 0.4 mm (photo-only position: 1.5) | `test_r3_*` |
+| R4 | No collision with the head (simplified always; STEP when present). Floors land on their seat faces; the neck's front wall lies within 0.25 mm of the flat face round the heatsink end | `test_r4_*` |
 | R5 | Envelope: lowest point ≥ 8 mm above the nozzle tip; nothing behind the breakout board; nothing above the bracket plate; rightmost point documented | `test_r5_envelope` |
-| R6 | Printable: one valid watertight solid on Z = 0, fits the Ender 3 S1, walls ≥ 1.0 mm (A5), every overhang ≤ 45° except the two Ø6.5 screw-head shoulders (bridges) | `test_r6_*` |
-| R7 | Follows `sprite_printhead.Params` and its own `Params` (heatsink size, fan thickness) | `test_r7_*` |
-| R8 | The heatsink stays cool enough (no heat creep), and it is quieter than stock | **print only** |
-| R9 | Does not hit the frame at maximum X; cables clear | **measure / print only** — see open questions |
+| R6 | Printable: one valid watertight solid on Z = 0, fits the bed, walls ≥ 1.0 (A5); the only overhangs are the two screw floors (1.55 mm ring bridges) | `test_r6_*` |
+| R7 | Follows `sprite_printhead.Params` and its own `Params` (heatsink, contraction length, fan thickness) | `test_r7_*` |
+| R8 | Heatsink stays cool enough (no heat creep), quieter than stock | **print only** |
+| R9 | No hit on the frame at maximum X; cables clear | **measure / print only** |
 
 ## Assumptions
-- **A1** Fan: Noctua NF-A4x10 24V PWM, wired to the heatsink-fan output (24 V, on above
-  50 °C); PWM and tacho wires unconnected (user choice, #16).
-- **A2** Head geometry as in `sprite_printhead` (community STEP of an S1 **Pro** head).
-  The user's photos agree with it on the right side: open heatsink end, the bracket
-  plate, two screws just above the heatsink, three in the upper row, one between.
-- **A3** The mounting screws are M3 socket-head (head Ø5.5 × 3). The flange holes
-  (Ø3.6) and bores (Ø6.5) also accept M2.5.
-- **A4** PETG, 0.4 mm nozzle, 0.2 mm layers. The heatsink end is the hottest thing the
-  duct touches (well below PETG's limit when the fan runs).
-- **A5** The neck's top wall is 1.0 mm (rule: 1.2): it has to pass between the heatsink
-  fins and the screw heads 0.25 mm above the heatsink top. It carries no load.
-- **A6** Air may leak in at the 0.2 mm butt joint with the heatsink; a strip of foam
-  tape on the neck end closes it if needed.
+- **A1** Noctua NF-A4x10 24V PWM on the heatsink-fan output (24 V, on above 50 °C); PWM
+  and tacho wires unconnected (user, #16).
+- **A2** Head geometry from `sprite_printhead` (community STEP of an S1 **Pro** head); the
+  right side matches the user's photos (nine screws in the same pattern).
+- **A3** M3 socket-head screws (head Ø5.5 × 3).
+- **A4** PETG, 0.4 mm nozzle, **0.2 mm layers** (the 0.6 mm floor = 3 layers).
+- **A5** The neck's top wall is 1.0 mm (rule: 1.2): it passes 0.45 mm under the two
+  screw heads above the heatsink. It carries no load.
+- **A6** Small leaks remain: a wedge of < 1 mm² where the face in front of the heatsink
+  is chamfered (Z < 27). The 1 mm slot behind the heatsink is a parallel channel to the
+  left side, not a leak.
 
 ## Open questions
-- [ ] **Free space at maximum X:** the head becomes 28 mm wider on the right. How far is
-      the right side of the head from the frame / Z upright at X = 220?
-- [ ] **Screws:** size and length of the two upper screws (M3 or M2.5?), so the longer
-      replacements can be named.
-- [ ] **The metal part-cooling shroud** ("Caution Hot"): the model has its edge 0.9 mm
-      in front of the duct's neck (Y −16.25 vs −15.35). Is there really a gap between it
-      and the heatsink end on the user's head?
-- [ ] **Wires behind the heatsink end** (white pair, photo 02): the neck's back wall
-      passes 0.6–1 mm in front of that connector. Can the loop be pushed back?
-- [ ] **Airflow:** only 112 mm² is open between the fins and the fan makes ≈ 2 mmH₂O.
-      Whether that is enough is only known after a print (R8). `fan_t = 20` gives the
-      NF-A4x20 version.
-- [ ] **Part-cooling fan** (the second fan of #16): not started; an axial fan is a poor
-      match for a nozzle duct. Decide after the heatsink fan works.
+- [ ] **Free space at maximum X:** the head now reaches 69.6 mm right of the nozzle. How
+      far is the frame / right Z upright?
+- [ ] **Airflow:** estimated operating point is close to the fan's maximum pressure (see
+      #16); the smoother contraction lowers duct losses but cannot add pressure. If the
+      heatsink still runs hot: two NF-A4x10 stacked in series (+10 mm), or a 24 V blower.
+- [ ] **Part-cooling fan** (second fan of #16): not started.
