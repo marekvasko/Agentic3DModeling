@@ -513,6 +513,12 @@ def test_r9_lug_for_an_external_hanger(parts):
     assert bb.min.Y >= p.radius + p.loop_gap - 1e-6
     with pytest.raises(ValueError):
         replace(P, hang="hook")
+    # the user's ribbon is 20 mm wide: it passes flat, with 0.5 mm play per side
+    assert P.ribbon_w == 20.0
+    assert bb.size.X - P.ribbon_w == pytest.approx(1.0, abs=1e-3)
+    with pytest.raises(ValueError):
+        replace(P, loop_slot_w=20.4)                           # under 0.3 mm play per side
+    assert p.loop_wall >= 2.0                                  # structural wall
     # with a lug the edge helix leaves the lug's stretch plain and covers the rest
     start, n, step = M.edge_twists(p)
     lug_half = math.degrees(math.asin((p.loop_slot_w / 2 + p.loop_wall) / p.radius))
@@ -675,6 +681,8 @@ def test_r16_edge_helix_runs_all_around(parts):
     assert counts[inside_lug].max() == 0                       # the lug's stretch stays plain
     # and they are where the two strands should be, at every angle
     turns = ((angle - start) % 360) / step
+    # a point a hair before the start (on the first twist's end face) wraps round to 360
+    turns = np.where(turns > n + 0.5, turns - 360 / step, turns)
     z0 = (P.bed_chamfer + P.thickness - P.edge_chamfer) / 2
     expected = P.edge_swing * np.abs(np.cos(2 * np.pi * turns))
     assert np.abs(np.abs(deep[:, 2] - z0) - expected).max() < 0.03

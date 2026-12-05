@@ -145,7 +145,8 @@ class Params:
     hang_slot_gap: float = 1.0      # mm, field left between the slot and the rim
     hang_slot_fillet: float = 0.8   # mm, rounding of the slot's edges, face and back
     # the lug (hang = "lug"):
-    loop_slot_w: float = 16.0       # mm, slot for a 15 mm ribbon / lanyard
+    ribbon_w: float = 20.0          # mm, the ribbon that goes through the lug's slot
+    loop_slot_w: float = 21.0       # mm, slot for the ribbon: ribbon_w + 0.5 mm per side
     loop_slot_h: float = 4.0        # mm
     loop_slot_r: float = 1.2        # mm, slot corner radius
     loop_wall: float = 3.0          # mm, material around the slot
@@ -212,6 +213,8 @@ class Params:
     leaf_w: float = 3.0             # mm
     stem_w: float = 1.0             # mm
     def __post_init__(self) -> None:
+        if self.hang == "lug" and self.loop_slot_w < self.ribbon_w + 0.6:
+            raise ValueError("loop_slot_w must be at least ribbon_w + 0.3 mm per side")
         if self.hang not in HANG_STYLES:
             raise ValueError(f"hang must be one of {HANG_STYLES}, got {self.hang!r}")
         if self.hang_slot_fillet >= min(self.hang_slot_w / 2, self.field_thickness / 2):
