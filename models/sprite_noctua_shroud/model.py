@@ -11,7 +11,8 @@ One printed part:
   under the heatsink to close the bottom of the joint,
 * a long contraction (cubic profile, zero slope at both ends) from the 40 mm fan to the
   neck,
-* a fan plate with four screw bosses,
+* a straight round section and a plate for the fan, with pockets for Noctua's own
+  self-tapping screws (they go in from the hot-end side and only cut into the fan),
 * two tubes to the two **front** screws of the head (motor top front corner, front tab of
   the metal part-cooling shroud). Each tube ends in a 0.6 mm floor (3 layers) under the
   screw head, so the stock screws are long enough. The hex key reaches both screws
@@ -27,15 +28,16 @@ from dataclasses import dataclass, field
 from build123d import (
     Align,
     Box,
+    Circle,
     CounterBoreHole,
     Cylinder,
     GridLocations,
-    Hole,
     Part,
     Plane,
     Pos,
     RectangleRounded,
     Rot,
+    SlotCenterToCenter,
     extrude,
     loft,
 )
@@ -46,6 +48,7 @@ HEAD = load_model("sprite_printhead")
 MIN = (Align.MIN, Align.MIN, Align.MIN)
 Rect4 = tuple[float, float, float, float]   # (y0, y1, z0, z1)
 ALONG_X = Rot(0, 90, 0)   # turns a shape's +Z (a hole's mouth side) to +X
+TOWARDS_HEAD = Rot(0, -90, 0)   # ... to -X (towards the head)
 FLAT = 0.01               # mm: RectangleRounded needs a straight piece between its corners
 
 
@@ -57,14 +60,18 @@ class Params:
     fan_size: float = 40.0        # frame, mm
     fan_t: float = 10.0           # frame thickness, mm
     fan_hole_pitch: float = 32.0  # mounting holes, square pattern, mm
-    fan_bore: float = 37.5        # air opening at the fan, mm
+    fan_bore: float = 37.0        # air opening at the fan, mm (leaves 1 mm to the fan-screw pockets)
     fan_cy: float = -7.5          # fan axis Y: back edge level with the breakout board
     fan_cz: float = 28.4          # fan axis Z: level with the middle of the heatsink end
-    fan_pilot_d: float = 2.7      # pilot for an M3 screw cutting its own thread, mm
-    fan_boss_d: float = 7.0       # boss around each pilot, mm
-    fan_boss_len: float = 7.0     # boss length behind the fan plate, mm
-    fan_plate_t: float = 3.0      # fan plate thickness, mm
-    bore_flat: float = 0.75       # fan opening: corner radius = half the bore less this, mm
+    # Noctua's self-tapping fan screws go in from the hot-end side and cut their thread in
+    # the fan only: free hole through the plate, flat-bottomed pocket for the head
+    fan_frame_hole_d: float = 3.4    # hole in the fan frame the screw taps into (assumed), mm
+    fan_screw_clear_d: float = 3.8   # passes the screw freely: frame hole + 0.4, mm
+    fan_screw_head_d: float = 5.6    # head of the Noctua fan screw (assumed; measure), mm
+    fan_screw_pocket_d: float = 6.0  # pocket for that head, mm
+    fan_plate_t: float = 3.0      # plate under the fan-screw heads, mm
+    plenum_len: float = 8.0       # straight round section between fan and contraction, mm
+    bore_flat: float = 0.1        # fan opening: corner radius = half the bore less this (~round), mm
     corner_r: float = 3.0         # outer corner radius of the fan plate, mm
 
     # --- air path --------------------------------------------------------------------
@@ -83,6 +90,10 @@ class Params:
 
     # --- mount -----------------------------------------------------------------------
     mount_screws: tuple[str, ...] = ("motor_top_front", "sheet_front")   # sprite_printhead names
+    # adjustable along Y (front -, back +), relative to the STEP position of each screw:
+    # the user's top hole sits further back than in the STEP (about 3.5 mm, estimated
+    # from the 5 mm the duct dropped when forced); the lower one fits and locates
+    mount_slots: tuple[tuple[float, float], ...] = ((-1.0, 6.5), (0.0, 0.0))
     seat_gap: float = 0.05        # tube end -> the face the screw head sits on, mm
     membrane_t: float = 0.6       # floor under the screw head: 3 layers, mm
     layer_h: float = 0.2          # print layer height, mm
@@ -90,7 +101,7 @@ class Params:
     screw_bore_d: float = 6.5     # bore for the head (5.5) and the hex key, mm
     tube_wall: float = 1.6        # mm
     web_t: float = 2.0            # webs tying the tubes to the duct, mm
-    web_z: float = 41.0           # Z of the web from the tubes to the duct: clear of tubes and fan pilots
+    web_z: float = 38.0           # Z of the web from the tubes to the duct: clear of tubes and fan screws
 
     cut_overshoot: float = 1.0    # cutters stick out of the faces they cut by this, mm
     fuse_overlap: float = 0.01    # joined pieces sink into each other by this, mm
@@ -107,12 +118,16 @@ class Params:
         return self.head.right_plate.x1 + self.head.screw_head_h + self.head_gap
 
     @property
-    def x_fan(self) -> float:     # contraction end = inner face of the fan plate
+    def x_fan(self) -> float:     # contraction end = start of the straight section
         return self.x_c0 + self.funnel_len
 
     @property
+    def x_plate(self) -> float:   # fan-screw heads sit here (end of the straight section)
+        return self.x_fan + self.plenum_len
+
+    @property
     def x_seat(self) -> float:    # face the fan sits on (on the print bed)
-        return self.x_fan + self.fan_plate_t
+        return self.x_plate + self.fan_plate_t
 
     @property
     def right_extent(self) -> float:   # rightmost X with the fan mounted
@@ -145,6 +160,11 @@ class Params:
 
     def screws(self):
         return [self.head.screw(n) for n in self.mount_screws]
+
+    def slot(self, i: int) -> tuple[float, float]:
+        """(centre Y, centre-to-centre length) of mounting screw i's slot (length 0: round)."""
+        s, (a, b) = self.screws()[i], self.mount_slots[i]
+        return s.y + (a + b) / 2, b - a
 
     def fan_holes(self) -> list[tuple[float, float]]:
         h = self.fan_hole_pitch / 2
@@ -194,9 +214,17 @@ def _contraction(p: Params, outer: bool) -> Part:
     return loft([_rr(*p.section(i / (n - 1), outer)) for i in range(n)])
 
 
-def _fan_grid(p: Params, x: float):
-    """The four fan screws: a 2 x 2 grid in the fan plane, turned to point along +X."""
-    return Pos(x, p.fan_cy, p.fan_cz) * ALONG_X * GridLocations(p.fan_hole_pitch, p.fan_hole_pitch, 2, 2)
+def _fan_grid(p: Params, x: float, turn=ALONG_X):
+    """The four fan screws: a 2 x 2 grid in the fan plane at X = x, turned by ``turn``."""
+    return Pos(x, p.fan_cy, p.fan_cz) * turn * GridLocations(p.fan_hole_pitch, p.fan_hole_pitch, 2, 2)
+
+
+def _slot(p: Params, x: float, i: int, width: float, length: float) -> Part:
+    """Slot (or round hole) of mounting screw i, width ``width``, from X = x along +X."""
+    s = p.screws()[i]
+    yc, c2c = p.slot(i)
+    shape = SlotCenterToCenter(c2c, width) if c2c > 0 else Circle(width / 2)
+    return extrude(_yz(x) * Pos(yc, s.z) * shape, length)
 
 
 def duct(p: Params | None = None) -> Part:
@@ -205,7 +233,8 @@ def duct(p: Params | None = None) -> Part:
     c = Pos(p.fan_cy, p.fan_cz)
     sa, sb = p.screws()           # upper (motor) and lower (sheet tab) front screws
     assert sa.y == sb.y and sa.z > sb.z
-    no, r, ov = p.neck_outer, p.tube_od / 2, p.fuse_overlap
+    no, r = p.neck_outer, p.tube_od / 2
+    seats = [s.seat_x + p.seat_gap for s in (sa, sb)]      # where each tube's floor starts
 
     # --- outer body: one fuse ---------------------------------------------------------
     # neck, floor and contraction meet face to face with identical outlines: they fuse
@@ -215,37 +244,41 @@ def duct(p: Params | None = None) -> Part:
     # floor under the heatsink: the neck's outline, below the port only
     cup = extrude(_rr(p.x_hs - p.cup_len, no, p.port_r + p.wall), p.cup_len) & _x_box(
         p.x_hs - p.cup_len, p.x_hs, (no[0], no[1], no[2], p.port[2]))
-    plate = extrude(_yz(p.x_fan) * c * RectangleRounded(p.fan_size, p.fan_size, p.corner_r), p.fan_plate_t)
-    boss = Cylinder(p.fan_boss_d / 2, p.fan_boss_len + ov, align=(Align.CENTER, Align.CENTER, Align.MAX))
-    # the two tubes differ in length (their seats differ), so they are two shapes
-    tubes = [_x_cyl(p.tube_od, s.seat_x + p.seat_gap, p.x_seat, s.y, s.z) for s in (sa, sb)]
-    x_web = max(sa.seat_x, sb.seat_x) + p.seat_gap
+    # fan block: straight section + plate, square so the fan-screw pockets sit in it
+    block = extrude(_yz(p.x_fan) * c * RectangleRounded(p.fan_size, p.fan_size, p.corner_r),
+                    p.x_seat - p.x_fan)
+    # the two tubes differ (one is a slot), so they are two shapes
+    tubes = [_slot(p, x0, i, p.tube_od, p.x_seat - x0) for i, x0 in enumerate(seats)]
+    y_front = min(sa.y + p.mount_slots[0][0], sb.y + p.mount_slots[1][0]) - r
     webs = [
-        _x_box(x_web, p.x_seat, (sa.y - p.web_t / 2, sa.y + p.web_t / 2, sb.z, sa.z)),       # tube to tube
+        _x_box(max(seats), p.x_seat, (sa.y - p.web_t / 2, sa.y + p.web_t / 2, sb.z, sa.z)),      # tube to tube
         _x_box(p.x_c0, p.x_seat, (sa.y, p.fan_cy, p.web_z - p.web_t / 2, p.web_z + p.web_t / 2)),  # to the duct
         # the fan plate carried forward under both tubes
-        _x_box(p.x_fan, p.x_seat, (sa.y - r, p.fan_cy - p.fan_size / 2 + 2 * p.corner_r, sb.z - r, sa.z + r)),
+        _x_box(p.x_plate, p.x_seat, (y_front, p.fan_cy - p.fan_size / 2 + 2 * p.corner_r, sb.z - r, sa.z + r)),
     ]
-    body = neck + [cup, _contraction(p, outer=True), plate, *(_fan_grid(p, p.x_fan + ov) * boss), *tubes, *webs]
+    body = neck + [cup, _contraction(p, outer=True), block, *tubes, *webs]
 
     # --- air path and screws: one cut, after the fuse so nothing is left inside -------
     air = [
         extrude(_rr(p.x_hs - p.cup_len - p.cut_overshoot, p.port, p.port_r),
                 p.x_c0 - p.x_hs + p.cup_len + p.cut_overshoot),
         _contraction(p, outer=False),
-        extrude(_rr(p.x_fan, p.bore4, p.bore_r), p.fan_plate_t + p.cut_overshoot),
+        extrude(_rr(p.x_fan, p.bore4, p.bore_r), p.x_seat - p.x_fan + p.cut_overshoot),   # straight
     ]
-    pilot = Hole(p.fan_pilot_d / 2, p.fan_plate_t + p.fan_boss_len + p.cut_overshoot)
-    # each mounting screw: from the tube's open end (the fan side) a bore for the head and
-    # the hex key down to a 0.6 mm floor, then the clearance hole through the floor
-    bores = [
-        Pos(p.x_seat, s.y, s.z) * ALONG_X * CounterBoreHole(
-            p.screw_clear_d / 2, p.screw_bore_d / 2,
-            p.x_seat - (s.seat_x + p.seat_gap + p.membrane_t),
-            p.x_seat - (s.seat_x + p.seat_gap) + p.cut_overshoot)
-        for s in (sa, sb)
+    # fan screws from the hot-end side: pocket for the head down to the plate, free hole
+    # through it, so the self-tapping screw only cuts into the fan
+    fan_screw = CounterBoreHole(p.fan_screw_clear_d / 2, p.fan_screw_pocket_d / 2, p.plenum_len,
+                                p.plenum_len + p.fan_plate_t + p.cut_overshoot)
+    # mounting screws: from the tube's open end (the fan side) a bore for the head and the
+    # hex key down to a 0.6 mm floor, a free hole through the floor; slot where adjustable
+    ov = p.cut_overshoot
+    mounts = [
+        cut
+        for i, x0 in enumerate(seats)
+        for cut in (_slot(p, x0 - ov, i, p.screw_clear_d, p.membrane_t + 2 * ov),
+                    _slot(p, x0 + p.membrane_t, i, p.screw_bore_d, p.x_seat - x0 - p.membrane_t + ov))
     ]
-    return body - [*air, *(_fan_grid(p, p.x_seat) * pilot), *bores]
+    return body - [*air, *(_fan_grid(p, p.x_fan, TOWARDS_HEAD) * fan_screw), *mounts]
 
 
 def to_print(part: Part, p: Params | None = None) -> Part:

@@ -55,13 +55,28 @@ def test_r1_fan_seat(duct):
     seat = duct & (Pos(P.x_seat - 0.05, P.fan_cy, P.fan_cz) * Box(0.1, P.fan_size + 4, P.fan_size + 4))
     assert _vol(seat) > 0.1 * (P.fan_size**2 - math.pi / 4 * P.fan_bore**2) * 0.95, "no flat seat for the fan frame"
     assert (P.fan_hole_pitch, P.fan_size, P.fan_t) == (32.0, 40.0, 10.0)   # Noctua NF-A4x10
-    for y, z in P.fan_holes():
-        pin = _xcyl(P.fan_pilot_d - 0.2, P.x_seat - 9.5, P.x_seat, y, z)   # M3x20: 10 fan + 10 thread
-        assert _vol(duct & pin) < EPS, "pilot hole blocked"
-        ring = _xcyl(P.fan_pilot_d + 2 * P.min_wall, P.x_seat - 9.5, P.x_seat, y, z) - pin
-        assert _vol(duct & ring) > 0.8 * ring.volume, "not enough material around the pilot"
     assert _vol(duct & _xcyl(P.fan_bore - 0.5, P.x_fan, P.x_seat, P.fan_cy, P.fan_cz)) < EPS, "fan opening blocked"
     assert _vol(duct & M.fan(P)) < EPS
+
+
+def test_r1_fan_screws_go_in_from_the_hot_end_side_and_only_bite_the_fan(duct):
+    """User: Noctua's self-tapping screws tap into the fan; the duct needs free holes and a
+    flat seat for the heads on the side facing the hot end."""
+    assert P.fan_screw_clear_d >= P.fan_frame_hole_d + 0.3, "the screw would cut into the duct first"
+    for y, z in P.fan_holes():
+        free = _xcyl(P.fan_screw_clear_d - 0.05, P.x_plate - 1, P.x_seat + 1, y, z)
+        assert _vol(duct & free) < EPS, "fan screw hole not free"
+        under_head = _xcyl(P.fan_screw_head_d, P.x_plate, P.x_seat, y, z) - _xcyl(
+            P.fan_screw_clear_d + 0.05, P.x_plate, P.x_seat, y, z)
+        assert _vol(duct & under_head) == pytest.approx(under_head.volume, rel=0.01), "no flat seat under the head"
+        assert P.fan_plate_t >= 2.0
+        # screwdriver and head reach the seat from the hot-end side (fitted off the printer)
+        driver = _xcyl(P.fan_screw_head_d + 0.2, P.x_c0 - 30, P.x_plate, y, z)
+        assert _vol(duct & driver) < EPS, f"no access to the fan screw at {y, z}"
+    # wall between each head pocket and the round air bore
+    corner = math.hypot(P.fan_hole_pitch / 2, P.fan_hole_pitch / 2)
+    bore_reach = P.bore_r + (P.fan_bore / 2 - P.bore_r) * math.sqrt(2)
+    assert corner - P.fan_screw_pocket_d / 2 - bore_reach >= P.min_wall
 
 
 # ------------------------------------------------------------- R2 heatsink interface
@@ -105,6 +120,16 @@ def test_r2_contraction_is_long_and_smooth():
     assert all(b >= a for a, b in pairwise(areas)), "air path must narrow steadily towards the heatsink"
 
 
+def test_r2_straight_section_before_the_contraction(duct):
+    """User: breathing room for the fan before the taper."""
+    assert P.plenum_len >= 8.0
+    for x in (P.x_fan + 0.3, P.x_plate - 0.3):
+        assert _vol(duct & _slab(x, P.bore4, P.bore_r, grow=-0.1)) < EPS
+    straight = _slab((P.x_fan + P.x_seat) / 2, P.bore4, P.bore_r, grow=0.1, t=P.x_seat - P.x_fan - 0.2)
+    ring = _slab((P.x_fan + P.x_seat) / 2, P.bore4, P.bore_r, grow=P.min_wall, t=P.x_seat - P.x_fan - 0.2) - straight
+    assert _vol(duct & ring) == pytest.approx(ring.volume, rel=0.01), "straight section is not a closed tube"
+
+
 @pytest.mark.parametrize("t", [0.2, 0.5, 0.8])
 def test_r2_contraction_geometry_follows_the_profile(duct, t):
     x, inner, ri = P.section(t, outer=False)
@@ -125,31 +150,48 @@ def test_r2_openings_larger_than_the_fins_free_area():
 def test_r3_uses_the_two_front_screws_reachable_past_the_fan():
     a, b = P.screws()
     assert (a.name, b.name) == ("motor_top_front", "sheet_front")   # user: motor's top-left edge / below
-    for s in (a, b):
-        assert s.y + HD.screw_head_d / 2 < P.fan_cy - P.fan_size / 2, f"{s.name} is behind the fan"
+    for i, s in enumerate((a, b)):
+        assert max(_positions(i)) + HD.screw_head_d / 2 < P.fan_cy - P.fan_size / 2, f"{s.name} is behind the fan"
 
 
-@pytest.mark.parametrize("name", P.mount_screws)
-def test_r3_thin_floor_under_each_screw_head(duct, name):
-    s = HD.screw(name)
+def _positions(i):
+    """Screw positions along mounting screw i's slot: both ends and the STEP position."""
+    s, (a, b) = P.screws()[i], P.mount_slots[i]
+    return sorted({s.y + a, s.y, s.y + b})
+
+
+def test_r3_top_screw_is_adjustable_the_lower_one_locates():
+    """User: the top tube sat in front of the motor's tapped hole; forcing it in dropped
+    the duct ~5 mm (rotation about the lower screw: 5 mm x 25 / 36 = 3.5 mm)."""
+    (a0, b0), (a1, b1) = P.mount_slots
+    assert a0 <= -0.5 and b0 >= 3.5 + 2.5, "slot must cover the STEP position and 3.5 +- 2.5 mm back"
+    assert (a1, b1) == (0.0, 0.0), "the lower screw stays round: it locates the duct in Y"
+
+
+@pytest.mark.parametrize("i", [0, 1])
+def test_r3_thin_floor_under_each_screw_head(duct, i):
+    s = P.screws()[i]
     x0 = s.seat_x + P.seat_gap
     assert P.membrane_t <= 3 * P.layer_h + 1e-9, "user: 2-3 layers"
     assert P.membrane_t + P.seat_gap <= 0.7, "the stock screw must still reach its thread"
-    floor = _xcyl(HD.screw_head_d, x0, x0 + P.membrane_t, s.y, s.z) - _xcyl(P.screw_clear_d, x0, x0 + P.membrane_t, s.y, s.z)
-    assert _vol(duct & floor) == pytest.approx(floor.volume, rel=0.01), "floor under the head is not solid"
-    assert _vol(duct & _xcyl(P.screw_clear_d - 0.05, x0 - 1, x0 + P.membrane_t, s.y, s.z)) < EPS
-    assert _vol(duct & _xcyl(HD.screw_head_d + 0.6, x0 - 1, x0, s.y, s.z)) < EPS, "nothing between floor and seat"
-    head = _xcyl(HD.screw_head_d + 0.6, x0 + P.membrane_t, x0 + P.membrane_t + HD.screw_head_h, s.y, s.z)
-    assert _vol(duct & head) < EPS, "no room for the head on the floor"
+    assert _vol(duct & M._slot(P, x0 - 1, i, P.screw_clear_d - 0.05, P.membrane_t + 1)) < EPS, "hole/slot blocked"
+    for y in _positions(i):
+        floor = _xcyl(HD.screw_head_d, x0, x0 + P.membrane_t, y, s.z) - M._slot(
+            P, x0 - 1, i, P.screw_clear_d, P.membrane_t + 2)
+        assert _vol(duct & floor) == pytest.approx(floor.volume, rel=0.01), f"no floor under the head at Y={y}"
+        assert _vol(duct & _xcyl(HD.screw_head_d + 0.6, x0 - 1, x0, y, s.z)) < EPS, "nothing between floor and seat"
+        head = _xcyl(HD.screw_head_d + 0.6, x0 + P.membrane_t, x0 + P.membrane_t + HD.screw_head_h, y, s.z)
+        assert _vol(duct & head) < EPS, f"no room for the head at Y={y}"
 
 
-@pytest.mark.parametrize("name", P.mount_screws)
-def test_r3_hex_key_reaches_each_screw_with_the_fan_on(duct, name):
-    s = HD.screw(name)
+@pytest.mark.parametrize("i", [0, 1])
+def test_r3_hex_key_reaches_each_screw_with_the_fan_on(duct, i):
+    s = P.screws()[i]
     x0 = s.seat_x + P.seat_gap + P.membrane_t
-    key = _xcyl(HD.screw_head_d, x0, P.right_extent + 40, s.y, s.z)
-    assert _vol(duct & key) < EPS
-    assert _vol(M.fan(P) & key) < EPS
+    for y in _positions(i):
+        key = _xcyl(HD.screw_head_d, x0, P.right_extent + 40, y, s.z)
+        assert _vol(duct & key) < EPS, f"key blocked at Y={y}"
+        assert _vol(M.fan(P) & key) < EPS
 
 
 def test_r3_other_screw_heads_stay_in_place(duct):
@@ -210,7 +252,7 @@ def test_r5_envelope(duct):
     assert min(b.min.Z, P.fan_cz - P.fan_size / 2) >= 8.0 - 1e-4, "lowest point must stay well above the nozzle tip"
     assert max(b.max.Y, P.fan_cy + P.fan_size / 2) <= HD.pcb.y1 + 1e-4, "nothing behind the breakout board"
     assert b.max.Z <= HD.right_plate.z1 + 1e-4
-    assert P.right_extent == pytest.approx(69.62, abs=0.01)   # documented cost in X travel
+    assert P.right_extent == pytest.approx(77.62, abs=0.01)   # documented cost in X travel
 
 
 # -------------------------------------------------------------------- R6 printable
@@ -235,8 +277,9 @@ def test_r6_support_free(printed):
     # print -> head frame (inverse of to_print)
     xh, yh, zh = P.x_seat - c[steep, 2], c[steep, 1] + P.fan_cy, c[steep, 0] + P.fan_cz
     on_floor = np.zeros(steep.sum(), bool)
-    for s in P.screws():
-        r = np.hypot(yh - s.y, zh - s.z)
+    for i, s in enumerate(P.screws()):
+        yc, c2c = P.slot(i)
+        r = np.hypot(np.clip(np.abs(yh - yc) - c2c / 2, 0, None), zh - s.z)   # distance to the slot's axis
         x_floor = s.seat_x + P.seat_gap + P.membrane_t
         on_floor |= (np.abs(xh - x_floor) < 0.05) & (r > P.screw_clear_d / 2 - 0.1) & (r < P.screw_bore_d / 2 + 0.1)
     stray = np.c_[xh, yh, zh][~on_floor].round(1)
