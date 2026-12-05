@@ -1,0 +1,23 @@
+# Model registry without a reverse proxy: plain HTTP on localhost. Put HTTPS in front of
+# it yourself, e.g. `tailscale funnel --bg 8000`. See README "Host your own registry".
+#   docker compose -f compose.standalone.yaml up -d --build
+name: models-3d-registry
+services:
+  registry:
+    build:
+      context: .
+      dockerfile: registry_server/Dockerfile
+    ports:
+      - "127.0.0.1:${REGISTRY_PORT:-8000}:8000"
+    environment:
+      REGISTRY_TOKEN: ${REGISTRY_TOKEN:?set REGISTRY_TOKEN in .env}
+      REGISTRY_DEFAULT_BRANCH: ${REGISTRY_DEFAULT_BRANCH:-main}
+      REGISTRY_REPO: ${REGISTRY_REPO:-}
+      REGISTRY_GIT_TOKEN: ${REGISTRY_GIT_TOKEN:-}
+      REGISTRY_PREBUILD: ${REGISTRY_PREBUILD:-}
+      REGISTRY_IMPORT: ${REGISTRY_IMPORT:-1}
+    volumes:
+      - registry-data:/data
+    restart: unless-stopped
+volumes:
+  registry-data:

@@ -1,0 +1,39 @@
+# Model registry (registry_server/) behind an existing Traefik. See README "Host your
+# own registry". Settings come from .env (copy .env.example).
+#   docker compose up -d --build
+# No Traefik? Use compose.standalone.yaml instead.
+name: models-3d-registry
+services:
+  registry:
+    build:
+      context: .
+      dockerfile: registry_server/Dockerfile
+    expose:
+      - "8000"
+    environment:
+      REGISTRY_TOKEN: ${REGISTRY_TOKEN:?set REGISTRY_TOKEN in .env}
+      REGISTRY_DEFAULT_BRANCH: ${REGISTRY_DEFAULT_BRANCH:-main}
+      REGISTRY_REPO: ${REGISTRY_REPO:-}
+      REGISTRY_GIT_TOKEN: ${REGISTRY_GIT_TOKEN:-}
+      REGISTRY_PREBUILD: ${REGISTRY_PREBUILD:-}
+      REGISTRY_IMPORT: ${REGISTRY_IMPORT:-1}
+    volumes:
+      - registry-data:/data
+    restart: unless-stopped
+    networks:
+      - proxy
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK:-web}
+      traefik.http.routers.models-3d-registry.rule: "Host(`${REGISTRY_HOST:?set REGISTRY_HOST in .env}`)"
+      traefik.http.routers.models-3d-registry.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
+      traefik.http.routers.models-3d-registry.tls: "true"
+      traefik.http.routers.models-3d-registry.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-tlschallenge}
+      traefik.http.routers.models-3d-registry.service: models-3d-registry
+      traefik.http.services.models-3d-registry.loadbalancer.server.port: "8000"
+volumes:
+  registry-data:
+networks:
+  proxy:
+    name: ${TRAEFIK_NETWORK:-web}   # the Docker network your Traefik watches
+    external: true
