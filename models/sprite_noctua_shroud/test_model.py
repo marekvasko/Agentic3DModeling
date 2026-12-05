@@ -6,6 +6,7 @@ from itertools import pairwise
 import pytest
 from build123d import Align, Box, Cylinder, Pos, Rot, extrude
 
+from models.sprite_printhead.surface import surface_x
 from tools.checks import (
     assert_fits_bed,
     assert_single_body,
@@ -188,7 +189,7 @@ def test_r4_floors_and_neck_land_on_the_step_surfaces():
     for s in P.screws():
         ang = np.radians(np.arange(0, 360, 30))
         ring = np.c_[s.y + 2.4 * np.cos(ang), s.z + 2.4 * np.sin(ang)]
-        x = M.HEAD.surface_x(ring, HD)
+        x = surface_x(ring, HD)
         assert (np.abs(x - s.seat_x) < 0.15).sum() >= 7
         assert (x < s.seat_x + P.seat_gap).all()
     # The neck end never touches the head. Its front wall lies on the flat face in front of
@@ -197,11 +198,11 @@ def test_r4_floors_and_neck_land_on_the_step_surfaces():
     # extra channel, not a leak, so the back wall only has to clear it.
     oy0, py0 = P.neck_outer[0], P.port[0]
     front = [(y, z) for y in np.linspace(oy0 + 0.2, py0 - 0.2, 4) for z in np.linspace(27.0, 35.0, 9)]
-    x = M.HEAD.surface_x(front, HD)
+    x = surface_x(front, HD)
     assert (P.x_hs - x).max() < 0.25 and (x < P.x_hs).all(), f"front wall gap {(P.x_hs - x).max():.2f} mm"
     y0, y1, z0, z1 = P.neck_outer
     rim = [(y, z) for y in np.linspace(y0 + 0.1, y1 - 0.1, 30) for z in np.linspace(z0 + 0.1, z1 - 0.1, 30)]
-    assert (M.HEAD.surface_x(rim, HD) < P.x_hs).all(), "neck end collides with the head"
+    assert (surface_x(rim, HD) < P.x_hs).all(), "neck end collides with the head"
 
 
 def test_r5_envelope(duct):
@@ -253,3 +254,10 @@ def test_r7_follows_the_parameters():
     assert longer.right_extent == pytest.approx(P.right_extent + 6.0)
     assert dataclasses.replace(P, fan_t=20.0).right_extent == pytest.approx(P.right_extent + 10.0)   # NF-A4x20
     assert M.duct(q).is_valid and M.duct(longer).is_valid
+
+
+def test_r7_overshoot_and_overlap_do_not_change_the_solid(duct):
+    """AGENTS.md 3a rule 6."""
+    other = M.duct(dataclasses.replace(P, cut_overshoot=2.5, fuse_overlap=0.03))
+    assert other.volume == pytest.approx(duct.volume, rel=1e-4)
+    assert len(other.solids()) == 1

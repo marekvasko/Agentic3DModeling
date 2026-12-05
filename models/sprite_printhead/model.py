@@ -9,7 +9,7 @@ Two levels of detail:
 * ``bodies()`` / ``assembly()`` - simplified envelopes (boxes, one tilted box) built only
   from ``Params``. Always available, used in CI.
 * ``step_parts()`` - the real geometry from a community STEP file, re-framed into the
-  printer frame. The file is third-party and not committed (see REQUIREMENTS.md); when
+  printer frame (``surface.py`` ray-casts it for the tests). The file is third-party and not committed (see REQUIREMENTS.md); when
   it is absent this returns ``None`` and the tests that need it are skipped.
 
 Printer frame (all coordinates here): origin = nozzle tip, X = right (seen from the
@@ -215,9 +215,9 @@ def bodies(p: Params | None = None) -> dict[str, Part]:
     p = p or Params()
     out = {name: b.solid() for name, b in p.boxes().items()}
     out["stock_part_fan"] = p.stock_part_fan.solid()
-    for h in p.holes():
-        for name in ("heatsink", "gearbox"):
-            out[name] = out[name] - h.solid()
+    holes = [h.solid() for h in p.holes()]
+    for name in ("heatsink", "gearbox"):
+        out[name] = out[name] - holes
     return out
 
 
@@ -236,44 +236,6 @@ def step_parts(p: Params | None = None) -> dict[str, Compound] | None:
     if not STEP_PATH.exists():
         return None
     return _step_parts(STEP_PATH, p.step_nozzle_tip, p.step_rot_x, p.step_rot_z)
-
-
-@lru_cache(maxsize=1)
-def _step_meshes(path: Path, tip, rx, rz):
-    from tools.mesh import to_trimesh
-
-    parts = _step_parts(path, tip, rx, rz)
-    return {k: to_trimesh(v, tolerance=0.05, angular_tolerance=0.2) for k, v in parts.items()}
-
-
-def surface_x(points, p: Params | None = None, skip: tuple[str, ...] = ("30mm_fan_ASM",)):
-    """For each (Y, Z): X where a ray from +X first meets the STEP head (-99 = no hit).
-
-    Plain numpy (no spatial index): fine for a few hundred points."""
-    import numpy as np
-
-    p = p or Params()
-    if not STEP_PATH.exists():
-        return None
-    g = np.asarray(points, float)
-    out = np.full(len(g), -99.0)
-    for name, m in _step_meshes(STEP_PATH, p.step_nozzle_tip, p.step_rot_x, p.step_rot_z).items():
-        if name in skip:
-            continue
-        tri = m.triangles
-        for k in range(0, len(tri), 4000):
-            t = tri[k:k + 4000]
-            a, v0, v1 = t[:, 0, 1:], t[:, 1, 1:] - t[:, 0, 1:], t[:, 2, 1:] - t[:, 0, 1:]
-            den = v0[:, 0] * v1[:, 1] - v0[:, 1] * v1[:, 0]
-            ok = np.abs(den) > 1e-12
-            t, a, v0, v1, den = t[ok], a[ok], v0[ok], v1[ok], den[ok]
-            w = g[:, None, :] - a[None]
-            u = (w[..., 0] * v1[None, :, 1] - w[..., 1] * v1[None, :, 0]) / den
-            v = (v0[None, :, 0] * w[..., 1] - v0[None, :, 1] * w[..., 0]) / den
-            hit = (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9)
-            x = t[None, :, 0, 0] + u * (t[None, :, 1, 0] - t[None, :, 0, 0]) + v * (t[None, :, 2, 0] - t[None, :, 0, 0])
-            out = np.maximum(out, np.where(hit, x, -99.0).max(axis=1))
-    return out
 
 
 def build(p: Params | None = None) -> dict[str, Part]:

@@ -5,6 +5,7 @@ import pytest
 from build123d import Box as BBox
 from build123d import Pos
 
+from models.sprite_printhead.surface import surface_x
 from tools.registry import load_model
 
 M = load_model("sprite_printhead")
@@ -142,7 +143,7 @@ def test_r11_right_screws_have_a_hole_and_a_seat(s):
     r = 2.4                                   # inside the M3 head (2.75), outside the hole
     ang = np.radians(np.arange(0, 360, 30))
     ring = np.c_[s.y + r * np.cos(ang), s.z + r * np.sin(ang)]
-    x = M.surface_x(np.vstack([[s.y, s.z], ring]), P)
+    x = surface_x(np.vstack([[s.y, s.z], ring]), P)
     assert x[0] < s.seat_x - 1.0, f"{s.name}: no hole at {s.y, s.z}"
     on_seat = np.abs(x[1:] - s.seat_x) < 0.15
     assert on_seat.sum() >= 7, f"{s.name}: seat at X={s.seat_x} under {on_seat.sum()}/12 ring points ({x[1:].round(2)})"

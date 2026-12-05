@@ -24,13 +24,29 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from build123d import Align, Box, Cylinder, Part, Plane, Pos, RectangleRounded, Rot, extrude, loft
+from build123d import (
+    Align,
+    Box,
+    CounterBoreHole,
+    Cylinder,
+    GridLocations,
+    Hole,
+    Part,
+    Plane,
+    Pos,
+    RectangleRounded,
+    Rot,
+    extrude,
+    loft,
+)
 
 from tools.registry import load_model
 
 HEAD = load_model("sprite_printhead")
 MIN = (Align.MIN, Align.MIN, Align.MIN)
 Rect4 = tuple[float, float, float, float]   # (y0, y1, z0, z1)
+ALONG_X = Rot(0, 90, 0)   # turns a shape's +Z (a hole's mouth side) to +X
+FLAT = 0.01               # mm: RectangleRounded needs a straight piece between its corners
 
 
 @dataclass(frozen=True)
@@ -48,6 +64,7 @@ class Params:
     fan_boss_d: float = 7.0       # boss around each pilot, mm
     fan_boss_len: float = 7.0     # boss length behind the fan plate, mm
     fan_plate_t: float = 3.0      # fan plate thickness, mm
+    bore_flat: float = 0.75       # fan opening: corner radius = half the bore less this, mm
     corner_r: float = 3.0         # outer corner radius of the fan plate, mm
 
     # --- air path --------------------------------------------------------------------
@@ -75,6 +92,8 @@ class Params:
     web_t: float = 2.0            # webs tying the tubes to the duct, mm
     web_z: float = 41.0           # Z of the web from the tubes to the duct: clear of tubes and fan pilots
 
+    cut_overshoot: float = 1.0    # cutters stick out of the faces they cut by this, mm
+    fuse_overlap: float = 0.01    # joined pieces sink into each other by this, mm
     min_wall: float = 1.0         # smallest wall anywhere (the neck's top wall), mm
     max_overhang: float = 45.0    # deg from vertical, in print orientation
 
@@ -118,7 +137,7 @@ class Params:
 
     @property
     def bore_r(self) -> float:    # nearly round
-        return self.fan_bore / 2 - 0.75
+        return self.fan_bore / 2 - self.bore_flat
 
     @property
     def tube_od(self) -> float:
@@ -157,7 +176,7 @@ def _yz(x: float) -> Plane:
 
 def _rr(x: float, r: Rect4, rad: float):
     y0, y1, z0, z1 = r
-    rad = min(rad, (y1 - y0) / 2 - 0.01, (z1 - z0) / 2 - 0.01)
+    rad = min(rad, (y1 - y0) / 2 - FLAT, (z1 - z0) / 2 - FLAT)
     return _yz(x) * Pos((y0 + y1) / 2, (z0 + z1) / 2) * RectangleRounded(y1 - y0, z1 - z0, rad)
 
 
@@ -175,48 +194,58 @@ def _contraction(p: Params, outer: bool) -> Part:
     return loft([_rr(*p.section(i / (n - 1), outer)) for i in range(n)])
 
 
+def _fan_grid(p: Params, x: float):
+    """The four fan screws: a 2 x 2 grid in the fan plane, turned to point along +X."""
+    return Pos(x, p.fan_cy, p.fan_cz) * ALONG_X * GridLocations(p.fan_hole_pitch, p.fan_hole_pitch, 2, 2)
+
+
 def duct(p: Params | None = None) -> Part:
     """The duct as mounted on the head (print head frame)."""
     p = p or Params()
     c = Pos(p.fan_cy, p.fan_cz)
     sa, sb = p.screws()           # upper (motor) and lower (sheet tab) front screws
     assert sa.y == sb.y and sa.z > sb.z
+    no, r, ov = p.neck_outer, p.tube_od / 2, p.fuse_overlap
 
-    # outer body: neck + floor under the heatsink, contraction, fan plate, bosses
-    no = p.neck_outer
-    body = extrude(_rr(p.x_hs, no, p.port_r + p.wall), p.x_c0 - p.x_hs)
-    cup = extrude(_rr(p.x_hs - p.cup_len, no, p.port_r + p.wall), p.cup_len)   # same outline as the neck,
-    body += cup & _x_box(p.x_hs - p.cup_len, p.x_hs, (no[0], no[1], no[2], p.port[2]))  # floor only
-    body += _contraction(p, outer=True)
-    body += extrude(_yz(p.x_fan) * c * RectangleRounded(p.fan_size, p.fan_size, p.corner_r), p.fan_plate_t)
-    for y, z in p.fan_holes():
-        body += _x_cyl(p.fan_boss_d, p.x_fan - p.fan_boss_len, p.x_fan, y, z)
-
-    # mount: two tubes to the front screws, a web between them, a web to the duct,
-    # and the fan plate carried forward under both tubes
-    r = p.tube_od / 2
-    for s in (sa, sb):
-        body += _x_cyl(p.tube_od, s.seat_x + p.seat_gap, p.x_seat, s.y, s.z)
+    # --- outer body: one fuse ---------------------------------------------------------
+    # neck, floor and contraction meet face to face with identical outlines: they fuse
+    # cleanly that way, while sinking one into the other (fuse_overlap) would leave
+    # coincident side walls and a non-manifold sliver
+    neck = extrude(_rr(p.x_hs, no, p.port_r + p.wall), p.x_c0 - p.x_hs)
+    # floor under the heatsink: the neck's outline, below the port only
+    cup = extrude(_rr(p.x_hs - p.cup_len, no, p.port_r + p.wall), p.cup_len) & _x_box(
+        p.x_hs - p.cup_len, p.x_hs, (no[0], no[1], no[2], p.port[2]))
+    plate = extrude(_yz(p.x_fan) * c * RectangleRounded(p.fan_size, p.fan_size, p.corner_r), p.fan_plate_t)
+    boss = Cylinder(p.fan_boss_d / 2, p.fan_boss_len + ov, align=(Align.CENTER, Align.CENTER, Align.MAX))
+    # the two tubes differ in length (their seats differ), so they are two shapes
+    tubes = [_x_cyl(p.tube_od, s.seat_x + p.seat_gap, p.x_seat, s.y, s.z) for s in (sa, sb)]
     x_web = max(sa.seat_x, sb.seat_x) + p.seat_gap
-    body += _x_box(x_web, p.x_seat, (sa.y - p.web_t / 2, sa.y + p.web_t / 2, sb.z, sa.z))
-    body += _x_box(p.x_c0, p.x_seat, (sa.y, p.fan_cy, p.web_z - p.web_t / 2, p.web_z + p.web_t / 2))
-    front = p.fan_cy - p.fan_size / 2
-    body += _x_box(p.x_fan, p.x_seat, (sa.y - r, front + 2 * p.corner_r, sb.z - r, sa.z + r))
+    webs = [
+        _x_box(x_web, p.x_seat, (sa.y - p.web_t / 2, sa.y + p.web_t / 2, sb.z, sa.z)),       # tube to tube
+        _x_box(p.x_c0, p.x_seat, (sa.y, p.fan_cy, p.web_z - p.web_t / 2, p.web_z + p.web_t / 2)),  # to the duct
+        # the fan plate carried forward under both tubes
+        _x_box(p.x_fan, p.x_seat, (sa.y - r, p.fan_cy - p.fan_size / 2 + 2 * p.corner_r, sb.z - r, sa.z + r)),
+    ]
+    body = neck + [cup, _contraction(p, outer=True), plate, *(_fan_grid(p, p.x_fan + ov) * boss), *tubes, *webs]
 
-    # air path (after every union, so nothing is left inside it)
-    body -= extrude(_rr(p.x_hs - p.cup_len - 1, p.port, p.port_r), p.x_c0 - p.x_hs + p.cup_len + 1)
-    body -= _contraction(p, outer=False)
-    body -= extrude(_rr(p.x_fan, p.bore4, p.bore_r), p.fan_plate_t + 1)
-
-    # screws: fan pilots; under each mounting screw a 0.6 mm floor with a clearance hole,
-    # above it the bore for the head and the hex key, open past the fan plate
-    for y, z in p.fan_holes():
-        body -= _x_cyl(p.fan_pilot_d, p.x_fan - p.fan_boss_len, p.x_seat + 1, y, z)
-    for s in (sa, sb):
-        x0 = s.seat_x + p.seat_gap
-        body -= _x_cyl(p.screw_clear_d, x0 - 1, x0 + p.membrane_t + 0.01, s.y, s.z)
-        body -= _x_cyl(p.screw_bore_d, x0 + p.membrane_t, p.x_seat + 1, s.y, s.z)
-    return body
+    # --- air path and screws: one cut, after the fuse so nothing is left inside -------
+    air = [
+        extrude(_rr(p.x_hs - p.cup_len - p.cut_overshoot, p.port, p.port_r),
+                p.x_c0 - p.x_hs + p.cup_len + p.cut_overshoot),
+        _contraction(p, outer=False),
+        extrude(_rr(p.x_fan, p.bore4, p.bore_r), p.fan_plate_t + p.cut_overshoot),
+    ]
+    pilot = Hole(p.fan_pilot_d / 2, p.fan_plate_t + p.fan_boss_len + p.cut_overshoot)
+    # each mounting screw: from the tube's open end (the fan side) a bore for the head and
+    # the hex key down to a 0.6 mm floor, then the clearance hole through the floor
+    bores = [
+        Pos(p.x_seat, s.y, s.z) * ALONG_X * CounterBoreHole(
+            p.screw_clear_d / 2, p.screw_bore_d / 2,
+            p.x_seat - (s.seat_x + p.seat_gap + p.membrane_t),
+            p.x_seat - (s.seat_x + p.seat_gap) + p.cut_overshoot)
+        for s in (sa, sb)
+    ]
+    return body - [*air, *(_fan_grid(p, p.x_seat) * pilot), *bores]
 
 
 def to_print(part: Part, p: Params | None = None) -> Part:
@@ -230,7 +259,7 @@ def fan(p: Params | None = None) -> Part:
     p = p or Params()
     body = Pos(p.x_seat, p.fan_cy, p.fan_cz) * Box(p.fan_t, p.fan_size, p.fan_size,
                                                   align=(Align.MIN, Align.CENTER, Align.CENTER))
-    return body - _x_cyl(p.fan_bore, p.x_seat - 1, p.right_extent + 1, p.fan_cy, p.fan_cz)
+    return body - _x_cyl(p.fan_bore, p.x_seat - p.cut_overshoot, p.right_extent + p.cut_overshoot, p.fan_cy, p.fan_cz)
 
 
 def screw_heads(p: Params | None = None, clear: float = 0.0) -> dict[str, Part]:
