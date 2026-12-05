@@ -60,23 +60,33 @@ def test_r1_fan_seat(duct):
 
 
 def test_r1_fan_screws_go_in_from_the_hot_end_side_and_only_bite_the_fan(duct):
-    """User: Noctua's self-tapping screws tap into the fan; the duct needs free holes and a
-    flat seat for the heads on the side facing the hot end."""
+    """User: Noctua's self-tapping screws tap into the fan. The duct has a thin flat plate
+    with a free, countersunk hole, so the head's taper bears on the plate."""
     assert P.fan_screw_clear_d >= P.fan_frame_hole_d + 0.3, "the screw would cut into the duct first"
+    assert P.fan_plate_t <= 2.0, "thin plate: the supplied screws must reach into the fan"
+    assert P.fan_screw_head_d < P.fan_screw_cs_d
+    half = math.radians(P.fan_screw_cs_angle / 2)
+    cs_depth = (P.fan_screw_cs_d - P.fan_screw_clear_d) / 2 / math.tan(half)
+    assert cs_depth < P.fan_plate_t, "countersink must not go through the plate"
     for y, z in P.fan_holes():
         free = _xcyl(P.fan_screw_clear_d - 0.05, P.x_plate - 1, P.x_seat + 1, y, z)
         assert _vol(duct & free) < EPS, "fan screw hole not free"
-        under_head = _xcyl(P.fan_screw_head_d, P.x_plate, P.x_seat, y, z) - _xcyl(
+        # the cone: open at the surface to the countersink diameter, closing to the hole
+        mouth = _xcyl(P.fan_screw_cs_d - 0.1, P.x_plate, P.x_plate + 0.05, y, z)
+        assert _vol(duct & mouth) < EPS, "no countersink at the plate surface"
+        x_mid = P.x_plate + cs_depth / 2
+        d_mid = (P.fan_screw_cs_d + P.fan_screw_clear_d) / 2
+        cone_wall = _xcyl(d_mid + 1.0, x_mid - 0.05, x_mid + 0.05, y, z) - _xcyl(d_mid + 0.2, x_mid - 0.05, x_mid + 0.05, y, z)
+        assert _vol(duct & cone_wall) == pytest.approx(cone_wall.volume, rel=0.02), "countersink is not a cone in the plate"
+        below = _xcyl(P.fan_screw_cs_d + 1.0, P.x_plate + cs_depth + 0.05, P.x_seat - 0.05, y, z) - _xcyl(
             P.fan_screw_clear_d + 0.05, P.x_plate, P.x_seat, y, z)
-        assert _vol(duct & under_head) == pytest.approx(under_head.volume, rel=0.01), "no flat seat under the head"
-        assert P.fan_plate_t >= 2.0
-        # screwdriver and head reach the seat from the hot-end side (fitted off the printer)
-        driver = _xcyl(P.fan_screw_head_d + 0.2, P.x_c0 - 30, P.x_plate, y, z)
+        assert _vol(duct & below) == pytest.approx(below.volume, rel=0.01), "plate under the cone is not solid"
+        # flat plate round the hole, open on the hot-end side for head and screwdriver
+        driver = _xcyl(P.fan_screw_cs_d + 0.2, P.x_c0 - 30, P.x_plate, y, z)
         assert _vol(duct & driver) < EPS, f"no access to the fan screw at {y, z}"
-    # wall between each head pocket and the round air bore
     corner = math.hypot(P.fan_hole_pitch / 2, P.fan_hole_pitch / 2)
     bore_reach = P.bore_r + (P.fan_bore / 2 - P.bore_r) * math.sqrt(2)
-    assert corner - P.fan_screw_pocket_d / 2 - bore_reach >= P.min_wall
+    assert corner - P.fan_screw_cs_d / 2 - bore_reach >= P.min_wall
 
 
 # ------------------------------------------------------------- R2 heatsink interface
@@ -252,7 +262,7 @@ def test_r5_envelope(duct):
     assert min(b.min.Z, P.fan_cz - P.fan_size / 2) >= 8.0 - 1e-4, "lowest point must stay well above the nozzle tip"
     assert max(b.max.Y, P.fan_cy + P.fan_size / 2) <= HD.pcb.y1 + 1e-4, "nothing behind the breakout board"
     assert b.max.Z <= HD.right_plate.z1 + 1e-4
-    assert P.right_extent == pytest.approx(77.62, abs=0.01)   # documented cost in X travel
+    assert P.right_extent == pytest.approx(76.62, abs=0.01)   # documented cost in X travel
 
 
 # -------------------------------------------------------------------- R6 printable

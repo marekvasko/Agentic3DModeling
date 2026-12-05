@@ -6,8 +6,9 @@
 **Fit:**
 1. Remove the stock 30 mm blower and its elbow on the left side of the head.
 2. Fit the Noctua to the duct first, label side towards the duct (it blows into the
-   duct): the 4 self-tapping screws that come with the fan go in from the duct side,
-   through the free holes, and cut their thread in the fan.
+   duct): the 4 self-tapping screws that come with the fan go in from the hot-end side
+   of the duct, through the countersunk free holes in the thin plate, and cut their
+   thread in the fan only.
 3. Undo the screw at the top front corner of the motor and the front screw of the metal
    part-cooling plate (right side of the head, both at the front).
 4. Hold the duct against the heatsink end, drop the two stock screws down the tubes and
