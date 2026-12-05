@@ -8,7 +8,7 @@ laurels, "QUIZ WINNER", a star and the year, inside a flat rim.
 ## Part
 
 `medal`: 90 × 98 × 4.6 mm (Ø 90 disc and the hanging lug), about 22 cm³ (≈ 28 g PLA).
-It hangs by the slot in the lug on top (16 × 4 mm), for an external hanger or a ribbon.
+It hangs by the slot in the lug on top (21 × 4 mm), made for a 20 mm ribbon.
 
 ## Print
 
@@ -39,7 +39,8 @@ It hangs by the slot in the lug on top (16 × 4 mm), for an external hanger or a
 | `edge_groove_w`, `edge_groove_depth` | 0.8 / 0.4 | mm, the V-groove |
 | `year` | "2026" | split in two halves around the star |
 | `hang` | "lug" | "lug": tab with a slot on top; "slot": arced hole inside the medal; "none": plain disc |
-| `loop_slot_w`, `loop_slot_h` | 16 / 4 | mm, the lug's slot |
+| `ribbon_w` | 20 | mm, the ribbon through the lug |
+| `loop_slot_w`, `loop_slot_h` | 21 / 4 | mm, the lug's slot (ribbon + 0.5 mm per side) |
 | `hang_slot_w`, `hang_slot_len`, `hang_slot_fillet` | 3.5 / 18 / 0.8 | mm, the arced slot and the rounding of its edges |
 
 ## 2D deliverables
