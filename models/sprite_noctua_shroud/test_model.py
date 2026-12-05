@@ -259,11 +259,11 @@ def test_r4_floors_and_neck_land_on_the_step_surfaces():
 
 def test_r5_envelope(duct):
     b = duct.bounding_box()
-    assert min(b.min.Z, P.fan_cz - P.fan_size / 2) >= 8.0 - 1e-4, "lowest point must stay well above the nozzle tip"
+    assert min(b.min.Z, P.fan_cz - P.fan_size / 2) >= P.bed_clear, "user: clearance above the nozzle tip"
     assert max(b.max.Y, P.fan_cy + P.fan_size / 2) <= HD.pcb.y1 + 1e-4, "nothing behind the breakout board"
     assert b.max.Z <= HD.right_plate.z1 + 1e-4
     assert P.x_in == pytest.approx(76.62, abs=0.01)   # fan's intake face
-    assert P.right_extent == pytest.approx(90.56, abs=0.01)   # with the intake: documented cost in X travel
+    assert P.right_extent == pytest.approx(89.37, abs=0.01)   # with the intake: documented cost in X travel
 
 
 # -------------------------------------------------------------------- R6 printable
@@ -329,8 +329,8 @@ def test_r10_intake_holds_the_fan(intake):
     interference = P.intake_rib_h - P.intake_fit
     assert 0 < interference <= 0.15
     on_y, on_z = M.rib_locations(P)
-    kept = len(on_y) + sum(1 for y, z in on_z if not (z > P.fan_cz and abs(y - P.fan_cy) < P.intake_cable_w / 2))
-    assert kept == 6, "two ribs on each side wall and the bottom; the top ones are in the cable notch"
+    kept = len(on_y) + len(on_z)
+    assert kept == 8, "two ribs on each wall, none in the cable notch"
     ribs = kept * P.intake_rib_w * interference * (P.x_in - P.x_seat - P.intake_gap - P.intake_rib_lead)
     assert _vol(intake & M.fan(P)) == pytest.approx(ribs, rel=0.25), "only the ribs may touch the fan"
     assert P.x_in - (P.x_seat + P.intake_gap) >= 0.95 * P.fan_t, "sleeve must cover the fan"
@@ -343,12 +343,22 @@ def test_r10_intake_holds_the_fan(intake):
 
 
 def test_r10_intake_lets_the_fan_cable_out_at_the_top(intake):
-    """User: the fan's cable comes out of the top of the fan."""
+    """User: the cable comes out of the top of the fan; the notch only by the screw hole
+    nearest the gantry, about 1 cm, no more."""
+    assert P.intake_cable_w <= 10.0
     top = P.fan_cz + P.fan_size / 2
-    gap = Pos((P.x_seat + P.x_in) / 2, P.fan_cy, top + 3) * Box(
+    y_back = P.fan_cy + P.fan_size / 2 + P.intake_fit
+    gap = Pos((P.x_seat + P.x_in) / 2, y_back - P.intake_cable_w / 2, top + 3) * Box(
         P.x_in - P.x_seat - 0.1, P.intake_cable_w - 0.2, 8)
     assert _vol(intake & gap) < EPS, "the top wall must be open over the notch, from the rim"
-    assert P.intake_cable_w <= P.fan_size - 2 * P.intake_rib_w, "the sleeve keeps its top corners"
+    screw_y = max(y for y, _ in P.fan_holes())
+    assert y_back - P.intake_cable_w < screw_y < y_back, "notch beside the back top screw hole"
+    rest = Pos((P.x_seat + P.x_in) / 2 + 1, P.fan_cy - 5, top + P.intake_fit + P.intake_wall / 2) * Box(
+        P.x_in - P.x_seat - 3, 20, P.intake_wall - 0.4)
+    assert _vol(intake & rest) == pytest.approx(rest.volume, rel=0.01), "the rest of the top wall stays"
+    _, on_z = M.rib_locations(P)
+    assert all(not (z > P.fan_cz and abs(y - (y_back - P.intake_cable_w / 2)) < (P.intake_cable_w + P.intake_rib_w) / 2)
+               for y, z in on_z), "a rib falls in the notch"
 
 
 def test_r10_intake_straight_inlet_and_bell(intake):
@@ -381,13 +391,24 @@ def test_r10_intake_printable():
     n, a, c = m.face_normals, m.area_faces, m.triangles_center
     steep = (n[:, 2] < -math.sin(math.radians(P.max_overhang + 1.0))) & (c[:, 2] > 0.05)
     assert a[steep].sum() < 0.5, f"{a[steep].sum():.1f} mm2 of overhang"
-    assert min(P.intake_wall, P.intake_face_t) >= P.min_wall
+    assert min(P.intake_wall, P.intake_rim_wall, P.intake_face_t) >= P.min_wall
 
 
 def test_r10_intake_envelope(intake):
     b = intake.bounding_box()
-    assert b.min.Z >= 4.0, "keep the rim above the nozzle tip"
+    assert b.min.Z >= P.bed_clear, "user: clearance above the nozzle tip"
     assert b.max.Y <= 17.0, "nothing behind the front face of the X carriage plate"
     assert b.max.X == pytest.approx(P.right_extent)
     for name, body in M.HEAD.bodies(HD).items():
         assert _vol(intake & body) < EPS, f"intake collides with {name}"
+
+
+def test_r5_nothing_reaches_down_to_the_nozzle_tip(duct, intake):
+    """User: nothing may go past the nozzle tip towards the bed, with some clearance. The
+    tip is Z = 0; every new part stays bed_clear above it, and the stock parts left on the
+    head (heater block, part-cooling duct) are not lowered."""
+    assert P.bed_clear >= 5.0
+    lowest = {"duct": duct.bounding_box().min.Z, "intake": intake.bounding_box().min.Z,
+              "fan": M.fan(P).bounding_box().min.Z}
+    assert all(z >= P.bed_clear for z in lowest.values()), lowest
+    assert HD.nozzle.z0 == 0 and min(b.z0 for b in HD.boxes().values()) >= 0

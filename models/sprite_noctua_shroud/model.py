@@ -114,19 +114,22 @@ class Params:
     intake_rib_pitch: float = 20.0  # two ribs per side, this far apart, mm
     intake_rib_lead: float = 2.0  # ribs start this far in from the rim (lead-in), mm
     intake_wall: float = 1.6      # sleeve wall, mm
+    intake_rim_wall: float = 1.2  # bell rim wall: 3 perimeters, keeps the rim 5 mm above the bed, mm
     intake_pocket_r: float = 0.5  # inside corners of the fan pocket: fits a square-cornered frame, mm
     intake_gap: float = 0.2       # sleeve rim -> duct plate, mm
     intake_face_t: float = 1.6    # ring resting on the fan's intake face, mm
-    intake_cable_w: float = 34.0  # notch in the sleeve's top wall for the fan cable (exits at the top), mm
+    intake_cable_w: float = 9.5   # notch in the sleeve's top wall for the fan cable, at its back end
+                                  # (by the top screw nearest the gantry; user: ~1 cm, no more), mm
     intake_throat_d: float = 38.0  # round opening on the fan's intake side (assumed), mm
     intake_straight: float = 4.0  # straight round inlet before the fan, mm
-    intake_lip: float = 3.5       # bell-mouth: radius gained from throat to rim, mm
+    intake_lip: float = 3.0       # bell-mouth: radius gained from throat to rim (keeps 5 mm to the bed), mm
     intake_bell_angle: float = 40.0  # steepest bell wall from the fan axis (prints rim down), deg
     intake_steps: int = 7         # loft sections along the bell
 
     cut_overshoot: float = 1.0    # cutters stick out of the faces they cut by this, mm
     fuse_overlap: float = 0.01    # joined pieces sink into each other by this, mm
     min_wall: float = 1.0         # smallest wall anywhere (the neck's top wall), mm
+    bed_clear: float = 5.0        # nothing comes closer than this above the nozzle tip, mm
     max_overhang: float = 45.0    # deg from vertical, in print orientation
 
     # ------------------------------------------------------------------ derived, X
@@ -177,7 +180,7 @@ class Params:
 
     @property
     def intake_outer_r(self) -> float:   # rim radius, outside
-        return self.bell_r(1.0) + self.intake_wall
+        return self.bell_r(1.0) + self.intake_rim_wall
 
     # ------------------------------------------------------------------ derived, YZ
     @property
@@ -334,7 +337,7 @@ def duct(p: Params | None = None) -> Part:
 def rib_locations(p: Params):
     """Crush ribs: two on each inner side of the intake's fan pocket (layout for geometry
     and tests). Returns (ribs on the +-Y walls, ribs on the +-Z walls) as (y, z) centres.
-    The two on the top wall fall in the cable notch and are cut away with it."""
+    The cable notch sits between the top wall's back rib and the back wall."""
     h = (p.fan_size + 2 * p.intake_fit - p.intake_rib_h) / 2      # rib centre from the axis
     q = p.intake_rib_pitch / 2
     on_y = [(p.fan_cy + sy * h, p.fan_cz + sz * q) for sy in (-1, 1) for sz in (-1, 1)]
@@ -357,7 +360,8 @@ def intake(p: Params | None = None) -> Part:
     # outer: square sleeve, then a transition to the round rim (<= 45 deg, rim down)
     body = extrude(_yz(x0) * c * RectangleRounded(so, so, ro), x1 - x0) + loft([
         _yz(x1) * c * RectangleRounded(so, so, ro),
-        _yz(p.x_far) * c * RectangleRounded(rim, rim, rim / 2 - FLAT)])
+        _yz(p.x_far) * c * RectangleRounded(rim, rim, rim / 2 - FLAT)], ruled=True)   # ruled: a smooth
+    # loft between these two outlines bulges ~0.4 mm past both, towards the bed
 
     # air: fan pocket, throat through the face ring + straight inlet, parabolic bell
     n = p.intake_steps
@@ -382,8 +386,8 @@ def intake(p: Params | None = None) -> Part:
             + Locations(*[(p.x_in + p.fuse_overlap, y, z) for y, z in on_z]) * rib_z)
     # the fan cable leaves the frame at the top: notch the top wall from the rim down to
     # the face ring (open at the rim, so the sleeve slides on over the cable)
-    notch = _x_box(x0 - ov, p.x_in, (p.fan_cy - p.intake_cable_w / 2, p.fan_cy + p.intake_cable_w / 2,
-                                     p.fan_cz, p.fan_cz + so / 2 + ov))
+    y_back = p.fan_cy + si / 2                         # inside face of the back wall
+    notch = _x_box(x0 - ov, p.x_in, (y_back - p.intake_cable_w, y_back, p.fan_cz, p.fan_cz + so / 2 + ov))
     return body + ribs - notch
 
 
