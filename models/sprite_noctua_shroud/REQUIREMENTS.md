@@ -12,6 +12,7 @@ print head in place of the noisy 30 mm heatsink blower.
 
 ![duct](docs/preview.png)
 ![on the head](docs/on_head.png)
+![section: duct, fan, intake](docs/section.png)
 
 ## Concept (v3)
 - Fan on the **right**, where the heatsink end is open; it **pushes** (label / strut side
@@ -38,15 +39,21 @@ print head in place of the noisy 30 mm heatsink blower.
   the duct.
 - **8 mm straight round section** (v3) between the fan and the taper, so the air leaving
   the fan has room before it is narrowed.
+- **Intake** (v3, second part): the fan sits in a sleeve on its intake side, held by six
+  crush ribs (0.05 mm interference per side, no screws). A ring rests on the fan's intake
+  face, then a 4 mm straight round inlet (Ø38) to straighten the incoming air, then a
+  parabolic bell-mouth that widens the opening to Ø45 (lip 3.5 mm, steepest wall 40°, so
+  it prints standing on its rim). The top wall has a 34 mm notch, open at the rim, for
+  the fan cable. It stops 0.2 mm short of the duct.
 - The neck butts against the flat face round the heatsink end; its floor reaches 2 mm
   under the heatsink.
 
 | Item | Value |
 |---|---|
-| Size as printed | 52.0 × 57.9 × 44.9 mm, 14.0 cm³, fan face on the bed, no supports |
+| Size as printed | duct 52.0 × 57.9 × 44.9 mm, 14.0 cm³, fan face on the bed; intake 48.2 × 48.2 × 23.7 mm, 12.1 cm³, rim on the bed; no supports |
 | Port at the heatsink | 21.05 × 12.95 mm (273 mm²); free area between the fins 112 mm² |
 | Fan axis | Y −7.5, Z 28.4 (fan spans Z 8.4 … 48.4); opening Ø36 |
-| Rightmost point with fan | **76.6 mm right of the nozzle** (v2: 69.6, v1: 58.1; stock head: 30.1) |
+| Rightmost point with fan | **90.6 mm right of the nozzle with the intake**, 76.6 without (v2: 69.6, v1: 58.1; stock head: 30.1) |
 | Fan screws | the 4 self-tapping screws supplied with the Noctua, from the hot-end side |
 | Mount screws | the two stock screws, 0.65 mm less thread engagement |
 
@@ -62,6 +69,7 @@ print head in place of the noisy 30 mm heatsink blower.
 | R7 | Follows `sprite_printhead.Params` and its own `Params` (heatsink, contraction length, fan thickness) | `test_r7_*` |
 | R8 | Heatsink stays cool enough (no heat creep), quieter than stock | **print only** |
 | R9 | No hit on the frame at maximum X; cables clear | **measure / print only** |
+| R10 | Intake: holds the fan by crush ribs only, covers it, no contact with the duct; ring on the intake face; notch for the fan cable at the top (user); straight inlet ≥ 4 mm, bell tangential at the throat, ≤ 40°, lip ≥ 3; printable support-free; above Z 4, not behind Y 17 | `test_r10_*` |
 
 ## Assumptions
 - **A1** Noctua NF-A4x10 24V PWM on the heatsink-fan output (24 V, on above 50 °C); PWM
@@ -78,7 +86,9 @@ print head in place of the noisy 30 mm heatsink blower.
 
 ## Open questions
 - [ ] **Fan screw head:** countersink assumes a 90° head ≤ Ø6.0 (`fan_screw_head_d`, `fan_screw_cs_d`, `fan_screw_cs_angle`), and screws long enough for 2 mm of plate + a grip in the fan.
-- [ ] **Free space at maximum X:** the head now reaches 76.6 mm right of the nozzle. How
+- [ ] **Free space at maximum X:** the head now reaches 90.6 mm right of the nozzle with the intake.
+- [ ] **Intake fit:** crush ribs assume a 40.0 mm fan frame; if it is loose or too tight, change `intake_rib_h` (0.35).
+- [ ] **Cable exit:** notch assumes the cable leaves the top side away from the corners. How
       far is the frame / right Z upright?
 - [ ] **Airflow:** estimated operating point is close to the fan's maximum pressure (see
       #16); the smoother contraction lowers duct losses but cannot add pressure. If the

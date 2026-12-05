@@ -262,7 +262,8 @@ def test_r5_envelope(duct):
     assert min(b.min.Z, P.fan_cz - P.fan_size / 2) >= 8.0 - 1e-4, "lowest point must stay well above the nozzle tip"
     assert max(b.max.Y, P.fan_cy + P.fan_size / 2) <= HD.pcb.y1 + 1e-4, "nothing behind the breakout board"
     assert b.max.Z <= HD.right_plate.z1 + 1e-4
-    assert P.right_extent == pytest.approx(76.62, abs=0.01)   # documented cost in X travel
+    assert P.x_in == pytest.approx(76.62, abs=0.01)   # fan's intake face
+    assert P.right_extent == pytest.approx(90.56, abs=0.01)   # with the intake: documented cost in X travel
 
 
 # -------------------------------------------------------------------- R6 printable
@@ -314,3 +315,79 @@ def test_r7_overshoot_and_overlap_do_not_change_the_solid(duct):
     other = M.duct(dataclasses.replace(P, cut_overshoot=2.5, fuse_overlap=0.03))
     assert other.volume == pytest.approx(duct.volume, rel=1e-4)
     assert len(other.solids()) == 1
+
+
+# --------------------------------------------------------------------- R10 intake
+@pytest.fixture(scope="module")
+def intake():
+    return M.intake(P)
+
+
+def test_r10_intake_holds_the_fan(intake):
+    """The fan sits in the intake's sleeve, held by crush ribs; no screws, no contact
+    with the duct."""
+    interference = P.intake_rib_h - P.intake_fit
+    assert 0 < interference <= 0.15
+    on_y, on_z = M.rib_locations(P)
+    kept = len(on_y) + sum(1 for y, z in on_z if not (z > P.fan_cz and abs(y - P.fan_cy) < P.intake_cable_w / 2))
+    assert kept == 6, "two ribs on each side wall and the bottom; the top ones are in the cable notch"
+    ribs = kept * P.intake_rib_w * interference * (P.x_in - P.x_seat - P.intake_gap - P.intake_rib_lead)
+    assert _vol(intake & M.fan(P)) == pytest.approx(ribs, rel=0.25), "only the ribs may touch the fan"
+    assert P.x_in - (P.x_seat + P.intake_gap) >= 0.95 * P.fan_t, "sleeve must cover the fan"
+    assert _vol(intake & M.duct(P)) < EPS and P.intake_gap > 0
+    # face ring on the fan's intake face: solid between the throat and the fan's outline
+    x = P.x_in + P.intake_face_t / 2
+    ring = (Pos(x, P.fan_cy, P.fan_cz) * Box(0.2, P.fan_size - 1, P.fan_size - 1)) - _xcyl(
+        P.intake_throat_d + 0.2, x - 0.1, x + 0.1, P.fan_cy, P.fan_cz)
+    assert _vol(intake & ring) == pytest.approx(ring.volume, rel=0.01)
+
+
+def test_r10_intake_lets_the_fan_cable_out_at_the_top(intake):
+    """User: the fan's cable comes out of the top of the fan."""
+    top = P.fan_cz + P.fan_size / 2
+    gap = Pos((P.x_seat + P.x_in) / 2, P.fan_cy, top + 3) * Box(
+        P.x_in - P.x_seat - 0.1, P.intake_cable_w - 0.2, 8)
+    assert _vol(intake & gap) < EPS, "the top wall must be open over the notch, from the rim"
+    assert P.intake_cable_w <= P.fan_size - 2 * P.intake_rib_w, "the sleeve keeps its top corners"
+
+
+def test_r10_intake_straight_inlet_and_bell(intake):
+    """User: a hood that widens the area the fan draws from and straightens the flow."""
+    assert P.intake_throat_d >= P.fan_bore
+    assert P.intake_straight >= 4.0 and P.intake_lip >= 3.0
+    path = _xcyl(P.intake_throat_d - 0.2, P.x_in - 1, P.x_far + 1, P.fan_cy, P.fan_cz)
+    assert _vol(intake & path) < EPS, "air path through the intake is blocked"
+    for x in (P.x_in + P.intake_face_t + 0.3, P.x_bell - 0.3):     # straight: constant bore
+        wall = _xcyl(P.intake_throat_d + 2 * P.min_wall, x - 0.1, x + 0.1, P.fan_cy, P.fan_cz) - _xcyl(
+            P.intake_throat_d + 0.2, x - 0.1, x + 0.1, P.fan_cy, P.fan_cz)
+        assert _vol(intake & wall) == pytest.approx(wall.volume, rel=0.01)
+    n = 200
+    r = [P.bell_r(i / n) for i in range(n + 1)]
+    slopes = [(b - a) / (P.bell_len / n) for a, b in pairwise(r)]
+    assert slopes[0] < 0.02, "bell must leave the straight inlet tangentially"
+    assert max(slopes) <= math.tan(math.radians(P.intake_bell_angle)) + 1e-6
+    assert P.intake_bell_angle <= P.max_overhang
+    assert P.bell_r(1.0) == pytest.approx(P.intake_throat_d / 2 + P.intake_lip)
+
+
+def test_r10_intake_printable():
+    part = M.build(P)["intake"]
+    assert_valid_solid(part)
+    assert_single_body(part)
+    assert_watertight(part)
+    assert_fits_bed(part)
+    assert part.bounding_box().min.Z == pytest.approx(0, abs=1e-6)
+    m = to_trimesh(part, tolerance=0.02, angular_tolerance=0.1)
+    n, a, c = m.face_normals, m.area_faces, m.triangles_center
+    steep = (n[:, 2] < -math.sin(math.radians(P.max_overhang + 1.0))) & (c[:, 2] > 0.05)
+    assert a[steep].sum() < 0.5, f"{a[steep].sum():.1f} mm2 of overhang"
+    assert min(P.intake_wall, P.intake_face_t) >= P.min_wall
+
+
+def test_r10_intake_envelope(intake):
+    b = intake.bounding_box()
+    assert b.min.Z >= 4.0, "keep the rim above the nozzle tip"
+    assert b.max.Y <= 17.0, "nothing behind the front face of the X carriage plate"
+    assert b.max.X == pytest.approx(P.right_extent)
+    for name, body in M.HEAD.bodies(HD).items():
+        assert _vol(intake & body) < EPS, f"intake collides with {name}"

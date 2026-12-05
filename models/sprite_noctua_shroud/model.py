@@ -24,6 +24,7 @@ X right, Y back, Z up, mm). ``build()`` returns the part lying on its fan plate.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 from build123d import (
@@ -33,6 +34,7 @@ from build123d import (
     CounterSinkHole,
     Cylinder,
     GridLocations,
+    Locations,
     Part,
     Plane,
     Pos,
@@ -105,6 +107,23 @@ class Params:
     web_t: float = 2.0            # webs tying the tubes to the duct, mm
     web_z: float = 38.0           # Z of the web from the tubes to the duct: clear of tubes and fan screws
 
+    # --- intake: second part, slides over the fan's intake side -----------------------
+    intake_fit: float = 0.3       # pocket over the fan frame, per side (the ribs take it up), mm
+    intake_rib_h: float = 0.35    # crush ribs: 0.05 mm interference per side, mm
+    intake_rib_w: float = 1.2     # rib width, mm
+    intake_rib_pitch: float = 20.0  # two ribs per side, this far apart, mm
+    intake_rib_lead: float = 2.0  # ribs start this far in from the rim (lead-in), mm
+    intake_wall: float = 1.6      # sleeve wall, mm
+    intake_pocket_r: float = 0.5  # inside corners of the fan pocket: fits a square-cornered frame, mm
+    intake_gap: float = 0.2       # sleeve rim -> duct plate, mm
+    intake_face_t: float = 1.6    # ring resting on the fan's intake face, mm
+    intake_cable_w: float = 34.0  # notch in the sleeve's top wall for the fan cable (exits at the top), mm
+    intake_throat_d: float = 38.0  # round opening on the fan's intake side (assumed), mm
+    intake_straight: float = 4.0  # straight round inlet before the fan, mm
+    intake_lip: float = 3.5       # bell-mouth: radius gained from throat to rim, mm
+    intake_bell_angle: float = 40.0  # steepest bell wall from the fan axis (prints rim down), deg
+    intake_steps: int = 7         # loft sections along the bell
+
     cut_overshoot: float = 1.0    # cutters stick out of the faces they cut by this, mm
     fuse_overlap: float = 0.01    # joined pieces sink into each other by this, mm
     min_wall: float = 1.0         # smallest wall anywhere (the neck's top wall), mm
@@ -132,8 +151,33 @@ class Params:
         return self.x_plate + self.fan_plate_t
 
     @property
-    def right_extent(self) -> float:   # rightmost X with the fan mounted
+    def x_in(self) -> float:      # the fan's intake face
         return self.x_seat + self.fan_t
+
+    @property
+    def bell_len(self) -> float:
+        """Parabolic bell (r = throat + lip * t^2): steepest at the rim, at bell_angle."""
+        return 2 * self.intake_lip / math.tan(math.radians(self.intake_bell_angle))
+
+    @property
+    def x_bell(self) -> float:    # throat end of the bell
+        return self.x_in + self.intake_face_t + self.intake_straight
+
+    @property
+    def x_far(self) -> float:     # intake rim (on the print bed)
+        return self.x_bell + self.bell_len
+
+    @property
+    def right_extent(self) -> float:   # rightmost X with fan and intake fitted
+        return self.x_far
+
+    def bell_r(self, t: float) -> float:
+        """Inner radius of the bell at t (0 = throat, 1 = rim)."""
+        return self.intake_throat_d / 2 + self.intake_lip * t * t
+
+    @property
+    def intake_outer_r(self) -> float:   # rim radius, outside
+        return self.bell_r(1.0) + self.intake_wall
 
     # ------------------------------------------------------------------ derived, YZ
     @property
@@ -287,10 +331,67 @@ def duct(p: Params | None = None) -> Part:
     return body - [*air, *(_fan_grid(p, p.x_plate, TOWARDS_HEAD) * fan_screw), *mounts]
 
 
-def to_print(part: Part, p: Params | None = None) -> Part:
-    """Fan plate down on the bed, fan axis at X = Y = 0."""
+def rib_locations(p: Params):
+    """Crush ribs: two on each inner side of the intake's fan pocket (layout for geometry
+    and tests). Returns (ribs on the +-Y walls, ribs on the +-Z walls) as (y, z) centres.
+    The two on the top wall fall in the cable notch and are cut away with it."""
+    h = (p.fan_size + 2 * p.intake_fit - p.intake_rib_h) / 2      # rib centre from the axis
+    q = p.intake_rib_pitch / 2
+    on_y = [(p.fan_cy + sy * h, p.fan_cz + sz * q) for sy in (-1, 1) for sz in (-1, 1)]
+    on_z = [(p.fan_cy + sy * q, p.fan_cz + sz * h) for sy in (-1, 1) for sz in (-1, 1)]
+    return on_y, on_z
+
+
+def intake(p: Params | None = None) -> Part:
+    """Second part: sleeve over the fan's intake side, straight inlet, bell-mouth."""
     p = p or Params()
-    return Pos(0, 0, p.x_seat) * Rot(0, 90, 0) * Pos(0, -p.fan_cy, -p.fan_cz) * part
+    c = Pos(p.fan_cy, p.fan_cz)
+    x0 = p.x_seat + p.intake_gap                       # sleeve rim
+    x1 = p.x_in + p.intake_face_t                      # end of the face ring
+    so = p.fan_size + 2 * (p.intake_fit + p.intake_wall)
+    ro = p.corner_r + p.intake_fit + p.intake_wall
+    si = p.fan_size + 2 * p.intake_fit
+    rim = 2 * p.intake_outer_r
+    ov = p.cut_overshoot
+
+    # outer: square sleeve, then a transition to the round rim (<= 45 deg, rim down)
+    body = extrude(_yz(x0) * c * RectangleRounded(so, so, ro), x1 - x0) + loft([
+        _yz(x1) * c * RectangleRounded(so, so, ro),
+        _yz(p.x_far) * c * RectangleRounded(rim, rim, rim / 2 - FLAT)])
+
+    # air: fan pocket, throat through the face ring + straight inlet, parabolic bell
+    n = p.intake_steps
+    bell = loft([_yz(p.x_bell + p.bell_len * i / (n - 1)) * c * Circle(p.bell_r(i / (n - 1)))
+                 for i in range(n)])
+    air = [
+        extrude(_yz(x0 - ov) * c * RectangleRounded(si, si, p.intake_pocket_r), p.x_in - x0 + ov),
+        extrude(_yz(p.x_in - ov) * c * Circle(p.intake_throat_d / 2), p.x_bell - p.x_in + ov),
+        bell,
+        extrude(_yz(p.x_far) * c * Circle(p.bell_r(1.0)), ov),
+    ]
+    body -= air
+
+    # crush ribs on the pocket walls, from a short lead-in to the face ring
+    length = p.x_in - x0 - p.intake_rib_lead
+    rib_y = Box(length + p.fuse_overlap, p.intake_rib_h + p.fuse_overlap, p.intake_rib_w,
+                align=(Align.MAX, Align.CENTER, Align.CENTER))
+    rib_z = Box(length + p.fuse_overlap, p.intake_rib_w, p.intake_rib_h + p.fuse_overlap,
+                align=(Align.MAX, Align.CENTER, Align.CENTER))
+    on_y, on_z = rib_locations(p)
+    ribs = (Locations(*[(p.x_in + p.fuse_overlap, y, z) for y, z in on_y]) * rib_y
+            + Locations(*[(p.x_in + p.fuse_overlap, y, z) for y, z in on_z]) * rib_z)
+    # the fan cable leaves the frame at the top: notch the top wall from the rim down to
+    # the face ring (open at the rim, so the sleeve slides on over the cable)
+    notch = _x_box(x0 - ov, p.x_in, (p.fan_cy - p.intake_cable_w / 2, p.fan_cy + p.intake_cable_w / 2,
+                                     p.fan_cz, p.fan_cz + so / 2 + ov))
+    return body + ribs - notch
+
+
+def to_print(part: Part, p: Params | None = None, x_bed: float | None = None) -> Part:
+    """Face at X = x_bed (default: the fan seat) down on the bed, fan axis at X = Y = 0."""
+    p = p or Params()
+    x_bed = p.x_seat if x_bed is None else x_bed
+    return Pos(0, 0, x_bed) * Rot(0, 90, 0) * Pos(0, -p.fan_cy, -p.fan_cz) * part
 
 
 def fan(p: Params | None = None) -> Part:
@@ -298,7 +399,7 @@ def fan(p: Params | None = None) -> Part:
     p = p or Params()
     body = Pos(p.x_seat, p.fan_cy, p.fan_cz) * Box(p.fan_t, p.fan_size, p.fan_size,
                                                   align=(Align.MIN, Align.CENTER, Align.CENTER))
-    return body - _x_cyl(p.fan_bore, p.x_seat - p.cut_overshoot, p.right_extent + p.cut_overshoot, p.fan_cy, p.fan_cz)
+    return body - _x_cyl(p.fan_bore, p.x_seat - p.cut_overshoot, p.x_in + p.cut_overshoot, p.fan_cy, p.fan_cz)
 
 
 def screw_heads(p: Params | None = None, clear: float = 0.0) -> dict[str, Part]:
@@ -310,12 +411,12 @@ def screw_heads(p: Params | None = None, clear: float = 0.0) -> dict[str, Part]:
 
 def build(p: Params | None = None) -> dict[str, Part]:
     p = p or Params()
-    return {"duct": to_print(duct(p), p)}
+    return {"duct": to_print(duct(p), p), "intake": to_print(intake(p), p, x_bed=p.x_far)}
 
 
 def assembly(p: Params | None = None) -> dict[str, Part]:
     p = p or Params()
-    out = {"duct": duct(p), "ref_fan": fan(p)}
+    out = {"duct": duct(p), "intake": intake(p), "ref_fan": fan(p)}
     out |= {f"ref_screw_{k}": v for k, v in screw_heads(p).items()}
     step = HEAD.step_parts(p.head)
     if step is None:   # simplified head; the left-side stock blower is removed
