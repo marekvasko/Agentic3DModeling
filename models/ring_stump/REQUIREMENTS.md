@@ -13,6 +13,7 @@ stump. Source: the user's description (no drawings or photos were given).
 | R6 | Drain holes that do not show: the floor falls to a centre "pith" hole with radial "drying cracks"; water drops into a sump under the floor and leaves through low channels on the ground face that come out in the valleys between roots. No opening is wide enough for a ring | `test_floor_falls_to_the_pith`, `test_water_path_from_bowl_to_outside`, `test_drains_are_hidden`, `test_cracks_lie_over_channels` |
 | R7 | One valid watertight body, fits the Ender 3 S1 bed, prints as it stands without support (sump and channel roofs at 55°) | `test_printable`, `test_no_face_overhangs_more_than_45_degrees`, slice check (0 mm³ support; local, not run by CI) |
 | R8 | Parametric: cutter overshoot does not change the solid; other sizes and 3–7 roots build with working drains; parameter sets whose drains cannot work are refused | `test_overshoot_does_not_change_the_solid`, `test_other_params_build`, `test_root_counts`, `test_unworkable_params_are_refused` |
+| R9 | A second variant without the cracks (`stump_no_cracks`): identical, but the centre hole is the only opening in the bowl floor; it still drains through sump and channels | `test_variant_without_cracks` |
 
 Render / print only: that it *reads* as a stump (R3) and that water really runs off
 PETG through the 4 mm pith hole and 2 mm cracks (R6) can only be judged on the print.

@@ -294,3 +294,33 @@ def test_no_slivers_below_the_floor(part, z):
         assert f.area > 100
         # compactness: a sliver has much outline for little area
         assert f.area / f.outer_wire().length > 3.0
+
+
+# R9 ---------------------------------------------------------------------------------
+@pytest.fixture(scope="module")
+def plain():
+    return M.build()["stump_no_cracks"]
+
+
+def test_variant_without_cracks(part, plain):
+    """Same stump, but the pith hole is the only opening in the bowl floor."""
+    assert set(M.build()) == {"stump", "stump_no_cracks"}
+    assert_valid_solid(plain)
+    assert_single_body(plain)
+    assert_watertight(plain)
+    assert_fits_bed(plain)
+    assert bbox(plain) == pytest.approx(bbox(part), abs=1e-6)
+    # where the other variant has its cracks, this one is solid floor
+    assert plain.volume - part.volume > 100
+    for loc in M.crack_locations(P):
+        r = (P.pith_d / 2 + P.crack_r1) / 2
+        z = P.floor_z + (r - P.pith_d / 2) * math.tan(math.radians(P.floor_slope)) - 1.5
+        probe = loc * Pos(r, 0, z) * Box(1.5, P.crack_w - 0.2, 1.0)
+        assert (plain & probe).volume == pytest.approx(probe.volume, rel=1e-3)
+        assert (part & probe).volume == pytest.approx(0, abs=1e-3)
+    # one hole in the floor just above the pith rim, and it is the pith
+    z = P.floor_z + 0.3
+    floor = section_2d(plain, Plane.XY.offset(z)).faces()
+    assert len(floor) == 1 and len(floor[0].inner_wires()) == 1
+    # still drains: pith, sump and every channel are open
+    assert_drains(plain, replace(P, crack_valleys=()))

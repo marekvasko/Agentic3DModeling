@@ -10,7 +10,9 @@ through channels hidden between the roots.
 
 ## Print
 
-- One part, `stump`, printed as it stands. No support (slice check: 0 mm³).
+- Two alternatives, print **one**: `stump` (centre hole plus three cracks in the bowl
+  floor) or `stump_no_cracks` (centre hole only). Printed as they stand, no support
+  (slice check: 0 mm³).
 - PETG, 0.4 mm nozzle, 0.2 mm layers; about 3.6 h and 41 g with the repo's Ender 3 S1 profile.
 - 3 perimeters or more, so the rim wall and the bark ridges are solid.
 - Rinse it now and then: the sump and the channels are open from below.

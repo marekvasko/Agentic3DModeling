@@ -13,7 +13,7 @@ stump prints as it stands (ground section on the bed), so build() does not turn 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from build123d import (
     Align,
@@ -267,15 +267,26 @@ def stump(p: Params) -> Part:
     # Two cuts, not one: with the cracks in the same boolean as the channels they lie
     # over, OCCT left material behind for some root counts (4).
     part -= sump_cutters(p)
-    part -= crack_cutters(p)
+    if p.crack_valleys:  # none: the pith hole alone drains the bowl
+        part -= crack_cutters(p)
     # soften the rim on the bowl side (the bark side stays crisp, like a sawn stump)
     rim = part.faces().sort_by(Axis.Z)[-1].inner_wires()[0].edges()
     return fillet(rim, p.rim_r)
 
 
 def build(p: Params | None = None) -> dict[str, Part]:
+    """Two alternatives, print one: `stump` with the cracks in the bowl floor, and
+    `stump_no_cracks` with the pith hole as the only opening in the bowl."""
     p = p or Params()
-    return {"stump": stump(p)}
+    return {"stump": stump(p), "stump_no_cracks": stump(replace(p, crack_valleys=()))}
+
+
+def assembly(p: Params | None = None) -> dict[str, Part]:
+    """The two alternatives side by side (for the renders; they are not used together)."""
+    p = p or Params()
+    parts = build(p)
+    aside = Pos(2 * ground_reach(p) + p.wall, 0, 0)
+    return {"stump": parts["stump"], "stump_no_cracks": aside * parts["stump_no_cracks"]}
 
 
 def sketches(p: Params | None = None) -> dict[str, Sketch]:
