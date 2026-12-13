@@ -151,7 +151,8 @@ def test_floor_falls_to_the_pith(part):
     def floor_z(r, angle):
         column = Rot(0, 0, angle) * Pos(r, 0, P.sump_h + 0.01) * Cylinder(0.2, P.height, align=LO)
         return (part & column).bounding_box().max.Z
-    mid_crack = (P.crack_angles[0] + P.crack_angles[1]) / 2
+    a0, a1 = (loc.orientation.Z for loc in M.crack_locations(P)[:2])
+    mid_crack = (a0 + a1) / 2
     zs = [floor_z(r, mid_crack) for r in (P.pith_d / 2 + 0.3, 8.0, 14.0, 20.0)]
     assert zs == sorted(zs) and zs[-1] - zs[0] > 1.0
     assert zs[0] == pytest.approx(P.floor_z, abs=0.1)
@@ -162,8 +163,8 @@ def test_water_path_from_bowl_to_outside(part):
     pith = Pos(0, 0, -1) * Cylinder(P.pith_d / 2 - 0.05, P.floor_z + 2, align=LO)
     assert (part & pith).volume == pytest.approx(0, abs=1e-3)
     # 2. each crack is open from the floor into the sump
-    for a in P.crack_angles:
-        slot = Rot(0, 0, a) * Pos(P.pith_d / 2 + 2, 0, 0.5) * Box(1.5, P.crack_w - 0.2, P.height)
+    for loc in M.crack_locations(P):
+        slot = loc * Pos(P.pith_d / 2 + 2, 0, 0.5) * Box(1.5, P.crack_w - 0.2, P.height)
         assert (part & slot).volume == pytest.approx(0, abs=1e-3)
     # 3. each channel is open from the sump to the outside, along the bed
     for loc in M.channel_locations(P):
@@ -207,9 +208,29 @@ def test_overshoot_does_not_change_the_solid(part):
 
 def test_other_params_build():
     p = replace(P, height=40.0, base_d=95.0, top_d=66.0, root_count=6, flare=2.0,
-                bowl_depth=20.0, crack_angles=(30.0, 200.0))
+                bowl_depth=20.0, crack_valleys=(1, 4))
     part = M.build(p)["stump"]
     assert_valid_solid(part)
     assert_single_body(part)
     assert_watertight(part)
     assert bbox(part)[2] == pytest.approx(40.0, abs=0.01)
+
+
+def test_cracks_lie_over_channels():
+    """A crack beside a channel would leave a sliver between them; over one it merges."""
+    channels = {round(loc.orientation.Z, 6) for loc in M.channel_locations(P)}
+    cracks = [round(loc.orientation.Z, 6) for loc in M.crack_locations(P)]
+    assert len(set(cracks)) == len(P.crack_valleys) and set(cracks) <= channels
+    assert P.crack_w <= P.channel_w
+    assert P.crack_r1 < P.sump_r            # cracks end over the sump
+
+
+@pytest.mark.parametrize("z", [0.3, 1.5, 3.0, 5.0, 8.0, 11.0])
+def test_no_slivers_below_the_floor(part, z):
+    """Sections through sump, channels and cracks: the pieces are few and chunky."""
+    faces = section_2d(part, Plane.XY.offset(z)).faces()
+    assert len(faces) in (1, P.root_count)  # one piece, or one per root between channels
+    for f in faces:
+        assert f.area > 100
+        # compactness: a sliver has much outline for little area
+        assert f.area / f.outer_wire().length > 3.0

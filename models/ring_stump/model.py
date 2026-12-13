@@ -23,6 +23,7 @@ from build123d import (
     Cylinder,
     GeomType,
     Location,
+    Locations,
     Part,
     Plane,
     Polygon,
@@ -49,6 +50,7 @@ class Params:
     flare: float = 2.6              # exponent of the root flare: 1 = straight cone, more = roots
                                     # spread lower and the trunk above them is straighter
     loft_sections: int = 6          # sections of the loft, ground and top included
+    section_crowding: float = 1.5   # > 1 puts the sections closer together near the ground
     # --- cross-section: r(angle) = R * (1 + lobes) + bark ---------------------------
     root_count: int = 5             # buttress roots around the stump
     root_amp: float = 0.11          # root lobe amplitude at the ground, fraction of radius
@@ -70,7 +72,9 @@ class Params:
     crack_w: float = 2.0            # mm, width of a radial crack (drain slot)
     crack_r0: float = 1.0           # mm, crack starts here (inside the pith hole)
     crack_r1: float = 8.5           # mm, crack ends here (over the sump)
-    crack_angles: tuple[float, ...] = (12.0, 139.0, 251.0)  # deg, irregular like real checks
+    crack_valleys: tuple[int, ...] = (0, 2, 3)  # cracks point at these valleys (index into
+                                    # valley_angles): each lies over a channel, and the
+                                    # unequal roots make them irregular like real checks
     roof_angle: float = 55.0        # deg from horizontal: sump and channel roofs print unsupported
     channel_w: float = 3.2          # mm, width of a drain channel on the bed face
     channel_wall_h: float = 1.6     # mm, vertical part of the channel side, below its roof
@@ -147,7 +151,7 @@ def section(p: Params, z: float) -> Sketch:
 def section_heights(p: Params) -> list[float]:
     """Z of the loft sections, closer together near the ground where the flare bends."""
     n = p.loft_sections - 1
-    return [p.height * (i / n) ** 1.5 for i in range(n + 1)]
+    return [p.height * (i / n) ** p.section_crowding for i in range(n + 1)]
 
 
 def bowl_mouth(p: Params) -> Sketch:
@@ -195,8 +199,10 @@ def valley_angles(p: Params) -> list[float]:
 
 
 def crack_locations(p: Params) -> list[Location]:
-    """Radial cracks in the bowl floor (irregular angles: shared with the tests)."""
-    return [Rot(0, 0, a) for a in p.crack_angles]
+    """Radial cracks in the bowl floor, each over a drain channel: crack and channel
+    merge, so no thin wall is left between them."""
+    valleys = valley_angles(p)
+    return [Rot(0, 0, valleys[i]) for i in p.crack_valleys]
 
 
 def channel_locations(p: Params) -> list[Location]:
@@ -220,8 +226,9 @@ def drain_cutters(p: Params) -> list[Part]:
     reach = p.base_d / 2 * (1 + p.root_amp) + p.cut_overshoot  # past the valley surface
     channel = extrude(Plane.YZ * gable, reach)
     return [pith, sump,
-            *[loc * Pos(p.crack_r0, 0, 0) * crack for loc in crack_locations(p)],
-            *[loc * channel for loc in channel_locations(p)]]
+            # the crack is shifted along its own radial axis before it is turned
+            *(Locations(*crack_locations(p)) * (Pos(p.crack_r0, 0, 0) * crack)),
+            *(Locations(*channel_locations(p)) * channel)]
 
 
 def stump(p: Params) -> Part:
