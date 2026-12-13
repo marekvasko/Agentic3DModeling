@@ -19,8 +19,6 @@ from build123d import (
     Align,
     Axis,
     Box,
-    Cone,
-    Cylinder,
     GeomType,
     Location,
     Locations,
@@ -65,6 +63,7 @@ class Params:
     bowl_depth: float = 18.5        # mm, rim to the bowl floor at its lowest point (the pith)
     bowl_taper: float = 8.0         # deg, bowl wall leans inward going down
     bowl_floor_r: float = 2.5       # mm, fillet between bowl wall and floor
+    rim_r: float = 1.1              # mm, fillet of the rim on the bowl side
     floor_slope: float = 6.0        # deg, floor falls towards the pith hole
     floor_thickness: float = 3.0    # mm, floor above the sump, at the pith hole
     # --- drains ---------------------------------------------------------------------
@@ -80,6 +79,18 @@ class Params:
     channel_wall_h: float = 1.6     # mm, vertical part of the channel side, below its roof
     valley_steps: int = 720         # angles tried when looking for the valleys between roots
     cut_overshoot: float = 1.0      # mm, cutters stick out of the faces they cut by this
+
+    def __post_init__(self) -> None:
+        """Refuse parameter sets whose drains cannot work, instead of building them."""
+        if self.floor_slope <= 0:
+            raise ValueError("floor_slope must be > 0: the floor has to fall to the pith")
+        if self.sump_h <= self.channel_h:
+            raise ValueError("bowl too deep: the sump under the floor is lower than the "
+                             "channels (reduce bowl_depth or raise height)")
+        if self.crack_r1 >= self.sump_r:
+            raise ValueError("crack_r1 must stay inside the sump radius (cracks drain into it)")
+        if self.base_d <= self.top_d:
+            raise ValueError("base_d must exceed top_d: the stump narrows upward")
 
     @property
     def roof_tan(self) -> float:
@@ -195,14 +206,24 @@ def valley_angles(p: Params) -> list[float]:
     (bark ridges left out, they would add a valley each)."""
     n = p.valley_steps
     r = [radius_at(p, 0.0, 2 * math.pi * i / n, bark=False) for i in range(n)]
-    return [360 * i / n for i in range(n) if r[i - 1] > r[i] <= r[(i + 1) % n]]
+    dips = [i for i in range(n) if r[i - 1] > r[i] <= r[(i + 1) % n]]
+    # the trunk's out-of-roundness can add shallow dips on a root's flank: keep the
+    # root_count deepest
+    deepest = sorted(dips, key=lambda i: r[i])[:p.root_count]
+    return [360 * i / n for i in sorted(deepest)]
+
+
+def ground_reach(p: Params) -> float:
+    """mm, radius no point of the ground section lies beyond."""
+    lobes = ((0, p.root_amp, 0.0), *p.root_extra, *p.trunk_lobes)
+    return p.base_d / 2 * (1 + sum(amp for _, amp, _ in lobes)) + sum(a for _, a in p.bark_ridges)
 
 
 def crack_locations(p: Params) -> list[Location]:
     """Radial cracks in the bowl floor, each over a drain channel: crack and channel
-    merge, so no thin wall is left between them."""
+    merge, so no thin wall is left between them. An index past the last valley wraps."""
     valleys = valley_angles(p)
-    return [Rot(0, 0, valleys[i]) for i in p.crack_valleys]
+    return [Rot(0, 0, valleys[i % len(valleys)]) for i in p.crack_valleys]
 
 
 def channel_locations(p: Params) -> list[Location]:
@@ -210,33 +231,45 @@ def channel_locations(p: Params) -> list[Location]:
     return [Rot(0, 0, a) for a in valley_angles(p)]
 
 
-def drain_cutters(p: Params) -> list[Part]:
-    """Pith hole, cracks, sump and the channels on the bed face."""
-    lo = (Align.CENTER, Align.CENTER, Align.MIN)
-    below = Pos(0, 0, -p.cut_overshoot)
-    pith = below * Cylinder(p.pith_d / 2, p.floor_z + 2 * p.cut_overshoot, align=lo)
-    crack = below * Box(p.crack_r1 - p.crack_r0, p.crack_w, p.height,
-                        align=(Align.MIN, Align.CENTER, Align.MIN))
-    sump = (Cone(p.sump_r, p.pith_d / 2, p.sump_h, align=lo)
-            + below * Cylinder(p.sump_r, p.cut_overshoot, align=lo))
+def sump_cutters(p: Params) -> list[Part]:
+    """Pith hole with the sump under it, and the channels on the bed face.
+
+    The cutters overlap but share no face: pith and sump are one revolved solid that
+    reaches twice the overshoot below the bed where the channels reach once, and the
+    channels start off the axis."""
+    ov, r_pith = p.cut_overshoot, p.pith_d / 2
+    core = revolve(Plane.XZ * Polygon(
+        (0, -2 * ov), (p.sump_r, -2 * ov), (p.sump_r, 0), (r_pith, p.sump_h),
+        (r_pith, p.floor_z + ov), (0, p.floor_z + ov), align=None), Axis.Z)
     # channel section in its own XZ: straight sides, then a roof_angle gable
     w, hw, h = p.channel_w / 2, p.channel_wall_h, p.channel_h
-    gable = Polygon((-w, -p.cut_overshoot), (w, -p.cut_overshoot), (w, hw), (0, h), (-w, hw),
-                    align=None)
-    reach = p.base_d / 2 * (1 + p.root_amp) + p.cut_overshoot  # past the valley surface
-    channel = extrude(Plane.YZ * gable, reach)
-    return [pith, sump,
-            # the crack is shifted along its own radial axis before it is turned
-            *(Locations(*crack_locations(p)) * (Pos(p.crack_r0, 0, 0) * crack)),
-            *(Locations(*channel_locations(p)) * channel)]
+    gable = Polygon((-w, -ov), (w, -ov), (w, hw), (0, h), (-w, hw), align=None)
+    start = r_pith / 2  # inside the sump
+    # shifted along its own radial axis before it is turned
+    channel = Pos(start, 0, 0) * extrude(Plane.YZ * gable, ground_reach(p) + ov - start)
+    return [core, *(Locations(*channel_locations(p)) * channel)]
+
+
+def crack_cutters(p: Params) -> list[Part]:
+    """The cracks: slots from inside the channel below each (the channel is wider) to
+    above the floor."""
+    z0 = p.channel_wall_h / 2
+    top = p.floor_z + p.crack_r1 * math.tan(math.radians(p.floor_slope))  # floor at the crack's end
+    crack = Box(p.crack_r1 - p.crack_r0, p.crack_w, top + p.cut_overshoot - z0,
+                align=(Align.MIN, Align.CENTER, Align.MIN))
+    # shifted along its own radial axis before it is turned
+    return Locations(*crack_locations(p)) * (Pos(p.crack_r0, 0, z0) * crack)
 
 
 def stump(p: Params) -> Part:
     part = stump_body(p) - bowl_cutter(p)
-    part -= drain_cutters(p)
+    # Two cuts, not one: with the cracks in the same boolean as the channels they lie
+    # over, OCCT left material behind for some root counts (4).
+    part -= sump_cutters(p)
+    part -= crack_cutters(p)
     # soften the rim on the bowl side (the bark side stays crisp, like a sawn stump)
     rim = part.faces().sort_by(Axis.Z)[-1].inner_wires()[0].edges()
-    return fillet(rim, p.wall / 4)
+    return fillet(rim, p.rim_r)
 
 
 def build(p: Params | None = None) -> dict[str, Part]:

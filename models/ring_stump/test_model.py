@@ -140,9 +140,15 @@ def test_bowl_wall(part, z):
     assert wall_width(ring) >= 2.0
 
 
-def test_floor_thickness():
+def test_floor_thickness(part):
+    """Measured on the part: the material between sump roof and bowl floor, just
+    outside the pith hole and further out, away from the cracks."""
+    a0, a1 = (loc.orientation.Z for loc in M.crack_locations(P)[:2])
+    for r in (P.pith_d / 2 + 0.4, 5.0, 8.0):
+        column = Rot(0, 0, (a0 + a1) / 2) * Pos(r, 0, 0) * Cylinder(0.2, P.height, align=LO)
+        bb = (part & column).bounding_box()
+        assert bb.max.Z - bb.min.Z >= P.floor_thickness - 0.05
     assert P.floor_thickness >= 2.0
-    assert P.sump_h > P.channel_h           # channels open into the sump below its roof
 
 
 # R6 ---------------------------------------------------------------------------------
@@ -158,19 +164,24 @@ def test_floor_falls_to_the_pith(part):
     assert zs[0] == pytest.approx(P.floor_z, abs=0.1)
 
 
-def test_water_path_from_bowl_to_outside(part):
-    # 1. straight down the pith into the sump
-    pith = Pos(0, 0, -1) * Cylinder(P.pith_d / 2 - 0.05, P.floor_z + 2, align=LO)
+def assert_drains(part, p):
+    """Open air all the way: pith, every crack over its full length, every channel."""
+    pith = Pos(0, 0, -1) * Cylinder(p.pith_d / 2 - 0.05, p.floor_z + 2, align=LO)
     assert (part & pith).volume == pytest.approx(0, abs=1e-3)
-    # 2. each crack is open from the floor into the sump
-    for loc in M.crack_locations(P):
-        slot = loc * Pos(P.pith_d / 2 + 2, 0, 0.5) * Box(1.5, P.crack_w - 0.2, P.height)
+    r0 = p.pith_d / 2
+    for loc in M.crack_locations(p):
+        # from inside the channel under it to above the rim
+        slot = loc * Pos(r0, 0, 0.1) * Box(p.crack_r1 - r0 - 0.1, p.crack_w - 0.2, p.height,
+                                           align=(Align.MIN, Align.CENTER, Align.MIN))
         assert (part & slot).volume == pytest.approx(0, abs=1e-3)
-    # 3. each channel is open from the sump to the outside, along the bed
-    for loc in M.channel_locations(P):
-        duct = loc * Box(60, P.channel_w - 0.2, P.channel_wall_h - 0.2,
-                         align=(Align.MIN, Align.CENTER, Align.MIN))
+    for loc in M.channel_locations(p):
+        duct = loc * Pos(r0, 0, 0) * Box(M.ground_reach(p), p.channel_w - 0.2, p.channel_wall_h - 0.2,
+                                         align=(Align.MIN, Align.CENTER, Align.MIN))
         assert (part & duct).volume == pytest.approx(0, abs=1e-3)
+
+
+def test_water_path_from_bowl_to_outside(part):
+    assert_drains(part, P)
 
 
 def test_drains_are_hidden(part):
@@ -189,7 +200,16 @@ def test_drains_are_hidden(part):
     assert len(sec) == 1
 
 
-def test_drain_roofs_self_supporting():
+def test_no_face_overhangs_more_than_45_degrees(part):
+    """Every face of the finished part, sampled: nothing above the bed faces down more
+    steeply than 45 deg from vertical (a flat sump or channel roof would)."""
+    limit = -math.cos(math.radians(45)) - 1e-3
+    for f in part.faces():
+        for u, v in itertools.product((0.1, 0.3, 0.5, 0.7, 0.9), repeat=2):
+            pt = f.position_at(u, v)
+            if pt.Z > 0.01 and f.normal_at(pt).Z < limit:
+                # the parameter grid of a trimmed face can lie off the face
+                assert f.distance_to(pt) > 0.01, f"overhang at {pt}"
     assert P.roof_angle >= 50               # sump cone and channel gables, deg from horizontal
 
 
@@ -214,6 +234,35 @@ def test_other_params_build():
     assert_single_body(part)
     assert_watertight(part)
     assert bbox(part)[2] == pytest.approx(40.0, abs=0.01)
+    assert_drains(part, p)
+
+
+@pytest.mark.parametrize("roots", [3, 4, 6, 7])
+def test_root_counts(roots):
+    """Other root counts: channels in real valleys, drains open, and the cut removed
+    exactly what cutting the cutters one at a time removes."""
+    p = replace(P, root_count=roots)
+    part = M.build(p)["stump"]
+    assert_valid_solid(part)
+    assert_single_body(part)
+    assert_drains(part, p)
+    valleys = M.valley_angles(p)
+    assert len(valleys) == roots
+    for a in valleys:
+        assert M.radius_at(p, 0.0, math.radians(a), bark=False) < p.base_d / 2
+    blank = M.stump_body(p) - M.bowl_cutter(p)
+    one_by_one = blank
+    for c in [*M.sump_cutters(p), *M.crack_cutters(p)]:
+        one_by_one = one_by_one - c
+    together = blank - M.sump_cutters(p) - M.crack_cutters(p)
+    assert together.volume == pytest.approx(one_by_one.volume, rel=1e-6)
+
+
+@pytest.mark.parametrize("bad", [{"floor_slope": 0.0}, {"bowl_depth": 26.0},
+                                 {"crack_r1": 12.0}, {"base_d": 60.0}])
+def test_unworkable_params_are_refused(bad):
+    with pytest.raises(ValueError):
+        replace(P, **bad)
 
 
 def test_cracks_lie_over_channels():
@@ -221,8 +270,7 @@ def test_cracks_lie_over_channels():
     channels = {round(loc.orientation.Z, 6) for loc in M.channel_locations(P)}
     cracks = [round(loc.orientation.Z, 6) for loc in M.crack_locations(P)]
     assert len(set(cracks)) == len(P.crack_valleys) and set(cracks) <= channels
-    assert P.crack_w <= P.channel_w
-    assert P.crack_r1 < P.sump_r            # cracks end over the sump
+    assert P.crack_w < P.channel_w
 
 
 @pytest.mark.parametrize("z", [0.3, 1.5, 3.0, 5.0, 8.0, 11.0])

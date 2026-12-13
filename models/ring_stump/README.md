@@ -18,5 +18,7 @@ through channels hidden between the roots.
 ## Changing it
 
 Everything is in `Params` (`model.py`): `base_d`, `top_d`, `height`, `flare` (how low
-the roots spread), `root_count`, `bowl_depth`, `wall`, the drain sizes. Requirements and
+the roots spread), `root_count` (tested 3–7; 8 fails at the bowl fillet), `bowl_depth`,
+`wall`, the drain sizes. `Params` refuses sets whose drains cannot work (bowl too deep for
+the sump, flat floor). Requirements and
 assumptions: `REQUIREMENTS.md`.
