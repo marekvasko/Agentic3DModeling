@@ -32,6 +32,11 @@ PETG through the 4 mm pith hole and 2 mm cracks (R6) can only be judged on the p
 ## Open questions
 
 - [ ] Size: is ≈90 mm across / 32 mm tall right for the spot beside the sink?
-- [ ] Bowl depth: deeper (safer) or shallower (easier to pick a ring out)?
+- [ ] Bowl depth: deeper (safer) or shallower (easier to pick a ring out)? At 32 mm height
+      the bowl can go to about 19.5 mm with the 8.5 mm cracks (to about 22 mm with shorter
+      cracks); deeper needs a taller stump, because the sump under the floor needs its height.
+- [ ] "Stealth" drains were read as *disguised*: the pith hole and three cracks are visible
+      in the bowl floor but look like part of a stump; the outlets are out of sight. Is that
+      right, or should nothing show in the bowl at all?
 - [ ] More texture wanted (annual rings on the floor, deeper bark, a sawn-off branch)?
 - [ ] Small studs / earrings could fall through the 4 mm pith hole. Rings only?

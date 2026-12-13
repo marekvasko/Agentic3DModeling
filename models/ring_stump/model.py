@@ -88,7 +88,8 @@ class Params:
             raise ValueError("bowl too deep: the sump under the floor is lower than the "
                              "channels (reduce bowl_depth or raise height)")
         if self.crack_r1 >= self.sump_r:
-            raise ValueError("crack_r1 must stay inside the sump radius (cracks drain into it)")
+            raise ValueError("cracks reach past the sump: shorten crack_r1, or make the "
+                             "sump taller (less bowl_depth, more height)")
         if self.base_d <= self.top_d:
             raise ValueError("base_d must exceed top_d: the stump narrows upward")
 
