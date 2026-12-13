@@ -2,8 +2,9 @@
 
 The body is one loft from a wide, lobed ground section (root flare) through
 intermediate sections to a narrower, rounder top section. A funnel-shaped bowl is cut in from the top for rings.
-Water leaves through the "pith" hole and radial "drying cracks" in the bowl floor into
-a sump under the floor, and from there through low channels on the bed face that come
+Water leaves through the "pith" hole (and, in one variant, radial "drying cracks") in
+the bowl floor straight into low, flat-roofed channels on the bed face that meet under
+the hole and come
 out in the valleys between the roots - nothing of it shows from the side or from above
 except what a real stump has anyway.
 
@@ -19,6 +20,7 @@ from build123d import (
     Align,
     Axis,
     Box,
+    Cylinder,
     GeomType,
     Location,
     Locations,
@@ -60,23 +62,24 @@ class Params:
     outline_points: int = 186       # spline points per section (6 per finest bark ridge)
     # --- bowl -----------------------------------------------------------------------
     wall: float = 4.5               # mm, rim wall between bark valleys and the bowl mouth
-    bowl_depth: float = 18.5        # mm, rim to the bowl floor at its lowest point (the pith)
     bowl_taper: float = 12.0        # deg, bowl wall leans inward going down
     bowl_floor_r: float = 2.5       # mm, fillet between bowl wall and floor
     rim_r: float = 1.1              # mm, fillet of the rim on the bowl side
     floor_slope: float = 24.0       # deg, funnel: the floor falls this steeply to the pith hole
-    floor_thickness: float = 3.0    # mm, floor above the sump, at the pith hole
+    floor_thickness: float = 1.6    # mm, floor above the channels at the pith hole: the least
+                                    # that bridges cleanly (8 layers of 0.2); the bowl goes
+                                    # down to it
     # --- drains ---------------------------------------------------------------------
     pith_d: float = 4.0             # mm, centre drain hole
     crack_w: float = 2.0            # mm, width of a radial crack (drain slot)
     crack_r0: float = 1.0           # mm, crack starts here (inside the pith hole)
-    crack_r1: float = 8.5           # mm, crack ends here (over the sump)
+    crack_r1: float = 8.5           # mm, crack ends here
     crack_valleys: tuple[int, ...] = (0, 2, 3)  # cracks point at these valleys (index into
                                     # valley_angles): each lies over a channel, and the
                                     # unequal roots make them irregular like real checks
-    roof_angle: float = 55.0        # deg from horizontal: sump and channel roofs print unsupported
     channel_w: float = 3.2          # mm, width of a drain channel on the bed face
-    channel_wall_h: float = 1.6     # mm, vertical part of the channel side, below its roof
+    channel_h: float = 3.0          # mm, height of a channel; its flat roof is printed as a bridge
+    max_bridge: float = 10.0        # mm, longest bridge allowed (AGENTS.md section 6)
     valley_steps: int = 720         # angles tried when looking for the valleys between roots
     cut_overshoot: float = 1.0      # mm, cutters stick out of the faces they cut by this
 
@@ -84,36 +87,24 @@ class Params:
         """Refuse parameter sets whose drains cannot work, instead of building them."""
         if self.floor_slope <= 0:
             raise ValueError("floor_slope must be > 0: the floor has to fall to the pith")
-        if self.sump_h <= self.channel_h:
-            raise ValueError("bowl too deep: the sump under the floor is lower than the "
-                             "channels (reduce bowl_depth or raise height)")
-        if self.crack_r1 >= self.sump_r:
-            raise ValueError("cracks reach past the sump: shorten crack_r1, or make the "
-                             "sump taller (less bowl_depth, more height)")
+        if self.channel_w > self.max_bridge:
+            raise ValueError("channel_w is wider than a bridge can span")
+        if self.bowl_depth < self.height / 4:
+            raise ValueError("channels and floor leave no room for a bowl: raise height "
+                             "or lower channel_h")
         if self.base_d <= self.top_d:
             raise ValueError("base_d must exceed top_d: the stump narrows upward")
 
     @property
-    def roof_tan(self) -> float:
-        return math.tan(math.radians(self.roof_angle))
-
-    @property
     def floor_z(self) -> float:
-        """Z of the bowl floor at its lowest point, the rim of the pith hole."""
-        return self.height - self.bowl_depth
+        """Z of the bowl floor at its lowest point, the rim of the pith hole: as low as
+        the channels under it and the bridged floor allow."""
+        return self.channel_h + self.floor_thickness
 
     @property
-    def sump_h(self) -> float:
-        return self.floor_z - self.floor_thickness
-
-    @property
-    def sump_r(self) -> float:
-        """Sump radius on the bed face; its roof rises at roof_angle to the pith hole."""
-        return self.pith_d / 2 + self.sump_h / self.roof_tan
-
-    @property
-    def channel_h(self) -> float:
-        return self.channel_wall_h + self.channel_w / 2 * self.roof_tan
+    def bowl_depth(self) -> float:
+        """mm, rim to the bowl floor at its lowest point (the pith)."""
+        return self.height - self.floor_z
 
 
 # ------------------------------------------------------------------ cross-sections
@@ -233,28 +224,26 @@ def channel_locations(p: Params) -> list[Location]:
 
 
 def sump_cutters(p: Params) -> list[Part]:
-    """Pith hole with the sump under it, and the channels on the bed face.
+    """The pith hole, straight down to the bed, and the channels that meet under it.
+    There is no chamber: seen from below, only the hole and the channels.
 
-    The cutters overlap but share no face: pith and sump are one revolved solid that
-    reaches twice the overshoot below the bed where the channels reach once, and the
-    channels start off the axis."""
+    The channel roofs are flat and printed as bridges across channel_w. The cutters
+    overlap but share no face: the hole reaches twice the overshoot below the bed where
+    the channels reach once, and the channels start off the axis."""
     ov, r_pith = p.cut_overshoot, p.pith_d / 2
-    core = revolve(Plane.XZ * Polygon(
-        (0, -2 * ov), (p.sump_r, -2 * ov), (p.sump_r, 0), (r_pith, p.sump_h),
-        (r_pith, p.floor_z + ov), (0, p.floor_z + ov), align=None), Axis.Z)
-    # channel section in its own XZ: straight sides, then a roof_angle gable
-    w, hw, h = p.channel_w / 2, p.channel_wall_h, p.channel_h
-    gable = Polygon((-w, -ov), (w, -ov), (w, hw), (0, h), (-w, hw), align=None)
-    start = r_pith / 2  # inside the sump
+    hole = Pos(0, 0, -2 * ov) * Cylinder(r_pith, p.floor_z + 3 * ov,
+                                         align=(Align.CENTER, Align.CENTER, Align.MIN))
+    start = r_pith / 2  # inside the hole
     # shifted along its own radial axis before it is turned
-    channel = Pos(start, 0, 0) * extrude(Plane.YZ * gable, ground_reach(p) + ov - start)
-    return [core, *(Locations(*channel_locations(p)) * channel)]
+    channel = Pos(start, 0, -ov) * Box(ground_reach(p) + ov - start, p.channel_w, p.channel_h + ov,
+                                       align=(Align.MIN, Align.CENTER, Align.MIN))
+    return [hole, *(Locations(*channel_locations(p)) * channel)]
 
 
 def crack_cutters(p: Params) -> list[Part]:
     """The cracks: slots from inside the channel below each (the channel is wider) to
     above the floor."""
-    z0 = p.channel_wall_h / 2
+    z0 = p.channel_h / 2
     top = p.floor_z + p.crack_r1 * math.tan(math.radians(p.floor_slope))  # floor at the crack's end
     crack = Box(p.crack_r1 - p.crack_r0, p.crack_w, top + p.cut_overshoot - z0,
                 align=(Align.MIN, Align.CENTER, Align.MIN))

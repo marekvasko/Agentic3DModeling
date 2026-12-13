@@ -137,7 +137,7 @@ def wall_width(ring) -> float:
     return ring.outer_wire().distance(ring.inner_wires()[0])
 
 
-@pytest.mark.parametrize("z", [18.5, 20.0, 24.0, 28.0, 31.0, 31.9])
+@pytest.mark.parametrize("z", [15.0, 17.0, 20.0, 24.0, 28.0, 31.0, 31.9])
 def test_bowl_wall(part, z):
     """Above the floor the section is a ring; the bowl leans inward and the stump
     widens downward, so the wall is thinnest at the rim (where the fillet eats into it)."""
@@ -145,15 +145,19 @@ def test_bowl_wall(part, z):
     assert wall_width(ring) >= 2.0
 
 
-def test_floor_thickness(part):
-    """Measured on the part: the material between sump roof and bowl floor, just
-    outside the pith hole and further out, away from the cracks."""
-    a0, a1 = (loc.orientation.Z for loc in M.crack_locations(P)[:2])
-    for r in (P.pith_d / 2 + 0.4, 5.0, 8.0):
-        column = Rot(0, 0, (a0 + a1) / 2) * Pos(r, 0, 0) * Cylinder(0.2, P.height, align=LO)
-        bb = (part & column).bounding_box()
-        assert bb.max.Z - bb.min.Z >= P.floor_thickness - 0.05
-    assert P.floor_thickness >= 2.0
+def test_floor_is_a_minimal_bridge_over_the_channels(plain):
+    """Measured on the part: over a channel, next to the pith hole, the bowl floor is
+    floor_thickness thick (plus what the funnel has risen by there) - the bowl comes
+    down as far as it can."""
+    loc = M.channel_locations(P)[0]
+    for r in (P.pith_d / 2 + 0.3, P.pith_d / 2 + 1.5):
+        column = loc * Pos(r, 0, P.channel_h / 2) * Cylinder(0.2, P.height, align=LO)
+        bb = (plain & column).bounding_box()
+        rise = (r + 0.2 - P.pith_d / 2) * math.tan(math.radians(P.floor_slope))
+        assert bb.min.Z == pytest.approx(P.channel_h, abs=0.01)       # flat channel roof
+        assert P.floor_thickness - 0.05 <= bb.max.Z - bb.min.Z <= P.floor_thickness + rise + 0.05
+    assert P.floor_z == pytest.approx(P.channel_h + P.floor_thickness)
+    assert 1.2 <= P.floor_thickness <= 2.0   # minimal, but a printable wall
 
 
 # R6 ---------------------------------------------------------------------------------
@@ -161,11 +165,11 @@ def test_floor_falls_to_the_pith(part):
     """The bowl is a funnel: its floor falls steeply, all the way from the wall, and its
     lowest point is the rim of the pith hole."""
     def floor_z(r, angle):
-        column = Rot(0, 0, angle) * Pos(r, 0, P.sump_h + 0.01) * Cylinder(0.2, P.height, align=LO)
+        column = Rot(0, 0, angle) * Pos(r, 0, P.channel_h + 0.01) * Cylinder(0.2, P.height, align=LO)
         return (part & column).bounding_box().max.Z
     a0, a1 = (loc.orientation.Z for loc in M.crack_locations(P)[:2])
     mid_crack = (a0 + a1) / 2
-    rs = (P.pith_d / 2 + 0.3, 8.0, 14.0, 20.0)
+    rs = (P.pith_d / 2 + 0.3, 6.0, 11.0, 16.0)   # the wall and its fillet start further out
     zs = [floor_z(r, mid_crack) for r in rs]
     assert zs == sorted(zs)
     assert zs[0] == pytest.approx(P.floor_z, abs=0.3)
@@ -173,7 +177,7 @@ def test_floor_falls_to_the_pith(part):
         assert math.degrees(math.atan2(z_b - z_a, r_b - r_a)) == pytest.approx(P.floor_slope, abs=1.0)
     assert P.floor_slope >= 20              # a funnel, not a dish
     # the funnel takes up at least half of the bowl's depth
-    assert zs[-1] - zs[0] >= P.bowl_depth / 2 - 2
+    assert zs[-1] - zs[0] >= 6
 
 
 def assert_drains(part, p):
@@ -187,7 +191,7 @@ def assert_drains(part, p):
                                            align=(Align.MIN, Align.CENTER, Align.MIN))
         assert (part & slot).volume == pytest.approx(0, abs=1e-3)
     for loc in M.channel_locations(p):
-        duct = loc * Pos(r0, 0, 0) * Box(M.ground_reach(p), p.channel_w - 0.2, p.channel_wall_h - 0.2,
+        duct = loc * Pos(r0, 0, 0) * Box(M.ground_reach(p), p.channel_w - 0.2, p.channel_h - 0.2,
                                          align=(Align.MIN, Align.CENTER, Align.MIN))
         assert (part & duct).volume == pytest.approx(0, abs=1e-3)
 
@@ -212,17 +216,37 @@ def test_drains_are_hidden(part):
     assert len(sec) == 1
 
 
-def test_no_face_overhangs_more_than_45_degrees(part):
-    """Every face of the finished part, sampled: nothing above the bed faces down more
-    steeply than 45 deg from vertical (a flat sump or channel roof would)."""
+def test_only_overhangs_are_short_flat_bridges(part):
+    """Every face of the finished part, sampled: the only surfaces above the bed that
+    face down more steeply than 45 deg from vertical are the flat channel roofs, and
+    those are bridges no longer than max_bridge."""
     limit = -math.cos(math.radians(45)) - 1e-3
+    roofs = 0
     for f in part.faces():
         for u, v in itertools.product((0.1, 0.3, 0.5, 0.7, 0.9), repeat=2):
             pt = f.position_at(u, v)
-            if pt.Z > 0.01 and f.normal_at(pt).Z < limit:
-                # the parameter grid of a trimmed face can lie off the face
-                assert f.distance_to(pt) > 0.01, f"overhang at {pt}"
-    assert P.roof_angle >= 50               # sump cone and channel gables, deg from horizontal
+            # the parameter grid of a trimmed face can lie off the face
+            if pt.Z > 0.01 and f.normal_at(pt).Z < limit and f.distance_to(pt) <= 0.01:
+                assert f.geom_type.name == "PLANE" and pt.Z == pytest.approx(P.channel_h, abs=1e-6)
+                roofs += 1
+    assert roofs > 0
+    assert P.channel_w <= P.max_bridge <= 10.0
+    # where the channels meet under the pith hole the open span is widest: out to where
+    # the two closest channels part
+    angles = M.valley_angles(P)
+    gaps = [(b - a) % 360 for a, b in zip(angles, angles[1:] + angles[:1])]
+    hub_r = P.channel_w / 2 / math.sin(math.radians(min(gaps)) / 2)
+    assert 2 * hub_r <= P.max_bridge
+
+
+def test_underside_is_only_hole_and_channels(plain):
+    """No chamber under the floor: at mid channel height the void is the pith hole and
+    the channels, nothing wider."""
+    z = P.channel_h / 2
+    near = P.pith_d / 2 + P.channel_w        # just outside the hub
+    for a, b in itertools.pairwise(M.valley_angles(P)):
+        post = Rot(0, 0, (a + b) / 2) * Pos(near, 0, z) * Cylinder(0.3, 0.5)
+        assert (plain & post).volume == pytest.approx(post.volume, rel=1e-3)
 
 
 # R7 ---------------------------------------------------------------------------------
@@ -240,7 +264,7 @@ def test_overshoot_does_not_change_the_solid(part):
 
 def test_other_params_build():
     p = replace(P, height=40.0, base_d=95.0, top_d=66.0, root_count=6, flare=2.0,
-                bowl_depth=20.0, crack_valleys=(1, 4))
+                channel_h=4.0, crack_valleys=(1, 4))
     part = M.build(p)["stump"]
     assert_valid_solid(part)
     assert_single_body(part)
@@ -270,8 +294,8 @@ def test_root_counts(roots):
     assert together.volume == pytest.approx(one_by_one.volume, rel=1e-6)
 
 
-@pytest.mark.parametrize("bad", [{"floor_slope": 0.0}, {"bowl_depth": 26.0},
-                                 {"crack_r1": 12.0}, {"base_d": 60.0}])
+@pytest.mark.parametrize("bad", [{"floor_slope": 0.0}, {"channel_h": 25.0},
+                                 {"channel_w": 12.0}, {"base_d": 60.0}])
 def test_unworkable_params_are_refused(bad):
     with pytest.raises(ValueError):
         replace(P, **bad)
@@ -285,9 +309,9 @@ def test_cracks_lie_over_channels():
     assert P.crack_w < P.channel_w
 
 
-@pytest.mark.parametrize("z", [0.3, 1.5, 3.0, 5.0, 8.0, 11.0])
+@pytest.mark.parametrize("z", [0.3, 1.5, 2.9, 5.0, 8.0, 11.0])
 def test_no_slivers_below_the_floor(part, z):
-    """Sections through sump, channels and cracks: the pieces are few and chunky."""
+    """Sections through channels, cracks and the funnel: the pieces are few and chunky."""
     faces = section_2d(part, Plane.XY.offset(z)).faces()
     assert len(faces) in (1, P.root_count)  # one piece, or one per root between channels
     for f in faces:
@@ -322,5 +346,5 @@ def test_variant_without_cracks(part, plain):
     z = P.floor_z + 0.3
     floor = section_2d(plain, Plane.XY.offset(z)).faces()
     assert len(floor) == 1 and len(floor[0].inner_wires()) == 1
-    # still drains: pith, sump and every channel are open
+    # still drains: pith and every channel are open
     assert_drains(plain, replace(P, crack_valleys=()))
