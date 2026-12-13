@@ -1,7 +1,7 @@
 """Ring holder for the sink side, shaped as a tree stump.
 
 The body is one loft from a wide, lobed ground section (root flare) through
-intermediate sections to a narrower, rounder top section. A bowl is cut in from the top for rings.
+intermediate sections to a narrower, rounder top section. A funnel-shaped bowl is cut in from the top for rings.
 Water leaves through the "pith" hole and radial "drying cracks" in the bowl floor into
 a sump under the floor, and from there through low channels on the bed face that come
 out in the valleys between the roots - nothing of it shows from the side or from above
@@ -61,10 +61,10 @@ class Params:
     # --- bowl -----------------------------------------------------------------------
     wall: float = 4.5               # mm, rim wall between bark valleys and the bowl mouth
     bowl_depth: float = 18.5        # mm, rim to the bowl floor at its lowest point (the pith)
-    bowl_taper: float = 8.0         # deg, bowl wall leans inward going down
+    bowl_taper: float = 12.0        # deg, bowl wall leans inward going down
     bowl_floor_r: float = 2.5       # mm, fillet between bowl wall and floor
     rim_r: float = 1.1              # mm, fillet of the rim on the bowl side
-    floor_slope: float = 6.0        # deg, floor falls towards the pith hole
+    floor_slope: float = 24.0       # deg, funnel: the floor falls this steeply to the pith hole
     floor_thickness: float = 3.0    # mm, floor above the sump, at the pith hole
     # --- drains ---------------------------------------------------------------------
     pith_d: float = 4.0             # mm, centre drain hole

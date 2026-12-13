@@ -118,9 +118,14 @@ def test_bowl_is_open_from_the_top(part):
 
 
 def test_bowl_takes_rings(part):
-    """Room for a few rings lying flat (a large ring is about 23 mm across)."""
-    z = P.floor_z + 2.5 + P.bowl_floor_r
-    sec = section_2d(part, Plane.XY.offset(z)).faces()[0]
+    """A large ring (about 23 mm across) slides down the funnel and comes to rest well
+    below the rim; the funnel is at least 40 mm across where it meets the wall."""
+    ring_r, band = 11.5, 2.0
+    rest = P.floor_z + (ring_r - P.pith_d / 2) * math.tan(math.radians(P.floor_slope))
+    ring = Pos(0, 0, rest + 0.05) * Cylinder(ring_r, band, align=LO)
+    assert (part & ring).volume == pytest.approx(0, abs=1e-3)
+    assert P.height - (rest + band) >= 10
+    sec = section_2d(part, Plane.XY.offset(P.height - 6)).faces()[0]
     hole = sec.inner_wires()[0].bounding_box().size
     assert min(hole.X, hole.Y) >= 2 * 20
 
@@ -153,15 +158,22 @@ def test_floor_thickness(part):
 
 # R6 ---------------------------------------------------------------------------------
 def test_floor_falls_to_the_pith(part):
-    """The lowest point of the bowl floor is the rim of the pith hole."""
+    """The bowl is a funnel: its floor falls steeply, all the way from the wall, and its
+    lowest point is the rim of the pith hole."""
     def floor_z(r, angle):
         column = Rot(0, 0, angle) * Pos(r, 0, P.sump_h + 0.01) * Cylinder(0.2, P.height, align=LO)
         return (part & column).bounding_box().max.Z
     a0, a1 = (loc.orientation.Z for loc in M.crack_locations(P)[:2])
     mid_crack = (a0 + a1) / 2
-    zs = [floor_z(r, mid_crack) for r in (P.pith_d / 2 + 0.3, 8.0, 14.0, 20.0)]
-    assert zs == sorted(zs) and zs[-1] - zs[0] > 1.0
-    assert zs[0] == pytest.approx(P.floor_z, abs=0.1)
+    rs = (P.pith_d / 2 + 0.3, 8.0, 14.0, 20.0)
+    zs = [floor_z(r, mid_crack) for r in rs]
+    assert zs == sorted(zs)
+    assert zs[0] == pytest.approx(P.floor_z, abs=0.3)
+    for (r_a, z_a), (r_b, z_b) in itertools.pairwise(zip(rs[1:], zs[1:])):
+        assert math.degrees(math.atan2(z_b - z_a, r_b - r_a)) == pytest.approx(P.floor_slope, abs=1.0)
+    assert P.floor_slope >= 20              # a funnel, not a dish
+    # the funnel takes up at least half of the bowl's depth
+    assert zs[-1] - zs[0] >= P.bowl_depth / 2 - 2
 
 
 def assert_drains(part, p):

@@ -1,6 +1,6 @@
 # ring_stump
 
-Tree-stump ring holder for the sink side. Rings go in the bowl; water that comes with
+Tree-stump ring holder for the sink side. Rings go in the funnel-shaped bowl; water that comes with
 them drains through the pith hole and the cracks in the floor, into a sump and out
 through channels hidden between the roots.
 
@@ -18,7 +18,7 @@ through channels hidden between the roots.
 ## Changing it
 
 Everything is in `Params` (`model.py`): `base_d`, `top_d`, `height`, `flare` (how low
-the roots spread), `root_count` (tested 3–7; 8 fails at the bowl fillet), `bowl_depth`,
+the roots spread), `root_count` (tested 3–7; 8 fails at the bowl fillet), `bowl_depth`, `floor_slope` (how steep the funnel is),
 `wall`, the drain sizes. `Params` refuses sets whose drains cannot work (bowl too deep for
 the sump, flat floor). Requirements and
 assumptions: `REQUIREMENTS.md`.
