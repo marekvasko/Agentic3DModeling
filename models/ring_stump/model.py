@@ -44,7 +44,7 @@ Lobe = tuple[int, float, float]  # (waves per turn, amplitude as fraction of rad
 @dataclass(frozen=True)
 class Params:
     # --- stump body: one loft through loft_sections sections ------------------------
-    height: float = 32.0            # mm, ground to the top rim
+    height: float = 24.0            # mm, ground to the top rim
     base_d: float = 84.0            # mm, mean diameter of the ground section
     top_d: float = 61.0             # mm, mean diameter of the top section
     flare: float = 2.6              # exponent of the root flare: 1 = straight cone, more = roots
@@ -63,7 +63,8 @@ class Params:
     # --- bowl -----------------------------------------------------------------------
     wall: float = 4.5               # mm, rim wall between bark valleys and the bowl mouth
     bowl_taper: float = 12.0        # deg, bowl wall leans inward going down
-    bowl_floor_r: float = 2.5       # mm, fillet between bowl wall and floor
+    bowl_floor_r: float = 2.0       # mm, fillet between bowl wall and floor (OCCT is picky
+                                    # here: 2.0 works for 3-7 roots, 2.5 and 1.5 fail for 7)
     rim_r: float = 1.1              # mm, fillet of the rim on the bowl side
     floor_slope: float = 24.0       # deg, funnel: the floor falls this steeply to the pith hole
     floor_thickness: float = 1.6    # mm, floor above the channels at the pith hole: the least

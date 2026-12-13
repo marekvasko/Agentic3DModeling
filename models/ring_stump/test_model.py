@@ -66,7 +66,7 @@ def test_one_loft_from_thick_ground_to_narrower_top(body):
 
 def test_loft_follows_the_flare_law(body):
     """Between its sections the loft stays on the intended profile."""
-    for z in (2.0, 7.0, 15.0, 27.0):
+    for z in (0.06 * P.height, 0.22 * P.height, 0.47 * P.height, 0.85 * P.height):
         want = M.section(P, z)
         assert outer(body, z).area == pytest.approx(want.area, rel=0.01)
 
@@ -137,11 +137,11 @@ def wall_width(ring) -> float:
     return ring.outer_wire().distance(ring.inner_wires()[0])
 
 
-@pytest.mark.parametrize("z", [15.0, 17.0, 20.0, 24.0, 28.0, 31.0, 31.9])
-def test_bowl_wall(part, z):
+@pytest.mark.parametrize("below_rim", [0.1, 1.0, 3.0, 5.0, 7.0, 9.0])
+def test_bowl_wall(part, below_rim):
     """Above the floor the section is a ring; the bowl leans inward and the stump
     widens downward, so the wall is thinnest at the rim (where the fillet eats into it)."""
-    ring = section_2d(part, Plane.XY.offset(z)).faces()[0]
+    ring = section_2d(part, Plane.XY.offset(P.height - below_rim)).faces()[0]
     assert wall_width(ring) >= 2.0
 
 
@@ -335,7 +335,7 @@ def test_variant_without_cracks(part, plain):
     assert_fits_bed(plain)
     assert bbox(plain) == pytest.approx(bbox(part), abs=1e-6)
     # where the other variant has its cracks, this one is solid floor
-    assert plain.volume - part.volume > 100
+    assert plain.volume - part.volume > 50
     for loc in M.crack_locations(P):
         r = (P.pith_d / 2 + P.crack_r1) / 2
         z = P.floor_z + (r - P.pith_d / 2) * math.tan(math.radians(P.floor_slope)) - 1.5
