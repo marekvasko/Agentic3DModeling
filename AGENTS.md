@@ -57,7 +57,8 @@ models/<model_name>/          # snake_case, one directory per model (= one issue
 tools/                        # shared build/render/check helpers (+ sync.py, viewer.py)
 registry_server/              # hosted model registry: builds from git, web viewer (docs/registry.md)
 compose.yaml                  # deploys the registry behind Traefik
-exports/  renders/            # generated, git-ignored; the registry builds them per commit
+exports/  renders/            # generated, git-ignored, written in the worktree you run from (§4.3);
+                              # the registry builds them per commit
 ```
 
 `model.py` contract:
@@ -178,7 +179,25 @@ The user supplies references: descriptions, dimensions, wish-lists, photos, sket
      as an *Assumption* (with rationale) in the issue and in `REQUIREMENTS.md`, keep
      the PR as **draft**, and make the assumption a `Params` field so it is cheap to change.
    - Never pretend to have seen a reference you were not given.
-3. **Branch.** `model/<name>` for a new model, `model/<name>-<change>` for updates.
+3. **Branch — in a worktree of your own.** `model/<name>` for a new model,
+   `model/<name>-<change>` for updates. Several sessions share this repository, so:
+   - **The main checkout is left untouched.** Do not switch its branch, commit in it,
+     or edit, create or delete files in it. The only git commands to run there are the
+     ones that leave its files and branch alone: `git fetch`, a fast-forward `git pull`
+     of the branch that is checked out, and `git worktree add|remove|list|prune`.
+   - **Every branch gets its own git worktree**, created before the first edit, in the
+     sibling directory `../<repo>-worktrees/<name>` (e.g.
+     `../Agentic3DModeling-worktrees/quiz_medal`):
+     `git worktree add ../<repo>-worktrees/<name> -b model/<name> origin/main`
+     (an existing branch: `git worktree add ../<repo>-worktrees/<name> model/<name>`).
+   - Run **everything** from the worktree: `uv sync` (each worktree has its own
+     `.venv/`), tests, renders, builds, commits, pushes. The tools write `exports/` and
+     `renders/` into the checkout whose code runs, so running them from the worktree
+     keeps the output there. If your shell's working directory does not persist between
+     commands, `cd <worktree> &&` in every command or use absolute paths. Never fall
+     back to the main checkout.
+   - When the PR is merged or closed: `git worktree remove <path>` and
+     `git branch -d <branch>`.
 4. **Commit-driven development.** Small, buildable commits
    (`<model>: <what>`), e.g. `kallax_door: add rose window tracery`. Every commit
    should pass `uv run pytest models/<name>`. Push early.
@@ -207,8 +226,8 @@ The user supplies references: descriptions, dimensions, wish-lists, photos, sket
 9. **Merge.** Only when CI is green, open questions are answered or explicitly
    accepted as assumptions by the user, and review comments are resolved.
 10. **Updates.** If the PR is still open → push more commits to it. If merged → new
-    issue + new branch + new PR (`Refs #<original>`). Never commit model changes
-    directly to `main`.
+    issue + new branch in a new worktree (step 3) + new PR (`Refs #<original>`).
+    Never commit model changes directly to `main`.
 
 ## 5. Generic requirements checklist (fill for every model)
 
@@ -277,7 +296,13 @@ Use `tools/checks.py` (`assert_valid_solid`, `assert_watertight`, `assert_single
 ## 7. Commands
 
 ```bash
-uv sync                                   # install
+# in the main checkout (§4.3: only fetch/pull and worktree commands there)
+git fetch origin
+git worktree add ../<repo>-worktrees/<name> -b model/<name> origin/main  # new branch, own worktree
+git worktree add ../<repo>-worktrees/<name> model/<name>                 # existing branch
+git worktree remove ../<repo>-worktrees/<name> && git branch -d model/<name>  # PR merged/closed
+# everything below: from the worktree (cd ../<repo>-worktrees/<name>)
+uv sync                                   # install (once per worktree)
 uv run pytest                             # all tests
 uv run pytest models/<name> -x            # one model
 uv run python -m tools.render <name>      # renders -> renders/<name>/
@@ -339,6 +364,9 @@ Exports are slicer-agnostic. Integration options, in increasing automation:
 
 ## 10. Don'ts
 
+- Don't work in the main checkout: no branch switch, commit, edit or new file there —
+  only `git fetch`, fast-forward `git pull` and `git worktree …`. Work in a worktree of
+  your own (§4.3).
 - Don't commit generated STL/STEP/G-code.
 - Don't hard-code dimensions outside `Params`.
 - Don't write models in builder mode (`with BuildPart()`); use algebra mode (§2).
